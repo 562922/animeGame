@@ -1,0 +1,6 @@
+{
+  "npcID": 3,
+  "dialogue": {
+    "1": { "greetings": ["Need iron bars?"], "shop": [] }
+  }
+}

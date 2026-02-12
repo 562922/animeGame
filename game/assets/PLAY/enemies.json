@@ -3,65 +3,192 @@
         "enemyID": 0,
         "enemyName": "Frenzy Boar",
         "enemyType": ["Beast"],
-        "stats": { "HP": 30, "STR": 6, "DEF": 2 },
-        "deathDrops": { "items": ["Meat"] },
-        "position": { "mapID": 1, "spawnZone": "Farmland", "coords": { "X": 700, "Y": 300, "Z": 0 } }
+        "enemyStats": {
+            "HP": 30,
+            "STA": 5,
+            "STR": 6,
+            "DEX": 3,
+            "VIT": 4,
+            "LUK": 2,
+            "DEF": 2,
+            "CRC": 5,
+            "CRD": 8
+        },
+        "enemyDrops": { "items": ["Meat"] },
+        "enemyInventory": null,
+        "enemySkills": null,
+        "enemyHealthbars": null,
+        "enemyPhases": null,
+        "enemyPosition": { "mapID": 1, "X": 700, "Z": 0, "Y": 300 }
     },
     {
         "enemyID": 1,
         "enemyName": "Little Nepent",
         "enemyType": ["Plant"],
-        "stats": { "HP": 20, "STR": 4, "DEF": 1 },
-        "deathDrops": { "items": ["Nepent Bulb"] },
-        "position": { "mapID": 1, "spawnZone": "Forest Edge", "coords": { "X": 820, "Y": 260, "Z": 0 } }
+        "enemyStats": {
+            "HP": 20,
+            "STA": 3,
+            "STR": 4,
+            "DEX": 2,
+            "VIT": 2,
+            "LUK": 1,
+            "DEF": 1,
+            "CRC": 2,
+            "CRD": 5
+        },
+        "enemyDrops": { "items": ["Nepent Bulb"] },
+        "enemyInventory": null,
+        "enemySkills": null,
+        "enemyHealthbars": null,
+        "enemyPhases": null,
+        "enemyPosition": { "mapID": 1, "X": 820, "Z": 0, "Y": 260 }
     },
     {
         "enemyID": 2,
         "enemyName": "Large Nepent",
         "enemyType": ["Plant"],
-        "stats": { "HP": 60, "STR": 10, "DEF": 4 },
-        "deathDrops": { "items": ["Large Nepent Bulb"] },
-        "position": { "mapID": 1, "spawnZone": "Deep Forest", "coords": { "X": 860, "Y": 300, "Z": 0 } }
+        "enemyStats": {
+            "HP": 60,
+            "STA": 8,
+            "STR": 10,
+            "DEX": 4,
+            "VIT": 7,
+            "LUK": 3,
+            "DEF": 4,
+            "CRC": 4,
+            "CRD": 8
+        },
+        "enemyDrops": { "items": ["Large Nepent Bulb"] },
+        "enemyInventory": null,
+        "enemySkills": null,
+        "enemyHealthbars": null,
+        "enemyPhases": null,
+        "enemyPosition": { "mapID": 1, "X": 860, "Z": 0, "Y": 300 }
     },
     {
         "enemyID": 3,
         "enemyName": "Ruin Kobold Trooper",
         "enemyType": ["Humanoid", "Kobold"],
-        "stats": { "HP": 45, "STR": 9, "DEF": 3 },
-        "deathDrops": { "items": ["Rusty Dagger"] },
-        "position": { "mapID": 1, "spawnZone": "Cave Entrance", "coords": { "X": 920, "Y": 320, "Z": 0 } }
+        "enemyStats": {
+            "HP": 45,
+            "STA": 6,
+            "STR": 9,
+            "DEX": 6,
+            "VIT": 5,
+            "LUK": 3,
+            "DEF": 3,
+            "CRC": 8,
+            "CRD": 10
+        },
+        "enemyDrops": { "items": ["Rusty Dagger"] },
+        "enemyInventory": null,
+        "enemySkills": null,
+        "enemyHealthbars": null,
+        "enemyPhases": null,
+        "enemyPosition": { "mapID": 1, "X": 920, "Z": 0, "Y": 320 }
     },
     {
         "enemyID": 4,
         "enemyName": "Ruin Kobold Sentinel",
         "enemyType": ["Humanoid", "Kobold"],
-        "stats": { "HP": 80, "STR": 14, "DEF": 6 },
-        "deathDrops": { "items": ["Sentinel Shield"] },
-        "position": { "mapID": 1, "spawnZone": "Cave Depths", "coords": { "X": 960, "Y": 340, "Z": 0 } }
+        "enemyStats": {
+            "HP": 80,
+            "STA": 10,
+            "STR": 14,
+            "DEX": 8,
+            "VIT": 9,
+            "LUK": 4,
+            "DEF": 6,
+            "CRC": 10,
+            "CRD": 12
+        },
+        "enemyDrops": { "items": ["Sentinel Shield"] },
+        "enemyInventory": null,
+        "enemySkills": null,
+        "enemyHealthbars": null,
+        "enemyPhases": null,
+        "enemyPosition": { "mapID": 1, "X": 960, "Z": 0, "Y": 340 }
     },
     {
         "enemyID": 5,
         "enemyName": "Scavenger Toad",
         "enemyType": ["Beast"],
-        "stats": { "HP": 25, "STR": 5, "DEF": 1 },
-        "deathDrops": { "items": ["Toad Skin"] },
-        "position": { "mapID": 1, "spawnZone": "Swamp", "coords": { "X": 760, "Y": 420, "Z": 0 } }
+        "enemyStats": {
+            "HP": 25,
+            "STA": 4,
+            "STR": 5,
+            "DEX": 4,
+            "VIT": 3,
+            "LUK": 2,
+            "DEF": 1,
+            "CRC": 6,
+            "CRD": 7
+        },
+        "enemyDrops": { "items": ["Toad Skin"] },
+        "enemyInventory": null,
+        "enemySkills": null,
+        "enemyHealthbars": null,
+        "enemyPhases": null,
+        "enemyPosition": { "mapID": 1, "X": 760, "Z": 0, "Y": 420 }
     },
     {
         "enemyID": 6,
         "enemyName": "Dire Wolf",
         "enemyType": ["Beast"],
-        "stats": { "HP": 70, "STR": 12, "DEF": 5 },
-        "deathDrops": { "items": ["Wolf Pelt"] },
-        "position": { "mapID": 1, "spawnZone": "Hills", "coords": { "X": 740, "Y": 240, "Z": 0 } }
+        "enemyStats": {
+            "HP": 70,
+            "STA": 12,
+            "STR": 12,
+            "DEX": 10,
+            "VIT": 8,
+            "LUK": 5,
+            "DEF": 5,
+            "CRC": 12,
+            "CRD": 15
+        },
+        "enemyDrops": { "items": ["Wolf Pelt"] },
+        "enemyInventory": null,
+        "enemySkills": null,
+        "enemyHealthbars": null,
+        "enemyPhases": null,
+        "enemyPosition": { "mapID": 1, "X": 740, "Z": 0, "Y": 240 }
     },
     {
         "enemyID": 7,
         "enemyName": "Illfang the Kobold Lord",
         "enemyAlias": "Illfang",
         "enemyType": ["Boss", "Kobold"],
-        "stats": { "HP": 500, "STR": 30, "DEF": 15 },
-        "deathDrops": { "items": ["Illfang's Tooth", "Kobold Banner"] },
-        "position": { "mapID": 1, "spawnZone": "Labyrinth Entrance", "coords": { "X": 1200, "Y": 600, "Z": 0 } }
+        "enemyStats": {
+            "HP": 500,
+            "STA": 50,
+            "STR": 30,
+            "DEX": 20,
+            "VIT": 35,
+            "LUK": 15,
+            "DEF": 15,
+            "CRC": 20,
+            "CRD": 25
+        },
+        "enemyDrops": { "items": ["Illfang's Tooth", "Kobold Banner"] },
+        "enemyInventory": null,
+        "enemySkills": ["Slam", "Cleave", "Roar"],
+        "enemyHealthbars": 2,
+        "enemyPhases": {
+            "phase1": {
+                "hpThreshold": 100,
+                "active": true,
+                "moveset": ["Slash", "Cleave"],
+                "movementStyle": "Aggressive",
+                "skillsActive": ["Slam"]
+            },
+            "phase2": {
+                "hpThreshold": 50,
+                "active": false,
+                "moveset": ["Slash", "Cleave", "Spinning Attack"],
+                "movementStyle": "Frenzied",
+                "skillsActive": ["Slam", "Cleave", "Roar"]
+            }
+        },
+        "enemyPosition": { "mapID": 1, "X": 1200, "Z": 0, "Y": 600 }
     }
 ]

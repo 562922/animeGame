@@ -1,0 +1,6 @@
+{
+  "npcID": 2,
+  "dialogue": {
+    "1": { "greetings": ["Armor and potions here."], "shop": ["Consumable", "Armor"] }
+  }
+}

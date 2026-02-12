@@ -1,304 +1,342 @@
 [
     {
         "skillName": "One-Handed Sword",
-        "type": "Weapon Skill",
-        "description": "Increases attack power and allows one-handed sword techniques.",
-        "levelRequirement": 1,
-        "maxLevel": 1000,
-        "effectBonus": "+5% ATK per level; unlocks Sword Skills at level 50",
-        "passiveActive": "Passive",
-        "weaponRestriction": "One-handed swords",
-        "modsAvailable": true,
-        "compositeEffects": {
+        "skillType": "Weapon",
+        "skillDescription": "Increases attack power and allows one-handed sword techniques.",
+        "skillRequirements": {
+            "level": 1,
+            "hasOneHandedSwords": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+5% ATK per level; unlocks Sword Skills at level 50",
+        "skillPassiveActive": "Passive",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": {
             "Dual Blades": true
         }
     },
     {
         "skillName": "Two-Handed Sword",
-        "type": "Weapon Skill",
-        "description": "Improves damage with two-handed swords.",
-        "levelRequirement": 5,
-        "maxLevel": 1000,
-        "effectBonus": "+15% ATK",
-        "passiveActive": "Passive",
-        "weaponRestriction": "Two-handed swords",
-        "modsAvailable": true,
-        "compositeEffects": {
+        "skillType": "Weapon",
+        "skillDescription": "Improves damage with two-handed swords.",
+        "skillRequirements": {
+            "level": 5,
+            "hasTwoHandedSwords": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+15% ATK",
+        "skillPassiveActive": "Passive",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": {
             "Sword Mastery" : true
         }
     },
     {
         "skillName": "Dual Blades",
-        "type": "Weapon Skill",
-        "description": "Allows wielding two swords simultaneously.",
-        "levelRequirement": 10,
-        "maxLevel": 1000,
-        "effectBonus": "+20% attack speed",
-        "passiveActive": "Passive",
-        "weaponRestriction": "Dual swords only",
-        "modsAvailable": true,
-        "compositeEffects": {
+        "skillType": "Weapon",
+        "skillDescription": "Allows wielding two swords simultaneously.",
+        "skillRequirements": {
+            "level": 10,
+            "hasDualSwords": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+20% attack speed",
+        "skillPassiveActive": "Passive",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": {
             "One-handed Sword Skill": true
         }
     },
     {
         "skillName": "Spear Mastery",
-        "type": "Weapon Skill",
-        "description": "Increases spear damage and combos.",
-        "levelRequirement": 1,
-        "maxLevel": 1000,
-        "effectBonus": "+5% ATK per level",
-        "passiveActive": "Passive",
-        "weaponRestriction": "Spears",
-        "modsAvailable": true,
-        "compositeEffects": {
+        "skillType": "Weapon",
+        "skillDescription": "Increases spear damage and combos.",
+        "skillRequirements": {
+            "level": 1,
+            "hasSpears": true,
+            "questsCompleted": []
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+5% ATK per level",
+        "skillPassiveActive": "Passive",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": {
             "Charge Attack": true
         }
     },
     {
         "skillName": "Bow Mastery",
-        "type": "Weapon Skill",
-        "description": "Increases ranged damage and accuracy.",
-        "levelRequirement": 1,
-        "maxLevel": 1000,
-        "effectBonus": "+5% damage per level",
-        "passiveActive": "Passive",
-        "weaponRestriction": "Bows only",
-        "modsAvailable": true,
-        "compositeEffects": null
+        "skillType": "Weapon",
+        "skillDescription": "Increases ranged damage and accuracy.",
+        "skillRequirements": {
+            "level": 1,
+            "hasBows": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+5% damage per level",
+        "skillPassiveActive": "Passive",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": null
     },
     {
         "skillName": "Shield Defense",
-        "type": "Extra Skill",
-        "description": "Boosts block effectiveness.",
-        "levelRequirement": 1,
-        "maxLevel": 1000,
-        "effectBonus": "+3% DEF per level",
-        "passiveActive": "Passive",
-        "weaponRestriction": "Shields",
-        "modsAvailable": true,
-        "compositeEffects": true
+        "skillType": "Bonus",
+        "skillDescription": "Boosts block effectiveness.",
+        "skillRequirements": {
+            "level": 1,
+            "hasShields": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+3% DEF per level",
+        "skillPassiveActive": "Passive",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": true
     },
     {
         "skillName": "Critical Strike",
-        "type": "Extra Skill",
-        "description": "Increases chance to deal extra damage.",
-        "levelRequirement": 10,
-        "maxLevel": 1000,
-        "effectBonus": "+5% crit chance per level",
-        "passiveActive": "Passive",
-        "weaponRestriction": "Melee attacks",
-        "modsAvailable": true,
-        "compositeEffects": null
+        "skillType": "Bonus",
+        "skillDescription": "Increases chance to deal Bonus damage.",
+        "skillRequirements": {
+            "level": 10,
+            "hasMeleeWeapons": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+5% crit chance per level",
+        "skillPassiveActive": "Passive",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": null
     },
     {
         "skillName": "Power Strike",
-        "type": "Extra Skill",
-        "description": "Charged attack with high damage.",
-        "levelRequirement": 3,
-        "maxLevel": 1000,
-        "effectBonus": "150% normal attack",
-        "passiveActive": "Active",
-        "weaponRestriction": "Melee weapons",
-        "modsAvailable": true,
-        "compositeEffects": {
+        "skillType": "Bonus",
+        "skillDescription": "Charged attack with high damage.",
+        "skillRequirements": {
+            "level": 3,
+            "hasMeleeWeapons": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "150% normal attack",
+        "skillPassiveActive": "Active",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": {
             "Dash Attack": true
         }
     },
     {
         "skillName": "Dash Attack",
-        "type": "Extra Skill",
-        "description": "Forward moving attack that deals extra damage.",
-        "levelRequirement": 5,
-        "maxLevel": 1000,
-        "effectBonus": "+50% damage",
-        "passiveActive": "Active",
-        "weaponRestriction": "Melee weapons",
-        "modsAvailable": true,
-        "compositeEffects": {
+        "skillType": "Bonus",
+        "skillDescription": "Forward moving attack that deals Bonus damage.",
+        "skillRequirements": {
+            "level": 5,
+            "hasMeleeWeapons": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+50% damage",
+        "skillPassiveActive": "Active",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": {
             "Power Strike": true
         }
     },
     {
         "skillName": "Parry",
-        "type": "Extra Skill",
-        "description": "Block and counter enemy attacks.",
-        "levelRequirement": 8,
-        "maxLevel": 1000,
-        "effectBonus": "50% chance to parry",
-        "passiveActive": "Active",
-        "weaponRestriction": "Melee weapons",
-        "modsAvailable": true,
-        "compositeEffects": "None",
-        "notes": "Timing-based, advanced skill"
+        "skillType": "Bonus",
+        "skillDescription": "Block and counter enemy attacks.",
+        "skillRequirements": {
+            "level": 8,
+            "hasMeleeWeapons": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "50% chance to parry",
+        "skillPassiveActive": "Active",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "None",
+        "skillNotes": "Timing-based, advanced skill"
     },
     {
         "skillName": "Sprint",
-        "type": "Extra Skill",
-        "description": "Temporarily increases movement speed.",
-        "levelRequirement": 1,
-        "maxLevel": 1000,
-        "effectBonus": "+50% speed for 5 sec",
-        "passiveActive": "Active",
-        "weaponRestriction": "None",
-        "modsAvailable": true,
-        "compositeEffects": "Can compose with Roll/Dodge",
-        "notes": "Consumes stamina"
+        "skillType": "Bonus",
+        "skillDescription": "Temporarily increases movement speed.",
+        "skillRequirements": {
+            "level": 1
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+50% speed for 5 sec",
+        "skillPassiveActive": "Active",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "Can compose with Roll/Dodge",
+        "skillNotes": "Consumes stamina"
     },
     {
         "skillName": "Roll/Dodge",
-        "type": "Extra Skill",
-        "description": "Evade attacks.",
-        "levelRequirement": 2,
-        "maxLevel": 1000,
-        "effectBonus": "Avoids enemy damage",
-        "passiveActive": "Active",
-        "weaponRestriction": "None",
-        "modsAvailable": true,
-        "compositeEffects": "Can compose with Sprint",
-        "notes": "Essential movement skill"
+        "skillType": "Bonus",
+        "skillDescription": "Evade attacks.",
+        "skillRequirements": {
+            "level": 2
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "Avoids enemy damage",
+        "skillPassiveActive": "Active",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "Can compose with Sprint",
+        "skillNotes": "Essential movement skill"
     },
     {
         "skillName": "Jump",
-        "type": "Extra Skill",
-        "description": "Allows vertical movement.",
-        "levelRequirement": 1,
-        "maxLevel": 1000,
-        "effectBonus": "Access to elevated areas",
-        "passiveActive": "Active",
-        "weaponRestriction": "None",
-        "modsAvailable": false,
-        "compositeEffects": "Can compose with Sprint and Roll/Dodge",
-        "notes": "Basic movement skill"
+        "skillType": "Bonus",
+        "skillDescription": "Allows vertical movement.",
+        "skillRequirements": {
+            "level": 1
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "Access to elevated areas",
+        "skillPassiveActive": "Active",
+        "skillModsAvailable": false,
+        "skillCompositeEffects": "Can compose with Sprint and Roll/Dodge",
+        "skillNotes": "Basic movement skill"
     },
     {
         "skillName": "Health Boost",
-        "type": "Extra Skill",
-        "description": "Increases maximum HP.",
-        "levelRequirement": 1,
-        "maxLevel": 1000,
-        "effectBonus": "+50 HP per level",
-        "passiveActive": "Passive",
-        "weaponRestriction": "None",
-        "modsAvailable": true,
-        "compositeEffects": "None",
-        "notes": "Stacks with consumables"
+        "skillType": "Bonus",
+        "skillDescription": "Increases maximum HP.",
+        "skillRequirements": {
+            "level": 1
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+50 HP per level",
+        "skillPassiveActive": "Passive",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "None",
+        "skillNotes": "Stacks with consumables"
     },
     {
         "skillName": "Stamina Boost",
-        "type": "Extra Skill",
-        "description": "Increases max SP/stamina.",
-        "levelRequirement": 1,
-        "maxLevel": 1000,
-        "effectBonus": "+10 SP per level",
-        "passiveActive": "Passive",
-        "weaponRestriction": "None",
-        "modsAvailable": true,
-        "compositeEffects": "None",
-        "notes": "Important for skill usage"
+        "skillType": "Bonus",
+        "skillDescription": "Increases max SP/stamina.",
+        "skillRequirements": {
+            "level": 1
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+10 SP per level",
+        "skillPassiveActive": "Passive",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "None",
+        "skillNotes": "Important for skill usage"
     },
     {
         "skillName": "Cooking",
-        "type": "Extra Skill",
-        "description": "Craft food for HP/SP recovery.",
-        "levelRequirement": 1,
-        "maxLevel": 1000,
-        "effectBonus": "+HP/SP from food",
-        "passiveActive": "Active",
-        "weaponRestriction": "None",
-        "modsAvailable": true,
-        "compositeEffects": "Can compose with Alchemy",
-        "notes": "Life skill"
+        "skillType": "Bonus",
+        "skillDescription": "Craft food for HP/SP recovery.",
+        "skillRequirements": {
+            "level": 1
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+HP/SP from food",
+        "skillPassiveActive": "Active",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "Can compose with Alchemy",
+        "skillNotes": "Life skill"
     },
     {
         "skillName": "Mining",
-        "type": "Extra Skill",
-        "description": "Gather ores from nodes.",
-        "levelRequirement": 1,
-        "maxLevel": 1000,
-        "effectBonus": "+materials",
-        "passiveActive": "Active",
-        "weaponRestriction": "Pickaxe",
-        "modsAvailable": true,
-        "compositeEffects": "Can compose with Blacksmithing",
-        "notes": "Life skill"
+        "skillType": "Bonus",
+        "skillDescription": "Gather ores from nodes.",
+        "skillRequirements": {
+            "level": 1,
+            "hasPickaxe": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+materials",
+        "skillPassiveActive": "Active",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "Can compose with Blacksmithing",
+        "skillNotes": "Life skill"
     },
     {
         "skillName": "Blacksmithing",
-        "type": "Extra Skill",
-        "description": "Craft and upgrade weapons/armor.",
-        "levelRequirement": 5,
-        "maxLevel": 1000,
-        "effectBonus": "+weapon/armor stats",
-        "passiveActive": "Active",
-        "weaponRestriction": "None",
-        "modsAvailable": true,
-        "compositeEffects": "Can compose with Mining",
-        "notes": "Life skill"
+        "skillType": "Bonus",
+        "skillDescription": "Craft and upgrade weapons/armor.",
+        "skillRequirements": {
+            "level": 5
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+weapon/armor stats",
+        "skillPassiveActive": "Active",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "Can compose with Mining",
+        "skillNotes": "Life skill"
     },
     {
         "skillName": "Fishing",
-        "type": "Extra Skill",
-        "description": "Obtain fish for consumables.",
-        "levelRequirement": 1,
-        "maxLevel": 1000,
-        "effectBonus": "+HP/SP recovery",
-        "passiveActive": "Active",
-        "weaponRestriction": "Fishing rod",
-        "modsAvailable": true,
-        "compositeEffects": "Can compose with Cooking",
-        "notes": "Life skill"
+        "skillType": "Bonus",
+        "skillDescription": "Obtain fish for consumables.",
+        "skillRequirements": {
+            "level": 1,
+            "hasFishingRod": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+HP/SP recovery",
+        "skillPassiveActive": "Active",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "Can compose with Cooking",
+        "skillNotes": "Life skill"
     },
     {
         "skillName": "Alchemy",
-        "type": "Extra Skill",
-        "description": "Craft potions and buffs.",
-        "levelRequirement": 10,
-        "maxLevel": 1000,
-        "effectBonus": "+potion effectiveness",
-        "passiveActive": "Active",
-        "weaponRestriction": "None",
-        "modsAvailable": true,
-        "compositeEffects": "Can compose with Cooking",
-        "notes": "Life skill"
+        "skillType": "Bonus",
+        "skillDescription": "Craft potions and buffs.",
+        "skillRequirements": {
+            "level": 10
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+potion effectiveness",
+        "skillPassiveActive": "Active",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "Can compose with Cooking",
+        "skillNotes": "Life skill"
     },
     {
         "skillName": "Tracking",
-        "type": "Extra Skill",
-        "description": "Detect hidden enemies or items.",
-        "levelRequirement": 20,
-        "maxLevel": 1000,
-        "effectBonus": "+detection range",
-        "passiveActive": "Passive",
-        "weaponRestriction": "None",
-        "modsAvailable": true,
-        "compositeEffects": "None",
-        "notes": "Modded via Tracking mod"
+        "skillType": "Bonus",
+        "skillDescription": "Detect hidden enemies or items.",
+        "skillRequirements": {
+            "level": 20
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+detection range",
+        "skillPassiveActive": "Passive",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "None",
+        "skillNotes": "Modded via Tracking mod"
     },
     {
         "skillName": "Magic Use",
-        "type": "Extra Skill",
-        "description": "Cast basic magical attacks (rare in SAO).",
-        "levelRequirement": 50,
-        "maxLevel": 1000,
-        "effectBonus": "Damage varies by spell",
-        "passiveActive": "Active",
-        "weaponRestriction": "Staff/item enabled",
-        "modsAvailable": true,
-        "compositeEffects": "None",
-        "notes": "Only accessible via rare items"
+        "skillType": "Bonus",
+        "skillDescription": "Cast basic magical attacks (rare in SAO).",
+        "skillRequirements": {
+            "level": 50,
+            "hasStaff": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "Damage varies by spell",
+        "skillPassiveActive": "Active",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "None",
+        "skillNotes": "Only accessible via rare items"
     },
     {
         "skillName": "Dual Wield",
-        "type": "Unique Skill",
-        "description": "Allows Kirito to wield two swords simultaneously.",
-        "levelRequirement": 1,
-        "maxLevel": 1000,
-        "effectBonus": "+20% attack speed; unlocks exclusive Sword Skills",
-        "passiveActive": "Passive",
-        "weaponRestriction": "Dual swords only",
-        "modsAvailable": true,
-        "compositeEffects": "Can combine with One-Handed Sword skills",
-        "notes": "Kirito-exclusive Unique Skill"
+        "skillType": "Unique",
+        "skillDescription": "Allows Kirito to wield two swords simultaneously.",
+        "skillRequirements": {
+            "level": 1,
+            "hasDualSwords": true
+        },
+        "skillMaxLevel": 1000,
+        "skillEffectBonus": "+20% attack speed; unlocks exclusive Sword Skills",
+        "skillPassiveActive": "Passive",
+        "skillModsAvailable": true,
+        "skillCompositeEffects": "Can combine with One-Handed Sword skills",
+        "skillNotes": "Kirito-exclusive Unique"
     }
 ]

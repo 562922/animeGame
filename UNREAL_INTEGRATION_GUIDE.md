@@ -393,6 +393,31 @@ void AAnimeGameManager::HandleInput(const FInputActionValue& Value)
         // This will be called from Blueprint or player controller
     }
 }
+
+### 3. Login Widget (UMG) Integration
+
+Integrate a UMG login widget to handle sign-in / sign-up / character creation, and bind it to the wrapper actor.
+
+1. Copy the C++ widget template `unreal/AnimeLoginWidget.h` into your Unreal project's `Source/YourModule/Public/` and `unreal/AnimeLoginWidget.cpp` into `Source/YourModule/Private/` (or implement a Blueprint widget based on the template).
+2. Create a UUserWidget Blueprint named `WBP_Login` based on `UAnimeLoginWidget`.
+3. Add UI elements:
+   - `SlotName` (TextBox) for sign-in
+   - `PlayerName` (TextBox) for sign-up
+   - Buttons: `Sign In`, `Sign Up`, `Create Character`
+4. Bind the button clicks in the widget Blueprint to call the BlueprintImplementableEvents exposed by `UAnimeLoginWidget`:
+   - `OnSignInRequested(SlotName)` → call `AAnimeGameManager::LoadGame(SlotName)`
+   - `OnSignUpRequested(PlayerName)` → call `AAnimeGameManager::InitializeGame(PlayerName)`
+   - `OnCreateCharacterRequested(CharacterName)` → call `AAnimeGameManager::InitializeGame(CharacterName)`
+
+Example Blueprint flow for `Sign In`:
+- Read `SlotName` from TextBox
+- Call `LoadGame(SlotName)` on the `AAnimeGameManager` instance in the world
+- If load succeeds, remove the login widget and proceed to the main menu
+
+Notes:
+- The provided C++ actor template `unreal/AnimeGameManager.h/.cpp` includes `ShowLoginWidget()` and `InitializeGameFromUI()` stub methods to help wiring. Replace the `void* GameLogicInstance` placeholder with your `GameLogic*` instance when copying into an Unreal project, and convert `FString` to `std::string` before forwarding calls to the native `GameLogic` API.
+- Because the widget is primarily a Blueprint visual asset, implement visual behavior and input validation in Blueprint while calling the exposed actor functions for backend behavior.
+
 ```
 
 ### 4. Blueprint Setup in Unreal Editor

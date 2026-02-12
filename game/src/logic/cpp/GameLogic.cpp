@@ -4,6 +4,8 @@
 #include <iostream>
 #include <string>
 #include <chrono>
+#include "AuthManager.h"
+#include "CharacterCreation.h"
 
 GameLogic::GameLogic(const std::string &assetsRoot) 
   : assetsRoot(assetsRoot), gameRunning(false), currentMapID("town_of_beginnings") {
@@ -14,6 +16,8 @@ GameLogic::GameLogic(const std::string &assetsRoot)
   saveSystem = std::make_unique<SaveSystem>("./saves/");
   dialogueSystem = std::make_unique<DialogueSystem>();
   skillSystem = std::make_unique<SkillSystem>();
+  authManager = std::make_unique<AuthManager>(saveSystem.get());
+  characterCreation = std::make_unique<CharacterCreation>();
 }
 
 GameLogic::~GameLogic() {}
@@ -76,11 +80,28 @@ bool GameLogic::loadAssets() {
   skillSystem->loadSkillsFromAssets(assetsRoot);
   
   // Load enemies from JSON
+  auto normalizeKeys = [](std::string &s) {
+    auto replaceAll = [](std::string &str, const std::string &from, const std::string &to) {
+      size_t start_pos = 0;
+      while((start_pos = str.find(from, start_pos)) != std::string::npos) {
+        str.replace(start_pos, from.length(), to);
+        start_pos += to.length();
+      }
+    };
+    replaceAll(s, "\"enemyStats\"", "\"stats\"");
+    replaceAll(s, "\"enemyPosition\"", "\"position\"");
+    replaceAll(s, "\"enemyDrops\"", "\"deathDrops\"");
+    replaceAll(s, "\"npcStats\"", "\"stats\"");
+    replaceAll(s, "\"npcPosition\"", "\"position\"");
+    replaceAll(s, "\"npcInventory\"", "\"inventory\"");
+  };
+
   std::string efile = assetsRoot + "/PLAY/enemies.json";
   std::ifstream ef(efile);
   if (ef.is_open()) {
     std::string content((std::istreambuf_iterator<char>(ef)), std::istreambuf_iterator<char>());
     ef.close();
+    normalizeKeys(content);
     // Basic extraction of enemy data (in production use nlohmann::json)
     // For now, hard-code standard first-floor enemies
     Enemy boar, nepent, kobold, illfang;
@@ -127,6 +148,7 @@ bool GameLogic::loadAssets() {
   if (nf.is_open()) {
     std::string content((std::istreambuf_iterator<char>(nf)), std::istreambuf_iterator<char>());
     nf.close();
+    normalizeKeys(content);
     // Hard-code SAO first-floor NPCs
     NPC merchant1, merchant2, quest1, argo;
     
@@ -190,6 +212,16 @@ bool GameLogic::loadAssets() {
   }
   
   return true;
+}
+
+bool GameLogic::runAuthentication() {
+  if (!authManager) return false;
+  uiManager->setGameState(GameState::LOGIN_MENU);
+  bool ok = authManager->runAuthentication(this);
+  if (ok) {
+    uiManager->setGameState(GameState::CHARACTER_CREATION);
+  }
+  return ok;
 }
 
 void GameLogic::update(float dt) {
@@ -376,4 +408,40 @@ std::vector<Item> GameLogic::getAvailableItems() const {
     items.push_back(pair.second);
   }
   return items;
+}
+
+bool GameLogic::createCharacterWithCustomization(const std::string& playerName,
+                                                 const CharacterCustomization& custom,
+                                                 CharacterClass charClass) {
+  // Initialize player with customization
+  player.displayName = playerName;
+  player.customization = custom;
+  player.charClass = charClass;
+  
+  // Get class template and apply starting gear
+  const auto& templates = characterCreation->getAvailableClasses();
+  for (const auto& tmpl : templates) {
+    if (tmpl.classType == charClass) {
+      // Apply stat bonuses
+      player.strength += tmpl.strBonus;
+      player.agility += tmpl.agiBonus;
+      player.intelligence += tmpl.intBonus;
+      player.vitality += tmpl.vitBonus;
+      player.dexterity += tmpl.dexBonus;
+      
+      // Recalculate derived stats
+      player.attack = player.level * 2 + player.strength;
+      player.defense = player.vitality;
+      
+      // Add starting skills
+      for (const auto& skill : tmpl.startingSkills) {
+        player.learnedSkills.push_back(skill);
+      }
+      break;
+    }
+  }
+  
+  loadAssets();
+  return true;
+}
 }

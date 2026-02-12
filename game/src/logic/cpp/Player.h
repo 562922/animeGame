@@ -3,6 +3,7 @@
 #include <vector>
 #include <unordered_map>
 #include <map>
+#include "CharacterCreation.h"
 
 // Item struct
 struct Item {
@@ -128,6 +129,11 @@ struct Player {
   // Combat state
   bool inCombat = false;
   std::string currentTargetID;
+  
+  // Character customization and class
+  CharacterCustomization customization;
+  CharacterClass charClass = CharacterClass::SWORDSMAN;
+  std::vector<std::string> selectedFriends;  // Friend IDs added during character creation
   
   // Timestamps
   long long createdAt = 0;

@@ -6,7 +6,27 @@ import path from "path";
 export function loadJSON(filePath) {
   try {
     const raw = fs.readFileSync(filePath, "utf-8");
-    return JSON.parse(raw);
+    const data = JSON.parse(raw);
+    // Normalize common asset-prefixed fields to legacy shapes for compatibility
+    function normalize(obj) {
+      if (!obj || typeof obj !== 'object') return obj;
+      // NPC normalization
+      if (obj.npcStats) obj.stats = obj.npcStats;
+      if (obj.npcPosition) obj.position = obj.npcPosition;
+      if (obj.npcInventory) obj.inventory = obj.npcInventory;
+      if (obj.npcQuests) obj.quests = obj.npcQuests;
+      if (obj.npcSkills) obj.skills = obj.npcSkills;
+      if (obj.npcShopType) obj.shopType = obj.npcShopType;
+      // Enemy normalization
+      if (obj.enemyStats) obj.stats = obj.enemyStats;
+      if (obj.enemyPosition) obj.position = obj.enemyPosition;
+      if (obj.enemyDrops) obj.deathDrops = obj.enemyDrops;
+      // Item normalization (keep existing keys but handle some variants)
+      if (obj.itemStats && !obj.itemStats && obj.stats) obj.itemStats = obj.stats;
+      return obj;
+    }
+    if (Array.isArray(data)) return data.map(normalize);
+    return normalize(data);
   } catch (err) {
     console.error(`[JS] Failed to load JSON: ${filePath}`, err);
     return null;

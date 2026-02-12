@@ -10,6 +10,8 @@
 #include "SaveSystem.h"
 #include "DialogueSystem.h"
 #include "SkillSystem.h"
+class AuthManager;
+class CharacterCreation;
 
 class GameLogic {
 public:
@@ -31,6 +33,14 @@ public:
   void resumeGame();
   void exitGame();
   bool isRunning() const;
+  // Authentication
+  bool runAuthentication();
+  
+  // Character creation
+  CharacterCreation* getCharacterCreation() { return characterCreation.get(); }
+  bool createCharacterWithCustomization(const std::string& playerName, 
+                                         const CharacterCustomization& custom, 
+                                         CharacterClass charClass);
   
   // Player management
   Player getPlayer() const { return player; }
@@ -78,6 +88,8 @@ private:
   std::unique_ptr<SaveSystem> saveSystem;
   std::unique_ptr<DialogueSystem> dialogueSystem;
   std::unique_ptr<SkillSystem> skillSystem;
+  std::unique_ptr<AuthManager> authManager;
+  std::unique_ptr<CharacterCreation> characterCreation;
   
   // Timing
   float accumulatedDeltaTime = 0.0f;

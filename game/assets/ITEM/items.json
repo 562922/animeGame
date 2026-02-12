@@ -2,46 +2,44 @@
   {
     "itemID": 0,
     "itemName": "Elucidator",
-    "itemType": "Weapon",
-    "itemSubtype": "Longsword",
+    "itemType": "Longsword",
     "itemSlot": "Hand",
     "itemRarity": "Unique",
-    "DamageType": "Slashing",
+    "damageType": "Slashing",
+    "itemRange": "Short",
     "itemStats": {
-      "STR": 15,
-      "AGI": 10,
-      "ATKPOW": 23,
-      "CRT": 14,
-      "DEF": 6,
-      "DEX": 16,
-      "INT": 15,
-      "MIND": 14,
-      "MP": 20,
-      "STA": 14,
-      "CON": 8
+      "HP": 0,
+      "STA": 0,
+      "STR": 100,
+      "DEX": 70,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 25,
+      "CRD": 50
     },
     "itemReqs": {
-      "level": 1,
-      "Sword Skills": [
-        "Swordsmanship",
-        "Sword Hadnling",
-        "Sword Master"
-      ]
-    },
-    "obtained": true
+      "level": 1
+    }
   },
   {
     "itemID": 1,
-    "itemName": "Iron Longsword",
-    "itemType": "Weapon",
-    "itemSubtype": "Longsword",
+    "itemName": "Longsword",
+    "itemType": "Longsword",
     "itemSlot": "Hand",
     "itemRarity": "Common",
-    "DamageType": "Slashing",
+    "damageType": "Slashing",
+    "itemRange": "Short",
     "itemStats": {
-      "STR": 3,
-      "DEX": 1,
-      "ATKPOW": 8
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
       "level": 1
@@ -49,101 +47,137 @@
   },
   {
     "itemID": 2,
-    "itemName": "Fencer's Rapier",
-    "itemType": "Weapon",
-    "itemSubtype": "Rapier",
+    "itemName": "Shortsword",
+    "itemType": "Shortsword",
     "itemSlot": "Hand",
-    "itemRarity": "Uncommon",
-    "DamageType": "Piercing",
+    "itemRarity": "Common",
+    "damageType": "Slashing",
+    "itemRange": "Short",
     "itemStats": {
-      "DEX": 4,
-      "CRT": 5,
-      "ATKPOW": 6
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
-      "level": 3
+      "level": 1
     }
   },
   {
     "itemID": 3,
-    "itemName": "Desert Scimitar",
-    "itemType": "Weapon",
-    "itemSubtype": "Scimitar",
+    "itemName": "Katana",
+    "itemType": "Katana",
     "itemSlot": "Hand",
     "itemRarity": "Uncommon",
-    "DamageType": "Slashing",
+    "damageType": "Slashing",
+    "itemRange": "Short",
     "itemStats": {
-      "AGI": 3,
-      "DEX": 2,
-      "ATKPOW": 7
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 5,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 7,
+      "CRD": 10
     },
     "itemReqs": {
-      "level": 4
+      "level": 1
     }
   },
   {
     "itemID": 4,
-    "itemName": "Knightbreaker Greatsword",
-    "itemType": "Weapon",
-    "itemSubtype": "Greatsword",
+    "itemName": "Rapier",
+    "itemType": "Rapier",
     "itemSlot": "Hand",
-    "itemRarity": "Rare",
-    "DamageType": "Slashing",
+    "itemRarity": "Uncommon",
+    "damageType": "Piercing",
+    "itemRange": "Short",
     "itemStats": {
-      "STR": 6,
-      "STA": 2,
-      "ATKPOW": 14
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 15,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
-      "level": 8
+      "level": 1
     }
   },
   {
     "itemID": 5,
-    "itemName": "Shadow Dagger",
-    "itemType": "Weapon",
-    "itemSubtype": "Dagger",
+    "itemName": "Greatsword",
+    "itemType": "Greatsword",
     "itemSlot": "Hand",
-    "itemRarity": "Uncommon",
-    "DamageType": "Piercing",
+    "itemRarity": "Rare",
+    "damageType": "Slashing",
+    "itemRange": "Short",
     "itemStats": {
-      "DEX": 3,
-      "AGI": 3,
-      "CRT": 8
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
-      "level": 2
+      "level": 1
     }
   },
   {
     "itemID": 6,
-    "itemName": "Dwarven Battleaxe",
-    "itemType": "Weapon",
-    "itemSubtype": "Battleaxe",
+    "itemName": "Dagger",
+    "itemType": "Dagger",
     "itemSlot": "Hand",
-    "itemRarity": "Rare",
-    "DamageType": "Slashing",
+    "itemRarity": "Common",
+    "damageType": "Piercing",
+    "itemRange": "Short",
     "itemStats": {
-      "STR": 5,
-      "CON": 2,
-      "ATKPOW": 12
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
-      "level": 7
+      "level": 1
     }
   },
   {
     "itemID": 7,
-    "itemName": "Hunter's Hand Axe",
-    "itemType": "Weapon",
-    "itemSubtype": "Hand Axe",
+    "itemName": "Battleaxe",
+    "itemType": "Battleaxe",
     "itemSlot": "Hand",
-    "itemRarity": "Common",
-    "DamageType": "Slashing",
+    "itemRarity": "Uncommon",
+    "damageType": "Slashing",
+    "itemRange": "Short",
     "itemStats": {
-      "STR": 2,
-      "DEX": 2,
-      "ATKPOW": 6
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
       "level": 1
@@ -151,82 +185,91 @@
   },
   {
     "itemID": 8,
-    "itemName": "Executioner's Greataxe",
-    "itemType": "Weapon",
-    "itemSubtype": "Great Axe",
+    "itemName": "Handaxe",
+    "itemType": "Handaxe",
     "itemSlot": "Hand",
-    "itemRarity": "Epic",
-    "DamageType": "Slashing",
+    "itemRarity": "Common",
+    "damageType": "Slashing",
+    "itemRange": "Short",
     "itemStats": {
-      "STR": 8,
-      "ATKPOW": 18,
-      "CRT": 5
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
-      "level": 12
+      "level": 1
     }
   },
   {
     "itemID": 9,
-    "itemName": "Cleric's Mace",
-    "itemType": "Weapon",
-    "itemSubtype": "Mace",
+    "itemName": "Mace",
+    "itemType": "Mace",
     "itemSlot": "Hand",
-    "itemRarity": "Uncommon",
-    "DamageType": "Blunt",
+    "itemRarity": "Common",
+    "damageType": "Blunt",
+    "itemRange": "Short",
     "itemStats": {
-      "STR": 3,
-      "MIND": 2,
-      "ATKPOW": 7
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
-      "level": 3
+      "level": 1
     }
   },
   {
     "itemID": 10,
-    "itemName": "Iron Warhammer",
-    "itemType": "Weapon",
-    "itemSubtype": "Warhammer",
+    "itemName": "Polearm",
+    "itemType": "Polearm",
     "itemSlot": "Hand",
-    "itemRarity": "Rare",
-    "DamageType": "Blunt",
+    "itemRarity": "Uncommon",
+    "damageType": "Piercing",
+    "itemRange": "Medium",
     "itemStats": {
-      "STR": 6,
-      "ATKPOW": 15
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
-      "level": 9
+      "level": 1
     }
   },
   {
     "itemID": 11,
-    "itemName": "Royal Halberd",
-    "itemType": "Weapon",
-    "itemSubtype": "Halberd",
-    "itemSlot": "Hand",
-    "itemRarity": "Rare",
-    "DamageType": "Slashing",
-    "itemStats": {
-      "STR": 4,
-      "DEX": 2,
-      "ATKPOW": 11
-    },
-    "itemReqs": {
-      "level": 6
-    }
-  },
-  {
-    "itemID": 12,
-    "itemName": "Infantry Spear",
-    "itemType": "Weapon",
-    "itemSubtype": "Spear",
+    "itemName": "Knuckles",
+    "itemType": "Knuckle",
     "itemSlot": "Hand",
     "itemRarity": "Common",
-    "DamageType": "Piercing",
+    "damageType": "Blunt",
+    "itemRange": "Short",
     "itemStats": {
-      "DEX": 2,
-      "ATKPOW": 7
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
       "level": 1
@@ -234,48 +277,68 @@
   },
   {
     "itemID": 13,
-    "itemName": "Steel Knuckle Dusters",
-    "itemType": "Weapon",
-    "itemSubtype": "Knuckle",
+    "itemName": "Longbow",
+    "itemType": "Longbow",
     "itemSlot": "Hand",
     "itemRarity": "Uncommon",
-    "DamageType": "Blunt",
+    "damageType": "Piercing",
+    "itemRange": "Long",
     "itemStats": {
-      "DEX": 3,
-      "AGI": 2,
-      "ATKPOW": 6
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
-      "level": 2
+      "level": 1
     }
   },
   {
     "itemID": 14,
-    "itemName": "Oak Longbow",
-    "itemType": "Weapon",
-    "itemSubtype": "Longbow",
+    "itemName": "Shortbow",
+    "itemType": "Shortbow",
     "itemSlot": "Hand",
-    "itemRarity": "Uncommon",
-    "DamageType": "Piercing",
+    "itemRarity": "Common",
+    "damageType": "Piercing",
+    "itemRange": "Long",
     "itemStats": {
-      "DEX": 4,
-      "ATKPOW": 9
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
-      "level": 4
+      "level": 1
     }
   },
   {
     "itemID": 15,
-    "itemName": "Balanced Throwing Knife",
-    "itemType": "Weapon",
-    "itemSubtype": "Throwing Knife",
+    "itemName": "Quarterstaff",
+    "itemType": "Staff",
     "itemSlot": "Hand",
     "itemRarity": "Common",
-    "DamageType": "Piercing",
+    "damageType": "Blunt",
+    "itemRange": "Medium",
     "itemStats": {
-      "DEX": 3,
-      "CRT": 4
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
       "level": 1
@@ -283,29 +346,68 @@
   },
   {
     "itemID": 16,
-    "itemName": "Apprentice Staff",
-    "itemType": "Weapon",
-    "itemSubtype": "Staff",
-    "itemSlot": "Hand",
-    "itemRarity": "Uncommon",
-    "DamageType": "Arcane",
+    "itemName": "Armor",
+    "itemType": "Armor",
+    "itemSlot": "Chest",
+    "itemRarity": "Common",
+    "itemRange": null,
+    "damageType": null,
     "itemStats": {
-      "INT": 4,
-      "MP": 30
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
     },
     "itemReqs": {
-      "level": 3
+      "level": 1
+    }
+  },
+  {
+    "itemID": 17,
+    "itemName": "Accessory",
+    "itemType": "Accessory",
+    "itemSlot": "Ring",
+    "itemRarity": "Common",
+    "itemRange": null,
+    "damageType": null,
+    "itemStats": {
+      "HP": 0,
+      "STA": 0,
+      "STR": 10,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 5,
+      "CRD": 10
+    },
+    "itemReqs": {
+      "level": 1
     }
   },
   {
     "itemID": 18,
-    "itemName": "Leather Vest",
-    "itemType": "Light Armor",
-    "itemSlot": "Chest",
+    "itemName": "Health Potion",
+    "itemType": "Consumable",
+    "itemSlot": "",
     "itemRarity": "Common",
+    "itemRange": null,
+    "damageType": null,
     "itemStats": {
-      "DEF": 5,
-      "AGI": 1
+      "HP": 100,
+      "STA": 0,
+      "STR": 0,
+      "DEX": 0,
+      "VIT": 0,
+      "LUK": 0,
+      "DEF": 0,
+      "CRC": 0,
+      "CRD": 0
     },
     "itemReqs": {
       "level": 1
@@ -313,45 +415,25 @@
   },
   {
     "itemID": 19,
-    "itemName": "Steel Plate Armor",
-    "itemType": "Heavy Armor",
-    "itemSlot": "Chest",
-    "itemRarity": "Rare",
-    "itemStats": {
-      "DEF": 15,
-      "CON": 3,
-      "AGI": -2
-    },
+    "itemName": "Key Item",
+    "itemType": "KeyItem",
+    "itemSlot": null,
+    "itemRarity": "Unique",
+    "itemRange": null,
+    "damageType": null,
+    "itemStats": null,
     "itemReqs": {
-      "level": 8
+      "playerQuests": {
+        "main": [
+          {
+            "questID": 0,
+            "questName": "Quest Name",
+            "questProgress": 0
+          }
+        ],
+        "side": [],
+        "daily": []
+      }
     }
-  },
-  {
-    "itemID": 20,
-    "itemName": "Ring of Precision",
-    "itemType": "Accessory",
-    "itemSlot": "Ring",
-    "itemRarity": "Uncommon",
-    "itemStats": {
-      "DEX": 2,
-      "CRT": 5
-    }
-  },
-  {
-    "itemID": 21,
-    "itemName": "Health Potion",
-    "itemType": "Consumable",
-    "itemSubtype": "Potion",
-    "itemRarity": "Common",
-    "Effects": {
-      "HealHP": 100
-    }
-  },
-  {
-    "itemID": 23,
-    "itemName": "Ancient Gate Key",
-    "itemType": "QuestItem",
-    "itemSubtype": "Key",
-    "itemStats": {}
   }
 ]

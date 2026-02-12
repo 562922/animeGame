@@ -1,0 +1,13 @@
+{
+  "npcID": 0,
+  "dialogue": {
+    "1": {
+      "greetings": ["Welcome to Aincrad."],
+      "general": ["The world is larger than you imagine."],
+      "farewells": ["Farewell, adventurer."],
+      "lore": ["Creator of this world."],
+      "shop": [],
+      "quests": {}
+    }
+  }
+}

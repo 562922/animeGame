@@ -1,0 +1,6 @@
+{
+  "npcID": 9,
+  "dialogue": {
+    "1": { "greetings": ["Stick with your party."], "misc": [] }
+  }
+}

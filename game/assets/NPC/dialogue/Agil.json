@@ -1,0 +1,6 @@
+{
+  "npcID": 8,
+  "dialogue": {
+    "1": { "greetings": ["Keep your friends close."], "shop": [] }
+  }
+}

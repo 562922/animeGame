@@ -1,0 +1,6 @@
+{
+  "npcID": 1,
+  "dialogue": {
+    "1": { "greetings": ["Looking for a blade?"], "shop": ["Elucidator", "Longsword"] }
+  }
+}

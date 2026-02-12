@@ -7,7 +7,23 @@ static std::string readFileSimple(const std::string &path) {
   std::ifstream in(path);
   if (!in) return "";
   std::ostringstream ss; ss << in.rdbuf();
-  return ss.str();
+  std::string s = ss.str();
+  // Lightweight normalization: map new prefixed keys to legacy keys
+  auto replaceAll = [](std::string &str, const std::string &from, const std::string &to) {
+    size_t start_pos = 0;
+    while((start_pos = str.find(from, start_pos)) != std::string::npos) {
+      str.replace(start_pos, from.length(), to);
+      start_pos += to.length();
+    }
+  };
+  replaceAll(s, "\"npcStats\"", "\"stats\"");
+  replaceAll(s, "\"npcPosition\"", "\"position\"");
+  replaceAll(s, "\"npcInventory\"", "\"inventory\"");
+  replaceAll(s, "\"npcQuests\"", "\"quests\"");
+  replaceAll(s, "\"enemyStats\"", "\"stats\"");
+  replaceAll(s, "\"enemyPosition\"", "\"position\"");
+  replaceAll(s, "\"enemyDrops\"", "\"deathDrops\"");
+  return s;
 }
 
 ItemManager::ItemManager(const std::string &assetsRoot) : assetsRoot(assetsRoot) {}

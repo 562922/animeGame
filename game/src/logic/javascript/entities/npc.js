@@ -4,7 +4,7 @@ import { loadPlayer, savePlayer } from "../player/player.js";
 import { loadQuest, rewardQuest } from "../player/quest.js";
 
 const NPCS_FILE = path.join(process.cwd(), "game", "assets", "NPC", "npcs.json");
-const DIALOGUE_FILE = path.join(process.cwd(), "game", "assets", "NPC", "dialogue.json");
+const DIALOGUE_DIR = path.join(process.cwd(), "game", "assets", "NPC", "dialogue");
 
 export function startDialogue(npcID, playerID) {
 	const npcs = loadJSON(NPCS_FILE) || [];
@@ -15,10 +15,14 @@ export function startDialogue(npcID, playerID) {
 
 export function advanceDialogue(dialogueID, choice) {
 	// for now just return the node if present
-	const dialog = loadJSON(DIALOGUE_FILE) || {};
-	// dialogueID may be name.key
+	// dialogueID format: "Npc Name.path.to.node" or just "NpcName.key"
 	const parts = String(dialogueID).split(".");
-	let node = dialog;
+	if (parts.length === 0) return null;
+	const npcName = parts.shift();
+	const safeName = String(npcName).replace(/\s+/g, "_");
+	const filePath = path.join(DIALOGUE_DIR, `${safeName}.json`);
+	const dialogData = loadJSON(filePath) || {};
+	let node = dialogData.dialogue || dialogData;
 	for (const p of parts) {
 		if (node[p] === undefined) return null;
 		node = node[p];
@@ -57,11 +61,14 @@ export function onQuestAccepted() {}
 export function onQuestCompleted() {}
 
 export function getDialogueTree(npcID) {
-	const dialog = loadJSON(DIALOGUE_FILE) || {};
 	const npcs = loadJSON(NPCS_FILE) || [];
 	const npc = npcs.find((n) => n.npcID === npcID);
 	if (!npc) return null;
-	return dialog[npc.npcName] || null;
+	const safeName = String(npc.npcName).replace(/\s+/g, "_");
+	const filePath = path.join(DIALOGUE_DIR, `${safeName}.json`);
+	const data = loadJSON(filePath) || null;
+	if (!data) return null;
+	return data.dialogue || data;
 }
 
 export function checkQuestCompletion(playerID, questID) {

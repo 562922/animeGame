@@ -1,0 +1,6 @@
+{
+  "npcID": 5,
+  "dialogue": {
+    "1": { "greetings": ["Brave one, help the farms."], "quests": { "Cows' Counter Attack": {} } }
+  }
+}

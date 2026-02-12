@@ -14,6 +14,8 @@ add_library(GameLogic STATIC
   SaveSystem.cpp
   DialogueSystem.cpp
   SkillSystem.cpp
+  AuthManager.cpp
+  CharacterCreation.cpp
 )
 
 target_include_directories(GameLogic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

@@ -1,122 +1,137 @@
 [
     {
+        "modID": 0,
         "modName": "Cooldown Reduction",
-        "modType": "Combat Modifier",
-        "description": "Reduces Sword Skill cooldown time.",
-        "applicableSkills": "Weapon Skills, Combat Extra Skills",
-        "unlockCondition": "Skill proficiency milestones (every 50 levels)",
-        "stackable": true
+        "modType": "Combat",
+        "modDescription": "Reduces Sword Skill cooldown time.",
+        "modApplicableSkills": "Weapon Skills, Combat Extra Skills",
+        "modUnlockCondition": "Skill proficiency milestones (every 50 levels)",
+        "modStackable": true
     },
     {
+        "modID": 1,
         "modName": "Extended Reach",
-        "modType": "Combat Modifier",
-        "description": "Increases effective attack range of melee weapons.",
-        "applicableSkills": "One-Handed Sword, Two-Handed Sword, Spear",
-        "unlockCondition": "High weapon skill proficiency",
-        "stackable": true
+        "modType": "Combat",
+        "modDescription": "Increases effective attack range of melee weapons.",
+        "modApplicableSkills": "One-Handed Sword, Two-Handed Sword, Spear",
+        "modUnlockCondition": "High weapon skill proficiency",
+        "modStackable": true
     },
     {
+        "modID": 2,
         "modName": "Accuracy Boost",
-        "modType": "Combat Modifier",
-        "description": "Improves hit accuracy and reduces miss chance.",
-        "applicableSkills": "All Weapon Skills",
-        "unlockCondition": "Weapon skill leveling",
-        "stackable": true
+        "modType": "Combat",
+        "modDescription": "Improves hit accuracy and reduces miss chance.",
+        "modApplicableSkills": "All Weapon Skills",
+        "modUnlockCondition": "Weapon skill leveling",
+        "modStackable": true
     },
     {
+        "modID": 3,
         "modName": "Critical Damage Boost",
-        "modType": "Combat Modifier",
-        "description": "Increases damage dealt on critical hits.",
-        "applicableSkills": "Critical Strike, Weapon Skills",
-        "unlockCondition": "Critical Strike proficiency",
-        "stackable": true
+        "modType": "Combat",
+        "modDescription": "Increases damage dealt on critical hits.",
+        "modApplicableSkills": "Critical Strike, Weapon Skills",
+        "modUnlockCondition": "Critical Strike proficiency",
+        "modStackable": true
     },
     {
+        "modID": 4,
         "modName": "Defense Penetration",
-        "modType": "Combat Modifier",
-        "description": "Ignores a percentage of enemy defense.",
-        "applicableSkills": "Weapon Skills",
-        "unlockCondition": "Advanced combat proficiency",
-        "stackable": false
+        "modType": "Combat",
+        "modDescription": "Ignores a percentage of enemy defense.",
+        "modApplicableSkills": "Weapon Skills",
+        "modUnlockCondition": "Advanced combat proficiency",
+        "modStackable": false
     },
     {
+        "modID": 5,
         "modName": "Stamina Cost Reduction",
         "modType": "Resource Modifier",
-        "description": "Reduces stamina consumption for skills.",
-        "applicableSkills": "Sprint, Roll/Dodge, Sword Skills",
-        "unlockCondition": "Skill usage",
-        "stackable": true
+        "modDescription": "Reduces stamina consumption for skills.",
+        "modApplicableSkills": "Sprint, Roll/Dodge, Sword Skills",
+        "modUnlockCondition": "Skill usage",
+        "modStackable": true
     },
     {
+        "modID": 6,
         "modName": "Tracking",
         "modType": "Detection Modifier",
-        "description": "Improves detection of enemies, traps, and items.",
-        "applicableSkills": "Searching, Tracking",
-        "unlockCondition": "Searching skill mods",
-        "stackable": true
+        "modDescription": "Improves detection of enemies, traps, and items.",
+        "modApplicableSkills": "Searching, Tracking",
+        "modUnlockCondition": "Searching skill mods",
+        "modStackable": true
     },
     {
+        "modID": 7,
         "modName": "Detection Radius Increase",
         "modType": "Detection Modifier",
-        "description": "Expands detection radius on the minimap.",
-        "applicableSkills": "Tracking, Perception",
-        "unlockCondition": "Tracking proficiency",
-        "stackable": true
+        "modDescription": "Expands detection radius on the minimap.",
+        "modApplicableSkills": "Tracking, Perception",
+        "modUnlockCondition": "Tracking proficiency",
+        "modStackable": true
     },
     {
+        "modID": 8,
         "modName": "Crafting Success Rate Boost",
         "modType": "Crafting Modifier",
-        "description": "Increases chance of successful crafting.",
-        "applicableSkills": "Blacksmithing, Alchemy, Cooking",
-        "unlockCondition": "Life skill leveling",
-        "stackable": true
+        "modDescription": "Increases chance of successful crafting.",
+        "modApplicableSkills": "Blacksmithing, Alchemy, Cooking",
+        "modUnlockCondition": "Life skill leveling",
+        "modStackable": true
     },
     {
+        "modID": 9,
         "modName": "Quality Enhancement",
         "modType": "Crafting Modifier",
-        "description": "Improves quality tier of crafted items.",
-        "applicableSkills": "Blacksmithing, Cooking",
-        "unlockCondition": "High proficiency",
-        "stackable": false
+        "modDescription": "Improves quality tier of crafted items.",
+        "modApplicableSkills": "Blacksmithing, Cooking",
+        "modUnlockCondition": "High proficiency",
+        "modStackable": false
     },
     {
+        "modID": 10,
         "modName": "Durability Preservation",
         "modType": "Equipment Modifier",
-        "description": "Reduces durability loss of equipment.",
-        "applicableSkills": "Weapon Skills, Blacksmithing",
-        "unlockCondition": "Advanced weapon mastery",
-        "stackable": true
+        "modDescription": "Reduces durability loss of equipment.",
+        "modApplicableSkills": "Weapon Skills, Blacksmithing",
+        "modUnlockCondition": "Advanced weapon mastery",
+        "modStackable": true
     },
     {
+        "modID": 11,
         "modName": "Movement Speed Boost",
         "modType": "Movement Modifier",
-        "description": "Increases base movement speed.",
-        "applicableSkills": "Sprint, Movement Skills",
-        "unlockCondition": "Movement skill leveling",
-        "stackable": true
+        "modDescription": "Increases base movement speed.",
+        "modApplicableSkills": "Sprint, Movement Skills",
+        "modUnlockCondition": "Movement skill leveling",
+        "modStackable": true
     },
     {
+        "modID": 12,
         "modName": "Evasion Boost",
         "modType": "Movement Modifier",
-        "description": "Improves dodge success rate.",
-        "applicableSkills": "Roll/Dodge",
-        "unlockCondition": "Dodge proficiency",
-        "stackable": true
+        "modDescription": "Improves dodge success rate.",
+        "modApplicableSkills": "Roll/Dodge",
+        "modUnlockCondition": "Dodge proficiency",
+        "modStackable": true
     },
     {
+        "modID": 13,
         "modName": "HP Regeneration",
         "modType": "Survival Modifier",
-        "description": "Gradually restores HP over time.",
-        "applicableSkills": "Health Boost, Survival Skills",
-        "unlockCondition": "High HP skill proficiency",
-        "stackable": false
+        "modDescription": "Gradually restores HP over time.",
+        "modApplicableSkills": "Health Boost, Survival Skills",
+        "modUnlockCondition": "High HP skill proficiency",
+        "modStackable": false
     },
     {
+        "modID": 14,
         "modName": "SP Regeneration",
         "modType": "Survival Modifier",
-        "description": "Gradually restores stamina/SP over time.",
-        "applicableSkills": "Stamina Boost",
-        "unlockCondition": "Stamina skill leveling",
-        "stackable": false
+        "modDescription": "Gradually restores stamina/SP over time.",
+        "modApplicableSkills": "Stamina Boost",
+        "modUnlockCondition": "Stamina skill leveling",
+        "modStackable": false
     }
 ]

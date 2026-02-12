@@ -1,0 +1,8 @@
+[
+    {
+        "effectID": 0,
+        "effectName": "Poisoned",
+        "duration": 30,
+        "statModifiers": { "HP": -5 }
+    }
+]

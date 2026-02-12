@@ -5,43 +5,66 @@
   "password": "projectAincrad25",
   "LVL": 1,
   "EXP": 0,
-  "stats": {
+  "playerStats": {
     "HP": 100,
-    "STA": 0,
+    "STA": 10,
     "STR": 10,
     "DEX": 10,
-    "CON": 10,
+    "VIT": 10,
     "LUK": 10,
     "DEF": 10,
     "CRC": 10,
     "CRD": 10
   },
-  "inventory": {
+  "playerInventory": {
     "equipment": {
-      "Weapons": {
-        "Slot1": {
+      "weapons": [
+        {
           "itemID": 0,
           "itemName": "Elucidator",
-          "quantity": "1"
+          "quantity": 1,
+          "equipped": true,
+          "slot": "rHand"
         }
-      }
+      ]
     },
     "items": {}
   },
-  "swordSkills": {},
-  "quests": {
-    "main": {},
-    "side": {},
-    "daily": {}
+  "playerSwordSkills": [
+    {
+      "skillID": 0,
+      "skillName": "Sword Slash",
+      "damageType": "Slashing",
+      "baseDamage": 10,
+      "staminaCost": 2,
+      "description": "Slash with a sword."
+    }
+  ],
+  "playerQuests": {
+    "main": [
+      {
+        "questID": 0,
+        "questName": "Quest Name",
+        "questProgress": 0
+      }
+    ],
+    "side": [],
+    "daily": []
   },
-  "position": {
+  "playerPosition": {
     "mapID": 0,
     "X": 100,
-    "Y": 200,
-    "Z": 0
+    "Z": 200,
+    "Y": 0
   },
-  "cooldowns": {
-    "Power Strike": 1770741069162
-  },
-  "statusEffects": []
+  "statusEffects": [
+    {
+      "effectID": 0,
+      "effectName": "Poisoned",
+      "duration": 30,
+      "statModifiers": {
+        "HP": -5
+      }
+    }
+  ]
 }

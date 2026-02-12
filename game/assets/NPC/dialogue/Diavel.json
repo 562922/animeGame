@@ -1,0 +1,6 @@
+{
+  "npcID": 11,
+  "dialogue": {
+    "1": { "greetings": ["Strong fighters welcome."], "misc": [] }
+  }
+}

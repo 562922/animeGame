@@ -3,40 +3,40 @@
         "dungeonID": 0,
         "rooms": [
             {
-                "d_roomID": 0,
-                "type": "basic",
-                "shape": "rect",
-                "dimensions": {
+                "roomID": 0,
+                "roomType": "basic",
+                "roomShape": "rect",
+                "roomDimensions": {
                     "H": 15,
                     "W": 25,
                     "D": 30
                 }
             },
             {
-                "d_roomID": 1,
-                "type": "basic",
-                "shape": "elip",
-                "dimensions": {
+                "roomID": 1,
+                "roomType": "basic",
+                "roomShape": "elip",
+                "roomDimensions": {
                     "H": 15,
                     "a": 3,
                     "b": 1.5
                 }
             },
             {
-                "d_roomID": 2,
-                "type": "loot",
-                "shape": "elip",
-                "dimensions": {
+                "roomID": 2,
+                "roomType": "loot",
+                "roomShape": "elip",
+                "roomDimensions": {
                     "H": 15,
                     "a": 3,
                     "b": 1.5
                 }
             },
             {
-                "d_roomID": 3,
-                "type": "trap",
-                "shape": "rect",
-                "dimensions": {
+                "roomID": 3,
+                "roomType": "trap",
+                "roomShape": "rect",
+                "roomDimensions": {
                     "H": 30,
                     "W": 15,
                     "D": 15
@@ -48,40 +48,40 @@
         "dungeonID": 1,
         "rooms": [
             {
-                "d_roomID": 0,
-                "type": "basic",
-                "shape": "rect",
-                "dimensions": {
+                "roomID": 0,
+                "roomType": "basic",
+                "roomShape": "rect",
+                "roomDimensions": {
                     "H": 15,
                     "W": 25,
                     "D": 30
                 }
             },
             {
-                "d_roomID": 1,
-                "type": "basic",
-                "shape": "elip",
-                "dimensions": {
+                "roomID": 1,
+                "roomType": "basic",
+                "roomShape": "elip",
+                "roomDimensions": {
                     "H": 15,
                     "a": 3,
                     "b": 1.5
                 }
             },
             {
-                "d_roomID": 2,
-                "type": "loot",
-                "shape": "elip",
-                "dimensions": {
+                "roomID": 2,
+                "roomType": "loot",
+                "roomShape": "elip",
+                "roomDimensions": {
                     "H": 15,
                     "a": 3,
                     "b": 1.5
                 }
             },
             {
-                "d_roomID": 3,
-                "type": "trap",
-                "shape": "rect",
-                "dimensions": {
+                "roomID": 3,
+                "roomType": "trap",
+                "roomShape": "rect",
+                "roomDimensions": {
                     "H": 30,
                     "W": 15,
                     "D": 15

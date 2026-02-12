@@ -1,0 +1,6 @@
+{
+  "npcID": 10,
+  "dialogue": {
+    "1": { "greetings": ["Be careful out there."], "misc": [] }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "npcID": 6,
+  "dialogue": {
+    "1": { "greetings": ["I have tasks for capable fighters."], "quests": {} }
+  }
+}

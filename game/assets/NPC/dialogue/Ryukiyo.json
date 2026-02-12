@@ -1,0 +1,6 @@
+{
+  "npcID": 4,
+  "dialogue": {
+    "1": { "greetings": ["Show me your skills."], "quests": { "Secret Medicine of the Forest": {} } }
+  }
+}

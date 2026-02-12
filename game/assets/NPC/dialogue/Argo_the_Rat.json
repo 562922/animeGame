@@ -1,0 +1,6 @@
+{
+  "npcID": 7,
+  "dialogue": {
+    "1": { "greetings": ["Information for a price."], "misc": ["Rumors", "Tips"] }
+  }
+}
