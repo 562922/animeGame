@@ -16,6 +16,7 @@ GameLogic::GameLogic(const std::string &assetsRoot)
   saveSystem = std::make_unique<SaveSystem>("./saves/");
   dialogueSystem = std::make_unique<DialogueSystem>();
   skillSystem = std::make_unique<SkillSystem>();
+  musicSystem = std::make_unique<MusicSystem>(assetsRoot);
   authManager = std::make_unique<AuthManager>(saveSystem.get());
   characterCreation = std::make_unique<CharacterCreation>();
 }
@@ -76,6 +77,11 @@ bool GameLogic::loadGame(const std::string& saveSlot) {
 }
 
 bool GameLogic::loadAssets() {
+  // Load music catalog
+  if (!musicSystem->loadMusicCatalog()) {
+    std::cerr << "Warning: Failed to load music catalog" << std::endl;
+  }
+  
   // Load skill definitions
   skillSystem->loadSkillsFromAssets(assetsRoot);
   
@@ -443,5 +449,27 @@ bool GameLogic::createCharacterWithCustomization(const std::string& playerName,
   
   loadAssets();
   return true;
+}
+
+void GameLogic::changeLocationMusic(const std::string& mapID) {
+  if (musicSystem) {
+    musicSystem->playLocationMusic(mapID);
+  }
+}
+
+void GameLogic::changeCombatMusic(bool isBoss) {
+  if (musicSystem) {
+    if (isBoss) {
+      musicSystem->playCombatMusic("bossCombat");
+    } else {
+      musicSystem->playCombatMusic("regularCombat");
+    }
+  }
+}
+
+void GameLogic::playEventMusic(const std::string& eventType) {
+  if (musicSystem) {
+    musicSystem->playEventMusic(eventType);
+  }
 }
 }

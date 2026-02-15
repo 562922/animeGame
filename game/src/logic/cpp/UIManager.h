@@ -29,7 +29,8 @@ enum class UIPanel {
   DIALOGUE = 7,
   SETTINGS = 8,
   PAUSE = 9,
-  LOADING = 10
+  LOADING = 10,
+  MUSIC = 11
 };
 
 // UI Element base
@@ -97,6 +98,13 @@ public:
   // Notifications
   void showNotification(const std::string& title, const std::string& message);
   
+  // Music menu
+  void showMusicMenu();
+  void hideMusicMenu();
+  bool isMusicMenuVisible() const;
+  void selectMusicTrack(int trackID);
+  int getSelectedMusicTrack() const { return selectedMusicTrack; }
+  
   // Pause
   void pauseGame();
   void resumeGame();
@@ -107,4 +115,6 @@ private:
   HUDData hudData;
   std::vector<std::string> chatLog;
   std::map<UIPanel, UIElement> panels;
+  int selectedMusicTrack = -1;
+  bool musicMenuVisible = false;
 };

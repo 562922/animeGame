@@ -10,6 +10,7 @@
 #include "SaveSystem.h"
 #include "DialogueSystem.h"
 #include "SkillSystem.h"
+#include "MusicSystem.h"
 class AuthManager;
 class CharacterCreation;
 
@@ -60,6 +61,12 @@ public:
   // UI
   UIManager* getUIManager() { return uiManager.get(); }
   
+  // Music
+  MusicSystem* getMusicSystem() { return musicSystem.get(); }
+  void changeLocationMusic(const std::string& mapID);
+  void changeCombatMusic(bool isBoss = false);
+  void playEventMusic(const std::string& eventType);
+  
   // Save/Load
   bool quickSave();
   bool quickLoad();
@@ -88,6 +95,7 @@ private:
   std::unique_ptr<SaveSystem> saveSystem;
   std::unique_ptr<DialogueSystem> dialogueSystem;
   std::unique_ptr<SkillSystem> skillSystem;
+  std::unique_ptr<MusicSystem> musicSystem;
   std::unique_ptr<AuthManager> authManager;
   std::unique_ptr<CharacterCreation> characterCreation;
   

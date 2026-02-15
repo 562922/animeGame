@@ -75,3 +75,21 @@ void UIManager::resumeGame() {
   menuState.isPaused = false;
   setGameState(GameState::IN_GAME);
 }
+
+void UIManager::showMusicMenu() {
+  musicMenuVisible = true;
+  showPanel(UIPanel::MUSIC);
+}
+
+void UIManager::hideMusicMenu() {
+  musicMenuVisible = false;
+  hidePanel(UIPanel::MUSIC);
+}
+
+bool UIManager::isMusicMenuVisible() const {
+  return musicMenuVisible;
+}
+
+void UIManager::selectMusicTrack(int trackID) {
+  selectedMusicTrack = trackID;
+}

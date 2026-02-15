@@ -1,0 +1,196 @@
+{
+  "musicTracks": [
+    {
+      "trackID": 0,
+      "trackName": "Town of Beginnings",
+      "composer": "Game Composer",
+      "duration": 180,
+      "bpm": 120,
+      "genre": "Ambient",
+      "filePath": "assets/MUSIC/tracks/town_of_beginnings.ogg",
+      "loopable": true,
+      "volume": 0.8
+    },
+    {
+      "trackID": 1,
+      "trackName": "Forest Exploration",
+      "composer": "Game Composer",
+      "duration": 240,
+      "bpm": 140,
+      "genre": "Adventure",
+      "filePath": "assets/MUSIC/tracks/forest_exploration.ogg",
+      "loopable": true,
+      "volume": 0.8
+    },
+    {
+      "trackID": 2,
+      "trackName": "Combat Theme",
+      "composer": "Game Composer",
+      "duration": 120,
+      "bpm": 160,
+      "genre": "Action",
+      "filePath": "assets/MUSIC/tracks/combat_theme.ogg",
+      "loopable": true,
+      "volume": 0.85
+    },
+    {
+      "trackID": 3,
+      "trackName": "Boss Battle - Illfang",
+      "composer": "Game Composer",
+      "duration": 300,
+      "bpm": 180,
+      "genre": "Epic",
+      "filePath": "assets/MUSIC/tracks/boss_illfang.ogg",
+      "loopable": true,
+      "volume": 0.9
+    },
+    {
+      "trackID": 4,
+      "trackName": "Dungeon Theme",
+      "composer": "Game Composer",
+      "duration": 220,
+      "bpm": 130,
+      "genre": "Dark",
+      "filePath": "assets/MUSIC/tracks/dungeon_theme.ogg",
+      "loopable": true,
+      "volume": 0.75
+    },
+    {
+      "trackID": 5,
+      "trackName": "Victory Theme",
+      "composer": "Game Composer",
+      "duration": 60,
+      "bpm": 140,
+      "genre": "Triumphant",
+      "filePath": "assets/MUSIC/tracks/victory_theme.ogg",
+      "loopable": false,
+      "volume": 0.8
+    },
+    {
+      "trackID": 6,
+      "trackName": "Defeat Theme",
+      "composer": "Game Composer",
+      "duration": 45,
+      "bpm": 60,
+      "genre": "Melancholic",
+      "filePath": "assets/MUSIC/tracks/defeat_theme.ogg",
+      "loopable": false,
+      "volume": 0.75
+    },
+    {
+      "trackID": 7,
+      "trackName": "Quest Completion",
+      "composer": "Game Composer",
+      "duration": 90,
+      "bpm": 120,
+      "genre": "Cheerful",
+      "filePath": "assets/MUSIC/tracks/quest_complete.ogg",
+      "loopable": false,
+      "volume": 0.8
+    }
+  ],
+  "locationMusicMap": {
+    "town_of_beginnings": {
+      "mapID": "town_of_beginnings",
+      "mapName": "Town of Beginnings",
+      "trackID": 0,
+      "trackName": "Town of Beginnings",
+      "musicType": "Exploration",
+      "fadeTime": 2.0
+    },
+    "tolbana": {
+      "mapID": "tolbana",
+      "mapName": "Tolbana Town",
+      "trackID": 0,
+      "trackName": "Town of Beginnings",
+      "musicType": "Exploration",
+      "fadeTime": 2.0
+    },
+    "forest_edge": {
+      "mapID": "forest_edge",
+      "mapName": "Forest Edge",
+      "trackID": 1,
+      "trackName": "Forest Exploration",
+      "musicType": "Exploration",
+      "fadeTime": 2.5
+    },
+    "deep_forest": {
+      "mapID": "deep_forest",
+      "mapName": "Deep Forest",
+      "trackID": 1,
+      "trackName": "Forest Exploration",
+      "musicType": "Exploration",
+      "fadeTime": 2.5
+    },
+    "dungeon_floor_1": {
+      "mapID": "dungeon_floor_1",
+      "mapName": "Dungeon Floor 1",
+      "trackID": 4,
+      "trackName": "Dungeon Theme",
+      "musicType": "Dungeon",
+      "fadeTime": 3.0
+    },
+    "dungeon_floor_2": {
+      "mapID": "dungeon_floor_2",
+      "mapName": "Dungeon Floor 2",
+      "trackID": 4,
+      "trackName": "Dungeon Theme",
+      "musicType": "Dungeon",
+      "fadeTime": 3.0
+    },
+    "illfang_boss_room": {
+      "mapID": "illfang_boss_room",
+      "mapName": "Illfang's Chamber",
+      "trackID": 3,
+      "trackName": "Boss Battle - Illfang",
+      "musicType": "Boss",
+      "fadeTime": 4.0
+    }
+  },
+  "combatMusicMap": {
+    "regularCombat": {
+      "combatType": "Regular Combat",
+      "trackID": 2,
+      "trackName": "Combat Theme",
+      "musicType": "Combat",
+      "fadeTime": 1.5
+    },
+    "bossCombat": {
+      "combatType": "Boss Combat",
+      "trackID": 3,
+      "trackName": "Boss Battle - Illfang",
+      "musicType": "Boss",
+      "fadeTime": 2.0
+    },
+    "dungeonCombat": {
+      "combatType": "Dungeon Combat",
+      "trackID": 2,
+      "trackName": "Combat Theme",
+      "musicType": "Combat",
+      "fadeTime": 1.5
+    }
+  },
+  "eventMusicMap": {
+    "victory": {
+      "eventType": "Victory",
+      "trackID": 5,
+      "trackName": "Victory Theme",
+      "musicType": "Event",
+      "priority": 100
+    },
+    "defeat": {
+      "eventType": "Defeat",
+      "trackID": 6,
+      "trackName": "Defeat Theme",
+      "musicType": "Event",
+      "priority": 100
+    },
+    "questComplete": {
+      "eventType": "Quest Complete",
+      "trackID": 7,
+      "trackName": "Quest Completion",
+      "musicType": "Event",
+      "priority": 80
+    }
+  }
+}
