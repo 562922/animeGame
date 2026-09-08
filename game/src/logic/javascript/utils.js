@@ -17,6 +17,9 @@ export function loadJSON(filePath) {
       if (obj.npcQuests) obj.quests = obj.npcQuests;
       if (obj.npcSkills) obj.skills = obj.npcSkills;
       if (obj.npcShopType) obj.shopType = obj.npcShopType;
+      if (obj.playerStats && !obj.stats) obj.stats = obj.playerStats;
+      if (obj.playerInventory && !obj.inventory) obj.inventory = obj.playerInventory;
+      if (obj.playerPosition && !obj.position) obj.position = obj.playerPosition;
       // Enemy normalization
       if (obj.enemyStats) obj.stats = obj.enemyStats;
       if (obj.enemyPosition) obj.position = obj.enemyPosition;

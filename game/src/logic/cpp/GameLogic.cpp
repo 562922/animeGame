@@ -4,6 +4,7 @@
 #include <iostream>
 #include <string>
 #include <chrono>
+#include <nlohmann/json.hpp>
 #include "AuthManager.h"
 #include "CharacterCreation.h"
 
@@ -40,13 +41,18 @@ bool GameLogic::initializeNewGame(const std::string& playerName) {
   player.posY = 200.0;
   player.currentMap = "town_of_beginnings";
   player.createdAt = std::chrono::system_clock::now().time_since_epoch().count() / 1000000;
+
+  loadAssets();
   
   // Learn starting skills
-  skillSystem->learnSkill("slash");
-  skillSystem->learnSkill("fireball");
-  
-  // Load initial assets
-  loadAssets();
+  if (skillSystem->learnSkill("slash")) {
+    player.learnedSkills.push_back("slash");
+  }
+  if (skillSystem->learnSkill("fireball")) {
+    player.learnedSkills.push_back("fireball");
+  }
+
+  gameRunning = true;
   
   // Update UI
   uiManager->setGameState(GameState::IN_GAME);
@@ -77,6 +83,22 @@ bool GameLogic::loadGame(const std::string& saveSlot) {
 }
 
 bool GameLogic::loadAssets() {
+  using json = nlohmann::json;
+  auto loadArray = [](const std::string& path, json& output) {
+    std::ifstream file(path);
+    if (!file.is_open()) return false;
+    try {
+      file >> output;
+      return output.is_array();
+    } catch (const json::parse_error&) {
+      return false;
+    }
+  };
+  auto idString = [](const json& value, const std::string& prefix) {
+    if (value.is_string()) return value.get<std::string>();
+    return prefix + std::to_string(value.get<int>());
+  };
+
   // Load music catalog
   if (!musicSystem->loadMusicCatalog()) {
     std::cerr << "Warning: Failed to load music catalog" << std::endl;
@@ -85,6 +107,12 @@ bool GameLogic::loadAssets() {
   // Load skill definitions
   skillSystem->loadSkillsFromAssets(assetsRoot);
   
+  enemies.clear();
+  npcs.clear();
+  maps.clear();
+
+#if 0
+  // Legacy hard-coded loader retained only as historical reference.
   // Load enemies from JSON
   auto normalizeKeys = [](std::string &s) {
     auto replaceAll = [](std::string &str, const std::string &from, const std::string &to) {
@@ -101,6 +129,28 @@ bool GameLogic::loadAssets() {
     replaceAll(s, "\"npcPosition\"", "\"position\"");
     replaceAll(s, "\"npcInventory\"", "\"inventory\"");
   };
+    json enemyData;
+    if (!loadArray(assetsRoot + "/PLAY/enemies.json", enemyData)) return false;
+    for (const auto& value : enemyData) {
+      const auto& stats = value.value("enemyStats", json::object());
+      const auto& position = value.value("enemyPosition", json::object());
+      Enemy enemy;
+      enemy.enemyID = idString(value.at("enemyID"), "enemy_");
+      enemy.enemyName = value.value("enemyName", enemy.enemyID);
+      enemy.maxHP = stats.value("HP", enemy.maxHP);
+      enemy.currentHP = enemy.maxHP;
+      enemy.attack = stats.value("STR", enemy.attack);
+      enemy.defense = stats.value("DEF", enemy.defense);
+      enemy.posX = position.value("X", 0.0f);
+      enemy.posY = position.value("Y", 0.0f);
+      enemy.isBoss = value.value("enemyType", json::array()).contains("Boss");
+      if (value.contains("enemyDrops")) {
+        for (const auto& item : value["enemyDrops"].value("items", json::array())) {
+          if (item.is_string()) enemy.lootDrops.push_back(item.get<std::string>());
+        }
+      }
+      enemies.push_back(enemy);
+    }
 
   std::string efile = assetsRoot + "/PLAY/enemies.json";
   std::ifstream ef(efile);
@@ -143,6 +193,20 @@ bool GameLogic::loadAssets() {
     enemies.push_back(boar);
     enemies.push_back(nepent);
     enemies.push_back(kobold);
+    json npcData;
+    if (!loadArray(assetsRoot + "/NPC/npcs.json", npcData)) return false;
+    for (const auto& value : npcData) {
+      const auto& position = value.value("npcPosition", json::object());
+      NPC npc;
+      npc.npcID = idString(value.at("npcID"), "npc_");
+      npc.npcName = value.value("npcName", npc.npcID);
+      const auto types = value.value("npcType", json::array());
+      npc.npcType = types.is_array() && !types.empty() ? types.front().get<std::string>() : "Citizen";
+      npc.posX = position.value("X", 0.0f);
+      npc.posY = position.value("Y", 0.0f);
+      npc.currentMap = "map_" + std::to_string(position.value("mapID", 1));
+      npcs.push_back(npc);
+    }
     enemies.push_back(illfang);
     
     std::cout << "Loaded 4 enemy types from assets" << std::endl;
@@ -170,6 +234,18 @@ bool GameLogic::loadAssets() {
     merchant2.posX = 480;
     merchant2.posY = 420;
     
+    json mapData;
+    if (!loadArray(assetsRoot + "/PLAY/maps.json", mapData)) return false;
+    for (const auto& value : mapData) {
+      const auto& dimensions = value.value("mapDimensions", json::object());
+      Map map;
+      map.mapID = idString(value.at("mapID"), "map_");
+      map.mapName = value.value("mapName", map.mapID);
+      map.description = value.value("mapDescription", "");
+      map.width = dimensions.value("width", map.width);
+      map.height = dimensions.value("height", map.height);
+      maps[map.mapID] = map;
+    }
     quest1.npcID = "jinhiro";
     quest1.npcName = "Jinhiro";
     quest1.npcType = "Quest Giver";
@@ -217,6 +293,57 @@ bool GameLogic::loadAssets() {
     std::cout << "Loaded 2 maps from assets" << std::endl;
   }
   
+#endif
+
+  json enemyData;
+  if (!loadArray(assetsRoot + "/PLAY/enemies.json", enemyData)) return false;
+  for (const auto& value : enemyData) {
+    const auto stats = value.value("enemyStats", json::object());
+    const auto position = value.value("enemyPosition", json::object());
+    Enemy enemy;
+    enemy.enemyID = idString(value.at("enemyID"), "enemy_");
+    enemy.enemyName = value.value("enemyName", enemy.enemyID);
+    enemy.maxHP = stats.value("HP", enemy.maxHP);
+    enemy.currentHP = enemy.maxHP;
+    enemy.attack = stats.value("STR", enemy.attack);
+    enemy.defense = stats.value("DEF", enemy.defense);
+    enemy.posX = position.value("X", 0.0f);
+    enemy.posY = position.value("Y", 0.0f);
+    enemy.isBoss = value.value("enemyType", json::array()).contains("Boss");
+    for (const auto& item : value.value("enemyDrops", json::object()).value("items", json::array())) {
+      if (item.is_string()) enemy.lootDrops.push_back(item.get<std::string>());
+    }
+    enemies.push_back(enemy);
+  }
+
+  json npcData;
+  if (!loadArray(assetsRoot + "/NPC/npcs.json", npcData)) return false;
+  for (const auto& value : npcData) {
+    const auto position = value.value("npcPosition", json::object());
+    const auto types = value.value("npcType", json::array());
+    NPC npc;
+    npc.npcID = idString(value.at("npcID"), "npc_");
+    npc.npcName = value.value("npcName", npc.npcID);
+    npc.npcType = types.is_array() && !types.empty() ? types.front().get<std::string>() : "Citizen";
+    npc.posX = position.value("X", 0.0f);
+    npc.posY = position.value("Y", 0.0f);
+    npc.currentMap = "map_" + std::to_string(position.value("mapID", 1));
+    npcs.push_back(npc);
+  }
+
+  json mapData;
+  if (!loadArray(assetsRoot + "/PLAY/maps.json", mapData)) return false;
+  for (const auto& value : mapData) {
+    const auto dimensions = value.value("mapDimensions", json::object());
+    Map map;
+    map.mapID = idString(value.at("mapID"), "map_");
+    map.mapName = value.value("mapName", map.mapID);
+    map.description = value.value("mapDescription", "");
+    map.width = dimensions.value("width", map.width);
+    map.height = dimensions.value("height", map.height);
+    maps[map.mapID] = map;
+  }
+
   return true;
 }
 
@@ -471,5 +598,4 @@ void GameLogic::playEventMusic(const std::string& eventType) {
   if (musicSystem) {
     musicSystem->playEventMusic(eventType);
   }
-}
 }

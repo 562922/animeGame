@@ -1,0 +1,40 @@
+; Engine configuration file.
+; AnimeGame native first-floor client
+config_version=5
+
+[application]
+config/name="AnimeGame: First Floor"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+boot_splash/bg_color=Color(0.039, 0.078, 0.09, 1)
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/window_width_override=1280
+window/size/window_height_override=720
+window/stretch/mode="canvas_items"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false
+
+[input]
+move_forward={"deadzone": 0.5, "events": [Object(InputEventKey,"physical_keycode":87)]}
+move_back={"deadzone": 0.5, "events": [Object(InputEventKey,"physical_keycode":83)]}
+move_left={"deadzone": 0.5, "events": [Object(InputEventKey,"physical_keycode":65)]}
+move_right={"deadzone": 0.5, "events": [Object(InputEventKey,"physical_keycode":68)]}
+sprint={"deadzone": 0.5, "events": [Object(InputEventKey,"physical_keycode":4194325)]}
+jump={"deadzone": 0.5, "events": [Object(InputEventKey,"physical_keycode":32)]}
+attack={"deadzone": 0.5, "events": [Object(InputEventMouseButton,"button_index":1)]}
+interact={"deadzone": 0.5, "events": [Object(InputEventKey,"physical_keycode":69)]}
+open_inventory={"deadzone": 0.5, "events": [Object(InputEventKey,"physical_keycode":73)]}
+open_quests={"deadzone": 0.5, "events": [Object(InputEventKey,"physical_keycode":81)]}
+ui_save={"deadzone": 0.5, "events": [Object(InputEventKey,"physical_keycode":4194324)]}
+
+[physics]
+3d/default_gravity=24.0
+
+[network]
+default_port=24510

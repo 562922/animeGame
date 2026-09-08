@@ -57,14 +57,5 @@
     "Z": 200,
     "Y": 0
   },
-  "statusEffects": [
-    {
-      "effectID": 0,
-      "effectName": "Poisoned",
-      "duration": 30,
-      "statModifiers": {
-        "HP": -5
-      }
-    }
-  ]
+  "statusEffects": []
 }

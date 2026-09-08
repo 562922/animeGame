@@ -2,6 +2,7 @@ import path from "path";
 import fs from "fs";
 import { loadJSON, generateUUID as genUUID, deepClone } from "./utils.js";
 import { loadPlayer } from "./player/player.js";
+import { validateAssets } from "./assetSchema.js";
 
 const ASSETS = {};
 
@@ -108,7 +109,11 @@ export function onWorldSync() {}
 
 // Helpers
 export function validateAssetSchemas() {
-	return !!ASSETS.items;
+	return validateAssets(ASSETS).valid;
+}
+
+export function getAssetValidationErrors() {
+	return validateAssets(ASSETS).errors;
 }
 
 export function deepCloneGameObject(obj) {

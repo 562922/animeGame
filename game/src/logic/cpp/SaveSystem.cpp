@@ -1,6 +1,11 @@
 #include "SaveSystem.h"
 #include <fstream>
 #include <sstream>
+#include <nlohmann/json.hpp>
+
+namespace {
+constexpr int CURRENT_SAVE_VERSION = 1;
+}
 
 SaveSystem::SaveSystem(const std::string& savePath) : savePath(savePath) {
   // Ensure save directory exists
@@ -30,20 +35,23 @@ bool SaveSystem::savePlayer(const Player& player, const std::string& saveSlot) {
     return false;
   }
   
-  // Simple JSON-like format
-  file << "{\n";
-  file << "  \"playerID\": \"" << player.playerID << "\",\n";
-  file << "  \"displayName\": \"" << player.displayName << "\",\n";
-  file << "  \"level\": " << player.level << ",\n";
-  file << "  \"experience\": " << player.experience << ",\n";
-  file << "  \"maxHP\": " << player.maxHP << ",\n";
-  file << "  \"currentHP\": " << player.currentHP << ",\n";
-  file << "  \"gold\": " << player.gold << ",\n";
-  file << "  \"posX\": " << player.posX << ",\n";
-  file << "  \"posY\": " << player.posY << ",\n";
-  file << "  \"currentMap\": \"" << player.currentMap << "\",\n";
-  file << "  \"savedAt\": " << player.lastSavedAt << "\n";
-  file << "}\n";
+  nlohmann::json data = {
+    {"saveVersion", CURRENT_SAVE_VERSION},
+    {"playerID", player.playerID},
+    {"displayName", player.displayName},
+    {"level", player.level},
+    {"experience", player.experience},
+    {"maxHP", player.maxHP},
+    {"currentHP", player.currentHP},
+    {"maxMana", player.maxMana},
+    {"currentMana", player.currentMana},
+    {"gold", player.gold},
+    {"posX", player.posX},
+    {"posY", player.posY},
+    {"currentMap", player.currentMap},
+    {"savedAt", player.lastSavedAt}
+  };
+  file << data.dump(2) << '\n';
   file.close();
   
   return true;
@@ -56,17 +64,27 @@ bool SaveSystem::loadPlayer(Player& player, const std::string& saveSlot) {
     return false;
   }
   
-  // Simple parsing (in production, use nlohmann/json)
-  std::string line;
-  while (std::getline(file, line)) {
-    // Very basic parsing - just to demonstrate
-    if (line.find("displayName") != std::string::npos) {
-      size_t start = line.find("\"") + 1;
-      size_t end = line.rfind("\"");
-      if (start < end) {
-        player.displayName = line.substr(start, end - start);
-      }
-    }
+  try {
+    nlohmann::json data;
+    file >> data;
+    const int version = data.value("saveVersion", 0);
+    if (version > CURRENT_SAVE_VERSION) return false;
+
+    player.playerID = data.value("playerID", player.playerID);
+    player.displayName = data.value("displayName", player.displayName);
+    player.level = data.value("level", player.level);
+    player.experience = data.value("experience", player.experience);
+    player.maxHP = data.value("maxHP", player.maxHP);
+    player.currentHP = data.value("currentHP", player.currentHP);
+    player.maxMana = data.value("maxMana", player.maxMana);
+    player.currentMana = data.value("currentMana", player.currentMana);
+    player.gold = data.value("gold", player.gold);
+    player.posX = data.value("posX", player.posX);
+    player.posY = data.value("posY", player.posY);
+    player.currentMap = data.value("currentMap", player.currentMap);
+    player.lastSavedAt = data.value("savedAt", player.lastSavedAt);
+  } catch (const nlohmann::json::exception&) {
+    return false;
   }
   file.close();
   

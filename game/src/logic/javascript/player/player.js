@@ -1,16 +1,21 @@
 import path from "path";
+import fs from "fs";
 import { loadJSON, saveJSON, deepClone, randomInt, clamp } from "../utils.js";
 
-const PLAYERS_DIR = () => path.join(process.cwd(), "game", "assets", "PLAY", "players");
+const ASSET_PLAYERS_DIR = () => path.join(process.cwd(), "game", "assets", "PLAY", "players");
+const SAVE_PLAYERS_DIR = () => path.join(process.cwd(), "saves", "players");
+const SAVE_VERSION = 1;
 
 export function loadPlayer(playerID) {
-	const file = path.join(PLAYERS_DIR(), `player_${String(playerID).padStart(4, "0")}.json`);
-	return loadJSON(file);
+	const filename = `player_${String(playerID).padStart(4, "0")}.json`;
+	const saveFile = path.join(SAVE_PLAYERS_DIR(), filename);
+	const assetFile = path.join(ASSET_PLAYERS_DIR(), filename);
+	return loadJSON(fs.existsSync(saveFile) ? saveFile : assetFile);
 }
 
 export function savePlayer(playerData) {
-	const file = path.join(PLAYERS_DIR(), `player_${String(playerData.playerID).padStart(4, "0")}.json`);
-	return saveJSON(file, playerData);
+	const file = path.join(SAVE_PLAYERS_DIR(), `player_${String(playerData.playerID).padStart(4, "0")}.json`);
+	return saveJSON(file, { ...playerData, saveVersion: SAVE_VERSION });
 }
 
 export function updatePlayerStats(playerID) {

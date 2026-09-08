@@ -4,8 +4,6 @@ import { loadPlayer, savePlayer } from "../player/player.js";
 import { calculateDamage } from "../player/combat.js";
 
 const ENEMIES_FILE = path.join(process.cwd(), "game", "assets", "PLAY", "enemies.json");
-const PLAYERS_DIR = path.join(process.cwd(), "game", "assets", "PLAY", "players");
-
 const instances = new Map();
 
 export function spawnEnemy(enemyID, location = {}) {
@@ -104,15 +102,7 @@ export function selectAIState(enemy) {
 }
 
 export function findNearestPlayer(enemy) {
-	try {
-		const fs = require("fs");
-		const files = fs.readdirSync(PLAYERS_DIR).filter((f) => f.endsWith('.json'));
-		if (!files.length) return null;
-		const p = JSON.parse(fs.readFileSync(path.join(PLAYERS_DIR, files[0]), 'utf-8'));
-		return p;
-	} catch (e) {
-		return null;
-	}
+	return loadPlayer(0);
 }
 
 export function rollLootTable(enemyID) {

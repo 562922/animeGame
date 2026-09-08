@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AnimeGame | First Floor</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main id="game-shell">
+    <div id="hud">
+      <section class="status-panel">
+        <div class="eyebrow">PLAYER // FIRST FLOOR</div>
+        <h1 id="player-name">Kirito</h1>
+        <div class="meter"><span id="hp-meter"></span></div>
+        <div class="meter-label"><span id="hp-label">100 / 100 HP</span><span id="level-label">LV 1</span></div>
+        <div class="xp-line"><span id="xp-label">0 / 100 XP</span><span id="gold-label">0 G</span></div>
+      </section>
+      <section id="target-panel" class="target-panel hidden">
+        <div class="eyebrow">TARGET</div><strong id="target-name">Frenzy Boar</strong>
+        <div class="meter enemy-meter"><span id="target-meter"></span></div>
+      </section>
+      <div id="toast"></div>
+    </div>
+    <div id="crosshair">+</div>
+    <aside id="side-panel">
+      <div class="panel-header"><span id="panel-title">FIELD LOG</span><button id="close-panel" aria-label="Close panel">×</button></div>
+      <div id="panel-content"></div>
+    </aside>
+    <footer id="controls">
+      <span><b>WASD</b> move</span><span><b>SHIFT</b> sprint</span><span><b>SPACE</b> jump</span><span><b>CLICK</b> attack</span><span><b>E</b> interact</span><span><b>I</b> inventory</span><span><b>Q</b> quests</span><span><b>F5/F9</b> save/load</span>
+    </footer>
+    <div id="start-card"><div class="eyebrow">A SMALL ORIGINAL RPG SLICE</div><h2>THE SKYWARD FRONTIER</h2><p>Explore the first settlement, answer the guild's call, and clear the road beyond the eastern gate.</p><button id="start-button">ENTER THE FRONTIER</button></div>
+  </main>
+  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.171.0/build/three.module.js"}}</script>
+  <script type="module" src="./game.js"></script>
+</body>
+</html>

@@ -1,3 +1,89 @@
+# AnimeGame
+
+AnimeGame is an original, source-inspired RPG vertical slice. The playable client is a browser/WebGL runtime in `game/web`; the C++17 library and JavaScript systems provide reusable gameplay/data foundations. It is not an Unreal project yet and does not claim production completeness.
+
+## Playable Slice
+
+The current client includes:
+
+- 3D WebGL world rendered with Three.js
+- Third-person camera with mouse orbit and wheel zoom
+- Camera-relative walking, sprinting, jumping, world bounds, and gravity
+- Enemy pursuit, attack range, health, defeat, XP, gold, and loot rewards
+- NPC interaction, merchant purchase, and an original road-clearing quest
+- HUD, target health, inventory panel, quest journal, notifications
+- Local save/load using versioned browser storage
+
+The slice is deliberately compact: it is the reference gameplay loop for expanding the first region.
+
+## Native Windows Target
+
+The primary migration target is the Godot 4 project in `native/`. It is a native first-floor game project rather than an HTML wrapper and contains a CharacterBody3D player, SpringArm3D camera, floor collision, NavigationRegion3D, enemy chase/attack behavior, input actions, save state, and a Windows Desktop export preset.
+
+Open `native/project.godot` in Godot 4.3 or newer, run the main scene, and export with the `Windows Desktop` preset. Godot must be installed locally to import, validate, and export this target; it is not available in the current Linux container. The existing WebGL client remains available as a reference while native parity is developed.
+
+For Steam, upload the exported Windows folder through SteamPipe, add a real Steam App ID and depots in Steamworks, and configure the launch executable to the exported `.exe`. No fake App ID or store integration is committed to this repository.
+
+## Run Reference Client
+
+Requires Node.js and Python 3. From the repository root:
+
+```bash
+npm run start:web
+```
+
+Open <http://localhost:8080/game/web/>. A local HTTP server is required because browser module imports and asset loading are restricted from `file://` pages.
+
+The Electron shell can be used when Electron is installed:
+
+```bash
+npm install --save-dev electron
+npm run start:electron
+```
+
+The C++ foundation builds with:
+
+```bash
+cmake -S . -B build
+cmake --build build
+```
+
+SDL2 is optional. Without it, only the `GameLogic` static library is built.
+
+## Controls
+
+`WASD` moves, `Shift` sprints, `Space` jumps, mouse drag orbits the camera, and the mouse wheel zooms. Click to attack the selected enemy. Hold `B` while moving to guard incoming attacks; `Shift+D` performs a short dodge. `E` interacts with the nearest NPC, `I` opens inventory, `Q` opens the quest journal, `F5` saves, `F9` loads, and `R` respawns after defeat.
+
+## Architecture
+
+```text
+game/web/                         Playable Three.js client
+native/                           Godot 4 native Windows target
+game/assets/                      JSON content source
+game/src/logic/javascript/        JavaScript systems and schema normalization
+game/src/logic/cpp/               C++17 gameplay foundation
+game/tests/                       Node built-in unit tests
+unreal/                           Integration templates, not a complete project
+```
+
+The JSON assets are the shared content source. JavaScript normalizes legacy field names through `utils.js`; C++ uses `nlohmann/json.hpp` to load enemy, NPC, and map definitions. Runtime JavaScript saves are written under ignored `saves/players/`, never into shipped assets. C++ saves are versioned JSON-like `.sav` files under `saves/`.
+
+## Tests
+
+```bash
+npm run test:unit
+npm test
+```
+
+The unit suite currently covers asset schema validation and JavaScript player persistence. The smoke command runs a deterministic-shaped combat simulation but is not a graphical integration test.
+
+## Development Roadmap
+
+Next priorities for the native target are: load all JSON content through Godot resources, replace procedural geometry with authored GLB assets, add AnimationTree locomotion and attack clips, bake obstacle-aware navigation, complete inventory/equipment and quest event models, add multiplayer authority/Steam networking, then expand the first floor with streamed dungeon rooms, boss phases, shops, fast travel, and full UI screens. A signed Windows build and Steam App ID remain release steps outside this repository.
+
+## Content Rules
+
+New dialogue, quests, locations, and characters should be original. Do not add copied anime/manga/light-novel dialogue or prose. User-supplied assets can be added through the JSON/content pipeline.
 # AnimeGame - Sword Art Online First Floor
 
 ## Complete C++17 Game Engine Ready for Unreal Engine 5
