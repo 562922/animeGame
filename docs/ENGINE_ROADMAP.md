@@ -1000,3 +1000,76 @@ ms (239/240 samples each). Same final route state. Proxy reduces
 geometry and was faster than full in this run; the scene dressing
 itself adds cost relative to off, and this software-only noisy
 comparison does not qualify any device for 120 fps.
+
+### Bounded, instanced photo-scanned boulders
+
+The original rock placement/geometry pass remains the exact fallback.
+The high native preset can now render a licensed CC0 photo-scanned
+rock model (Poly Haven Boulder 01, Rico Cilliers; exact source and
+reproducible offline asset build in `engine/assets/README.md`).
+The original 66,122-triangle glTF is not loaded or submitted at runtime.
+Three independently decimated templates of 60, 260 and 800 triangles
+retain source UVs, normalized tangent frames and texture data. The
+compact derived asset (685,592 bytes) is validated before any GL
+allocation, including payload length/checksum, bounded triangle counts,
+finite unit/orthogonal frames, UV and position envelopes, and
+nondegenerate triangle geometry.
+
+The high preset uses the same 78 placements as the original stone
+dressing, now rotating/scaling one shared scanned model. Bounds include
+all three mesh envelopes after each transform. Projected-size hysteresis
+chooses the 60-triangle tiny, 260-triangle intermediate or 800-triangle
+near mesh; culling does not change LOD selection. The 60-triangle
+template is also the fixed independent boulder shadow caster, so
+camera LOD never changes shadow geometry. Full caster diagnostic
+`--full-rock-shadows` chooses the near template; only the large
+non-traversable rocks cast. The original high static mesh/caster
+buffers remain available if the optional asset or GPU path fails;
+low/medium/SDL use original geometry. `--no-scanned-rocks` disables
+the new optional pass without disabling the original scenery.
+
+The renderer uses genuine GLES3 or supported GLES2-extension
+instancing, up to three draw calls with 24-byte instance records.
+Static template/material data are uploaded once, and each small
+instance stream is re-uploaded only when its selected list changes.
+A dedicated opaque material shader uses diffuse/AO, tangent-space
+normal/roughness, and the existing shadow sampler without adding
+samplers to the original world program. Texture units and per-instance
+attribute divisors are restored before other draws.
+The actual straight screenshot submits 17 instances/2,220 triangles
+in two API draws, stationary instance upload zero, instead of 2,890
+procedural-rock triangles in the previous static view. Static world
+vertices excluding the separate scan draw decrease from 36,372 to
+27,702, while fixed static shadow caster vertices increase from
+31,332 to 35,112 (finer scanned proxy). Those are real submission
+counts, not a physical-device performance claim.
+
+Actual GLES readback with two differently rotated instances verifies
+separate left/right silhouette placement, an identical cached redraw
+with zero instance bytes, and tangent relief changing the target
+pixels. The 192² GLES3 sample has 870 left, 1,222 right, 177 pixels
+changed by more than three red levels when detail is disabled.
+The pure native test validates the exact packaged asset, malformed
+length/checksum/count/NaN rejection, LOD, frustum culling and conservative
+placement bounds, including outside-playfield boulders and road clearance.
+The disabled straight capture matches the previous procedural scene
+exactly; the enabled capture changes mean RGB by 0.2135/255, with
+6,221 pixels differing by more than five levels. Rocks are visually
+more irregular and textured even at small projected sizes. The
+overall field is still a stylized development prototype, not a
+final AAA scene.
+
+The 19 native strict UBSan tests, eight Node tests and isolated legacy
+smoke passed. Actual GLES3 core/forced GLES2 EXT instancing readbacks
+passed (same silhouette and relief counts), as did keyboard,
+orbit, touch and SDL fallback. Orbit culling on/off was pixel-identical.
+The missing-asset capture was exactly the disabled capture and the
+preceding procedural scene. Normal-presentation route, 960 × 600,
+60 warm-up and 240 measured frames uncapped/no-VSync on Mesa llvmpipe:
+procedural off mean/p50/p95 104.67/99.36/192.24 ms; scanned on
+107.67/113.48/157.81 ms; elapsed query p50 102.89/105.62 ms, 239/240
+samples each. Scanned peak 36 instances, 4,240 triangles, two draws,
+23,064 total instance bytes over 240 measured frames. Same final
+game state. Comparable average software workload here, but this
+noisy run establishes neither a reliable speedup nor physical
+120 FPS capability.

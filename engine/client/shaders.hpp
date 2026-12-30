@@ -309,6 +309,70 @@ varying mediump float vDepth;
     if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
     gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
 })GLSL";}
+// A separate instanced photo-rock pipeline. Two material samplers and the
+// existing shadow sampler, never sampled by the ordinary world shader.
+inline std::string scannedRockVertex(){return std::string(R"GLSL(
+attribute vec3 aPosition,aNormal;
+attribute vec4 aColor,aInstance;
+attribute vec2 aMaterial,aRotation;
+uniform mediump vec3 uEye,uRight,uUp,uForward;
+uniform mediump vec2 uProjection;
+varying mediump vec3 vNormal,vTangent,vPoint;
+varying mediump vec2 vUv;
+varying mediump float vHand,vDepth;
+)GLSL")+lightVarying+lightCoordinates+R"GLSL(
+vec3 rotateY(vec3 p){return vec3(aRotation.x*p.x+aRotation.y*p.z,p.y,-aRotation.y*p.x+aRotation.x*p.z);}
+void main(){
+    vec3 p=aInstance.xyz+rotateY(aPosition)*aInstance.w;
+    vNormal=rotateY(aNormal);vTangent=rotateY(aColor.xyz);vHand=aColor.w;vUv=aMaterial;
+    vPoint=p;vShadow=lightCoordinates(p);
+    vec3 d=p-uEye;float z=dot(d,uForward);const float n=.42,f=180.0;
+    gl_Position=vec4(dot(d,uRight)*uProjection.x,dot(d,uUp)*uProjection.y-z*.04,
+        (f+n)/(f-n)*z-2.0*f*n/(f-n),z);
+    vDepth=z;
+})GLSL";}
+inline std::string scannedRockFragment(){return std::string(precision)+R"GLSL(
+uniform sampler2D uRockColor,uRockDetail,uShadowMap;
+uniform mediump int uShadowQuality,uRelief,uAtmosphere;
+uniform mediump vec3 uEye;
+uniform mediump vec2 uShadowTexel;
+varying mediump vec3 vNormal,vTangent,vPoint;
+varying mediump vec2 vUv;
+varying mediump float vHand,vDepth;
+)GLSL"+lightVarying+R"GLSL(float tap(vec2 uv,float receiver){
+    vec2 d=texture2D(uShadowMap,uv).rg;return step(receiver,d.r+d.g/255.0);
+}
+void main(){
+    vec3 N=normalize(vNormal),L=normalize(vec3(-.42,.82,-.27));
+    float slope=max(dot(N,L),0.0),visibility=1.0;
+    if(uShadowQuality!=0&&slope>.045&&vShadow.z>0.0&&vShadow.z<1.0&&vShadow.x>0.0&&vShadow.x<1.0&&vShadow.y>0.0&&vShadow.y<1.0){
+        float receiver=vShadow.z-(.0012+.0015*(1.0-slope));
+        vec2 o=uShadowTexel*.7;
+        visibility=.25*(tap(vShadow.xy+o,receiver)+tap(vShadow.xy-o,receiver)+
+            tap(vShadow.xy+vec2(o.x,-o.y),receiver)+tap(vShadow.xy+vec2(-o.x,o.y),receiver));
+        visibility=mix(visibility,1.0,smoothstep(.45,.50,max(abs(vShadow.x-.5),abs(vShadow.y-.5))));
+    }
+    vec4 base=texture2D(uRockColor,vUv);
+    float rough=.91,occlusion=mix(.58,1.0,base.a);
+    if(uRelief!=0){
+        vec4 detail=texture2D(uRockDetail,vUv);
+        vec2 xy=(detail.rg*255.0-128.0)/127.0*.74;
+        vec3 T=normalize(vTangent-N*dot(N,vTangent));
+        vec3 B=cross(N,T)*(vHand<0.0?-1.0:1.0);
+        N=normalize(T*xy.x+B*xy.y+N*sqrt(max(.02,1.0-dot(xy,xy))));
+        rough=clamp(detail.b,.35,1.0);
+    }
+    float direct=max(dot(N,L),0.0)*visibility*smoothstep(0.0,.16,slope);
+    vec3 ambient=mix(vec3(.23,.25,.27),vec3(.42,.53,.65),.5+.5*N.y);
+    vec3 lit=base.rgb*base.rgb*(ambient*occlusion+direct*vec3(.94,.85,.64));
+    float spec=max(dot(N,normalize(L+normalize(uEye-vPoint))),0.0);spec*=spec;spec*=spec;
+    lit+=spec*direct*mix(.055,.017,rough)*vec3(1.0,.92,.78);
+    vec3 rgb=sqrt(max(lit,vec3(0.0)));
+    float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
+    vec3 horizon=vec3(.64,.76,.81);
+    if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
+    gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
+})GLSL";}
 inline std::string shadowVertex(){return std::string(R"GLSL(attribute vec3 aPosition;
 )GLSL")+lightVarying+lightCoordinates+R"GLSL(void main(){vShadow=lightCoordinates(aPosition);gl_Position=vec4(vShadow*2.0-1.0,1.0);}
 )GLSL";}

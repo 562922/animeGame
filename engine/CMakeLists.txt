@@ -206,3 +206,22 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME cardinal-scenery COMMAND cardinal-scenery-tests)
 endif()
+if(TARGET project-aincrad)
+  set_property(TARGET project-aincrad APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/boulder_01.rock")
+  add_custom_command(TARGET project-aincrad POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:project-aincrad>/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/boulder_01.rock"
+      "$<TARGET_FILE_DIR:project-aincrad>/assets/boulder_01.rock"
+    VERBATIM)
+endif()
+if(BUILD_TESTING)
+  add_executable(cardinal-scanned-rock-tests tests/scanned_rock_test.cpp)
+  if(MSVC)
+    target_compile_options(cardinal-scanned-rock-tests PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(cardinal-scanned-rock-tests PRIVATE -UNDEBUG)
+  endif()
+  add_test(NAME cardinal-scanned-rock COMMAND cardinal-scanned-rock-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/boulder_01.rock")
+endif()

@@ -89,3 +89,49 @@ compiler build should copy `engine/assets/*.ground` into its executable's
 `assets` directory. `--no-photo-meadow` independently disables the meadow,
 including the related blade color grade, without disabling the gravel
 (`--no-photo-ground`). Each file is optional and independently checked.
+
+## Boulder 01 (Poly Haven, CC0)
+
+- Source: [Boulder 01](https://polyhaven.com/a/boulder_01), by Rico Cilliers.
+  [CC0 license](https://polyhaven.com/license). The source photo-scanned
+  asset is not taken from the anime, light novels, or any existing game.
+- Retrieved December 30, 2026 through the official [file listing](https://api.polyhaven.com/files/boulder_01)
+  using the provider's required descriptive project User-Agent; the
+  engine performs no online lookup or asset download.
+- Exact 1K glTF dependencies, verified against the provider's listed
+  lengths and MD5 checksums:
+
+| Source file | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [boulder_01_1k.gltf](https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/boulder_01/boulder_01_1k.gltf) | 2,773 | `51487934db898b4c24072780a451e34eca5c02e3ada24a62bbc600bbc4019e92` |
+| [boulder_01.bin](https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/boulder_01/boulder_01.bin) | 2,938,808 | `7f5b06503d62bd95bfe9c6b8a354a5cc8ff04a4d271a8cf87a3e3125db4232d7` |
+| [textures/boulder_01_arm_1k.jpg](https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/boulder_01/boulder_01_arm_1k.jpg) | 659,386 | `c57187c5746b6be913fa53846cb44ff78743e7ca5000f131c9627b99563c2b87` |
+| [textures/boulder_01_diff_1k.jpg](https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/boulder_01/boulder_01_diff_1k.jpg) | 987,467 | `c38f0e918f6dc16b8d386ba3cdd89805c78320c119a1ceec85856f82b09a65b8` |
+| [textures/boulder_01_nor_gl_1k.jpg](https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/boulder_01/boulder_01_nor_gl_1k.jpg) | 1,183,552 | `0810cf6e89d89bb6eb065b4d2e2855288f5dcbd2c15c6e40ab90d462021b50aa` |
+
+The glTF export has 66,122 triangles. The offline converter uses
+Blender 4.3.2, factory settings and disabled script auto-execution;
+it welds identical positions while retaining per-corner UVs, then
+decimates to 60 (fixed shadow and tiny visible objects), 260 (mid-distance), and 800 (near) triangles.
+The renderer shares these templates between instances. Per-corner
+normal/tangent frames and tangent sign are exported after conversion to
+the engine's Y-up convention. Original JPG maps are downsampled to
+256² and flipped to the matching OpenGL UV origin; RGB + AO and signed
+normal XY + roughness are packed into two RGBA textures. Metallic is
+zero. The runtime asset has an eight-byte magic, FNV-1a payload
+checksum, bounded ordered vertex counts, little-endian 48-byte
+position/normal/tangent/UV vertices, and two exact RGBA map blocks.
+Runtime validation rejects missing/corrupt/out-of-envelope data;
+the original procedural scene remains a fallback.
+
+The runtime does **not** link Blender or a game engine. Reproduce the
+asset:
+
+```sh
+python3 engine/asset_tools/prepare_boulder.py /path/to/verified/source engine/assets/boulder_01.rock
+```
+
+Final derived asset is 685,592 bytes, SHA-256
+`c1e76231d958658b3185d82ffc7837521a0e9e649b3ec424111501c8b59e75a9`.
+An independent conversion with the exact inputs and Blender version
+produced a byte-identical asset.

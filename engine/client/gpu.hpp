@@ -9,6 +9,7 @@
 #include "vegetation_lod.hpp"
 #include "dense_grass.hpp"
 #include "leaf_cards.hpp"
+#include "scanned_rock.hpp"
 #include "shaders.hpp"
 #include "gpu_timer.hpp"
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
@@ -96,6 +97,15 @@ class Gpu {
     GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},treeMesh{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
     GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{},canopyTexture{},cloudTexture{},photoTextures[2]{},meadowTextures[2]{};
     int shadowSize{},activeShadow{},activePhoto{},activeMeadow{};
+    GLuint rockProgram{},rockTemplates[3]{},rockStreams[3]{},rockTextures[2]{},rockStatic{},rockCasters{};
+    GLsizei rockCounts[3]{},rockStaticCount{},rockCasterCount{};
+    std::vector<SpatialRange> rockStaticRanges;
+    std::vector<scanned_rock::Placement> rockPlacements;
+    scanned_rock::Selection rockSelection;
+    std::array<std::vector<scanned_rock::Instance>,3> rockUploaded;
+    struct RockUniforms{GLint eye,right,up,forward,projection,shadow,shadowTexel,relief,atmosphere;} rockU{};
+    bool rockReady{},activeRock{};
+    std::size_t rockInstances{},rockTriangles{},rockDraws{},rockBytes{};
     GLuint leafProgram{},leafMesh{},leafTexture{};
     std::vector<leaf_cards::Object> leafRanges;
     struct LeafUniforms{GLint eye,right,up,forward,projection,shadow,atmosphere;} leafU{};
@@ -147,13 +157,14 @@ class Gpu {
         GLuint p=gl.CreateProgram();gl.AttachShader(p,vs);gl.AttachShader(p,fs);
         gl.BindAttribLocation(p,0,"aPosition");gl.BindAttribLocation(p,1,"aNormal");
         gl.BindAttribLocation(p,2,"aColor");gl.BindAttribLocation(p,3,"aMaterial");
+        gl.BindAttribLocation(p,4,"aInstance");gl.BindAttribLocation(p,5,"aRotation");
         gl.LinkProgram(p);gl.DeleteShader(vs);gl.DeleteShader(fs);
         GLint ok{};gl.GetProgramiv(p,GL_LINK_STATUS,&ok);
         if(!ok){char log[2048]{};gl.GetProgramInfoLog(p,sizeof log,nullptr,log);gl.DeleteProgram(p);throw std::runtime_error(log);}
         return p;
     }
     void attributes(unsigned mask){
-        for(unsigned i=0;i<4;i++){
+        for(unsigned i=0;i<6;i++){
             const unsigned bit=1u<<i;
             if((activeAttributes&bit)!=(mask&bit)){
                 if(mask&bit)gl.EnableVertexAttribArray(i);else gl.DisableVertexAttribArray(i);
@@ -221,6 +232,51 @@ class Gpu {
         std::vector<std::array<float,3>> p;p.reserve(v.size());
         for(const auto& x:v)p.push_back({x.x,x.y,x.z});
         gl.BindBuffer(GL_ARRAY_BUFFER,b);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(p.size()*sizeof(p[0])),p.data(),GL_STATIC_DRAW);
+    }
+    void releaseRocks(){
+        if(gl.DeleteBuffers){gl.DeleteBuffers(3,rockTemplates);gl.DeleteBuffers(3,rockStreams);gl.DeleteBuffers(1,&rockStatic);gl.DeleteBuffers(1,&rockCasters);}
+        if(gl.DeleteTextures)gl.DeleteTextures(2,rockTextures);
+        if(rockProgram&&gl.DeleteProgram)gl.DeleteProgram(rockProgram);
+        rockProgram=rockTemplates[0]=rockTemplates[1]=rockTemplates[2]=rockStreams[0]=rockStreams[1]=rockStreams[2]=rockTextures[0]=rockTextures[1]=rockStatic=rockCasters=0;
+        rockReady=activeRock=false;rockStaticRanges.clear();rockPlacements.clear();rockSelection={};
+        for(auto& v:rockUploaded)v.clear();
+    }
+    void rockBatch(unsigned tier,const std::vector<scanned_rock::Instance>& list){
+        using R=scanned_rock::Vertex;using I=scanned_rock::Instance;
+        if(list.empty())return;
+        attributes(63);
+        gl.BindBuffer(GL_ARRAY_BUFFER,rockTemplates[tier]);
+        gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(R),nullptr);
+        gl.VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(R),reinterpret_cast<void*>(offsetof(R,nx)));
+        gl.VertexAttribPointer(2,4,GL_FLOAT,GL_FALSE,sizeof(R),reinterpret_cast<void*>(offsetof(R,tx)));
+        gl.VertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,sizeof(R),reinterpret_cast<void*>(offsetof(R,u)));
+        gl.BindBuffer(GL_ARRAY_BUFFER,rockStreams[tier]);
+        const auto& prior=rockUploaded[tier];
+        if(prior.size()!=list.size()||std::memcmp(prior.data(),list.data(),list.size()*sizeof(I))!=0){
+            gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(list.size()*sizeof(I)),list.data(),GL_STREAM_DRAW);
+            rockUploaded[tier]=list;rockBytes+=list.size()*sizeof(I);
+        }
+        gl.VertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,sizeof(I),nullptr);
+        gl.VertexAttribPointer(5,2,GL_FLOAT,GL_FALSE,sizeof(I),reinterpret_cast<void*>(offsetof(I,cosine)));
+        gl.Divisor(4,1);gl.Divisor(5,1);
+        gl.DrawInstanced(GL_TRIANGLES,0,rockCounts[tier],GLsizei(list.size()));
+        gl.Divisor(4,0);gl.Divisor(5,0);attributes(15);
+        rockInstances+=list.size();rockTriangles+=list.size()*std::size_t(rockCounts[tier])/3;++rockDraws;
+    }
+    template<class Camera>
+    void drawRocks(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,bool lod,bool relief,bool atmosphere){
+        scanned_rock::select(rockPlacements,frustum,cullPoint(cam.eye),sceneHeight,culling,lod,rockSelection);
+        gl.UseProgram(rockProgram);
+        gl.Uniform3f(rockU.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(rockU.right,cam.right.x,cam.right.y,cam.right.z);
+        gl.Uniform3f(rockU.up,cam.up.x,cam.up.y,cam.up.z);gl.Uniform3f(rockU.forward,cam.forward.x,cam.forward.y,cam.forward.z);
+        gl.Uniform2f(rockU.projection,1.72f*screenH/screenW,1.72f);
+        gl.Uniform1i(rockU.shadow,activeShadow);gl.Uniform2f(rockU.shadowTexel,1.f/std::max(1,shadowSize),1.f/std::max(1,shadowSize));
+        gl.Uniform1i(rockU.relief,relief?1:0);gl.Uniform1i(rockU.atmosphere,atmosphere?1:0);
+        gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,rockTextures[1]);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,rockTextures[0]);
+        for(unsigned i=0;i<3;i++)rockBatch(i,rockSelection.visible[i]);
+        gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);gl.UseProgram(program);
     }
     void releaseLeaves(){
         if(leafMesh&&gl.DeleteBuffers)gl.DeleteBuffers(1,&leafMesh);
@@ -438,7 +494,7 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        timer.release();releaseDense();releaseLeaves();
+        timer.release();releaseDense();releaseLeaves();releaseRocks();
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
@@ -585,8 +641,44 @@ public:
         std::cout<<"Depth renderer: "<<gl.GetString(GL_VERSION)<<" / "<<gl.GetString(GL_RENDERER)<<"\n";
         std::cout<<"Dense grass instancing: "<<(grassReady?gl.instancePath:"legacy geometry fallback")<<"\n";
     }
+    void initScannedRock(const scanned_rock::Asset& asset,const std::vector<scanned_rock::Placement>& rocks,
+                         const std::vector<Vertex>& filtered,const std::vector<SpatialRange>& ranges,const std::vector<Vertex>& casters){
+        if(!gl.DrawInstanced||!gl.Divisor||rocks.empty())return;
+        try{
+            if(!completeRanges(ranges,filtered.size()))throw std::runtime_error("Invalid filtered scene ranges");
+            rockPlacements=rocks;rockStaticRanges=ranges;rockSelection.reset(rocks.size());
+            for(auto& v:rockUploaded)v.reserve(rocks.size());
+            rockProgram=link(shaders::scannedRockVertex(),shaders::scannedRockFragment());
+            gl.UseProgram(rockProgram);
+            const auto loc=[&](const char* name){return gl.GetUniformLocation(rockProgram,name);};
+            rockU={loc("uEye"),loc("uRight"),loc("uUp"),loc("uForward"),loc("uProjection"),
+                loc("uShadowQuality"),loc("uShadowTexel"),loc("uRelief"),loc("uAtmosphere")};
+            gl.Uniform1i(loc("uRockColor"),0);gl.Uniform1i(loc("uRockDetail"),7);gl.Uniform1i(loc("uShadowMap"),2);
+            gl.GenTextures(2,rockTextures);gl.GenBuffers(3,rockTemplates);gl.GenBuffers(3,rockStreams);
+            for(unsigned i=0;i<2;i++){
+                gl.ActiveTexture(i?GL_TEXTURE7:GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,rockTextures[i]);
+                gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,scanned_rock::textureSize,scanned_rock::textureSize,0,GL_RGBA,GL_UNSIGNED_BYTE,asset.textures[i].data());
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);gl.GenerateMipmap(GL_TEXTURE_2D);
+            }
+            for(unsigned i=0;i<3;i++){
+                const auto& t=asset.tiers[i];rockCounts[i]=GLsizei(t.size());
+                gl.BindBuffer(GL_ARRAY_BUFFER,rockTemplates[i]);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(t.size()*sizeof(t[0])),t.data(),GL_STATIC_DRAW);
+            }
+            gl.GenBuffers(1,&rockStatic);gl.GenBuffers(1,&rockCasters);
+            upload(rockStatic,filtered,GL_STATIC_DRAW);rockStaticCount=GLsizei(filtered.size());
+            uploadCasters(rockCasters,casters);rockCasterCount=GLsizei(casters.size());
+            if(!rockStatic||!rockCasters||!rockTextures[0]||!rockTextures[1]||!rockTemplates[0]||!rockTemplates[1]||!rockTemplates[2]||!rockStreams[0]||!rockStreams[1]||!rockStreams[2]||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Scanned rock GPU allocation failed");
+            rockReady=true;
+        }catch(const std::exception& e){
+            std::cerr<<"Optional scanned rock fallback: "<<e.what()<<"\n";releaseRocks();
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        }
+        gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
+    }
     void begin(int w,int h){
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeDense=false;leafDraws=leafVertices=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeDense=false;activeRock=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -594,18 +686,19 @@ public:
     template<class Camera>
     void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true,bool denseGrass=true,float windPhase=0,bool grassCache=true,bool leafCards=true){
         const unsigned i=detailed?1:0;
+        activeRock=detailed&&rockReady;const unsigned casterKey=i+(activeRock?2u:0u);
         upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
         frameVertices=dynamic.size();frameIndices=indices.size();
         int shadowLevel=0;
         if(shadows&&textured&&shadowTarget(detailed?1024:512)){
             shadowLevel=detailed?2:1;
-            if(sameCasters(i,dynamic,indices)){
+            if(sameCasters(casterKey,dynamic,indices)){
                 ++shadowReuses;
             }else{
                 beginShadow();
-                bindPosition(shadowMeshes[i],3,sizeof(std::array<float,3>));gl.DrawArrays(GL_TRIANGLES,0,shadowCounts[i]);
+                bindPosition(activeRock?rockCasters:shadowMeshes[i],3,sizeof(std::array<float,3>));gl.DrawArrays(GL_TRIANGLES,0,activeRock?rockCasterCount:shadowCounts[i]);
                 bindPosition(stream,3,sizeof(Vertex));drawDynamic(dynamic.size(),indices);
-                endShadow();cacheCasters(i,dynamic,indices);++shadowUpdates;
+                endShadow();cacheCasters(casterKey,dynamic,indices);++shadowUpdates;
             }
         }
         gl.UseProgram(program);activeShadow=shadowLevel;gl.Uniform1i(shadowQuality,shadowLevel);gl.Uniform1i(atmosphereEnabled,atmosphere?1:0);
@@ -643,11 +736,12 @@ public:
         // detail during world, scene color during the final blit). Rebind
         // after the scaled target and shadow setup have finished.
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);
-        const Frustum frustum(cam,screenW,screenH);visibleSpans(spatialRanges[i],frustum,visible,culling);
-        totalStatic=std::size_t(staticCounts[i]);submittedStatic=0;drawsStatic=visible.size();
-        bind(staticMeshes[i]);
+        const Frustum frustum(cam,screenW,screenH);visibleSpans(activeRock?rockStaticRanges:spatialRanges[i],frustum,visible,culling);
+        totalStatic=std::size_t(activeRock?rockStaticCount:staticCounts[i]);submittedStatic=0;drawsStatic=visible.size();
+        bind(activeRock?rockStatic:staticMeshes[i]);
         for(const auto& span:visible)submittedStatic+=span.count;
         staticApiDraws=drawSpans(visible,false,multi);
+        if(activeRock)drawRocks(cam,frustum,scaleApplied?h:screenH,culling,lod,relief,atmosphere);
         activeDense=denseGrass&&cover&&lod&&detailed&&grassReady;
         vegetationSpans(trees,frustum,cullPoint(cam.eye),scaleApplied?h:screenH,detailed,lod,culling,vegetation,visible,cover&&!activeDense);
         totalStatic+=vegetation.baseline;submittedStatic+=vegetation.submitted;drawsStatic+=visible.size();
@@ -681,6 +775,12 @@ public:
     std::size_t leafCardVertices()const{return leafVertices;}
     std::size_t leafCardDraws()const{return leafDraws;}
     bool leafCardAvailable()const{return leafReady;}
+    bool scannedRockAvailable()const{return rockReady;}
+    bool scannedRockActive()const{return activeRock;}
+    std::size_t scannedRockInstances()const{return rockInstances;}
+    std::size_t scannedRockTriangles()const{return rockTriangles;}
+    std::size_t scannedRockDraws()const{return rockDraws;}
+    std::size_t scannedRockBytes()const{return rockBytes;}
     bool denseGrassAvailable()const{return grassReady;}
     bool denseGrassActive()const{return activeDense;}
     const char* denseGrassPath()const{return grassReady?gl.instancePath:"legacy";}
@@ -749,6 +849,36 @@ public:
         for(std::size_t i=0;i<image.size();i+=4)if(image[i]!=windy[i]||image[i+1]!=windy[i+1]||image[i+2]!=windy[i+2])++changed;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
         return red>10&&green>10&&wrong==0&&image==reused&&changed>10&&check();
+    }
+    bool scannedRockSmoke(){
+        if(!rockReady)return false;
+        begin(192,192);if(!scaledTarget(192,192))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,192,192);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        gl.UseProgram(rockProgram);
+        gl.Uniform3f(rockU.eye,0,0,0);gl.Uniform3f(rockU.right,1,0,0);gl.Uniform3f(rockU.up,0,1,0);gl.Uniform3f(rockU.forward,0,0,1);
+        gl.Uniform2f(rockU.projection,1.72f,1.72f);gl.Uniform1i(rockU.shadow,0);gl.Uniform1i(rockU.atmosphere,0);
+        gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,rockTextures[1]);gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,rockTextures[0]);
+        const std::vector<scanned_rock::Instance> list{{-.9f,-.2f,3,.48f,1,0},{.9f,-.2f,3,.48f,0,1}};
+        std::array<unsigned char,192*192*4> images[3]{};
+        std::size_t reusedBytes=0;
+        for(unsigned i=0;i<3;i++){
+            gl.Uniform1i(rockU.relief,i==2?0:1);gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            const auto before=rockBytes;rockBatch(2,list);if(i==1)reusedBytes=rockBytes-before;
+            gl.ReadPixels(0,0,192,192,GL_RGBA,GL_UNSIGNED_BYTE,images[i].data());
+        }
+        unsigned left=0,right=0,changed=0;
+        for(unsigned y=0;y<192;y++)for(unsigned x=0;x<192;x++){
+            const auto k=(y*192+x)*4;
+            if(images[0][k]>20&&images[0][k+1]>20){if(x<96)++left;else ++right;}
+            if(std::abs(int(images[0][k])-int(images[2][k]))>3)++changed;
+        }
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
+        gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);
+        const bool clean=check();
+        std::cout<<"Scanned rock test left/right/relief="<<left<<"/"<<right<<"/"<<changed<<"; cached equal="<<(images[0]==images[1])<<"; reused bytes="<<reusedBytes<<"; clean="<<clean<<"\n";
+        return left>60&&right>60&&changed>40&&images[0]==images[1]&&reusedBytes==0&&clean;
     }
     bool leafCardSmoke(){
         if(!leafReady)return false;
