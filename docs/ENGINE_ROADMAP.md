@@ -223,6 +223,30 @@ captured scene differed by mean absolute 0.022/255 RGB intensity; only
 high preset measured median 48.25 / p95 78.22 ms; GLES2 medium/low touch
 49.70 / 82.40 ms; automatic SDL fallback 20.80 / 34.46 ms. Software
 rendering and scheduling variation limit inference; these are not
-physical-GPU results or a verified 120 FPS minimum. Next measure and
-reduce dynamic mesh upload and draw work, then assess more detailed
-materials and assets.
+physical-GPU results or a verified 120 FPS minimum. Dynamic actor geometry now emits shared transformed vertices and bounded
+16-bit indices directly, with topology-upload caching and index-aware shadow
+cache invalidation. This avoids CPU triangle expansion for GL while retaining
+the same SDL fallback and appearance. Larger future scenes must shard
+batches before exceeding the GLES2 index bound. Next add visibility/LOD
+culling, then assess more detailed materials and assets.
+
+### Direct indexed actor geometry
+
+A native GLES2 draw-elements path now emits each transformed smooth part
+sample once and uses bounded 16-bit indices. The index buffer changes only
+when its exact sequence changes, and the shadow cache key includes topology.
+The expanded and indexed same-scene screenshots were pixel-identical, as
+was the dedicated framebuffer test. During the high-preset scripted encounter
+the final dynamic scene used 3,478 vertices and 11,400 indices instead of
+11,400 expanded vertices (194,768 rather than 638,400 vertex bytes per frame;
+22,800 index bytes only on topology changes). Across 154 scene renders,
+two topology uploads and 152 reuses were observed.
+
+Paired offscreen llvmpipe software GL runs: expanded 77.62 / 111.67 ms
+median/p95 full work, indexed 74.49 / 120.34 ms; mesh preparation median
+0.304 to 0.138 ms and p95 5.44 to 1.59 ms. A separate indexed run was
+75.69 / 103.25 ms. End-to-end timing variation does not establish a p95
+improvement; the vertex and topology bandwidth savings are deterministic.
+No-shadows 49.90 / 73.44 ms; mixed 85-to-70% GLES2 touch 50.88 / 88.33 ms;
+auto SDL fallback 18.12 / 29.03 ms. This remains a development-machine,
+software-only benchmark, not a physical-GPU 120 FPS result.

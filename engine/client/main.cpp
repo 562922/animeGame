@@ -188,9 +188,9 @@ struct RenderScratch {
     std::vector<Triangle> dynamic;
     std::vector<Projected> projected;
     std::vector<SDL_Vertex> vertices;
-    std::vector<aincrad_render::Vertex> gpuDynamic;
+    aincrad_render::IndexedMesh gpuDynamic;
     RenderScratch(){
-        dynamic.reserve(5000);
+        dynamic.reserve(5000);gpuDynamic.vertices.reserve(5000);gpuDynamic.indices.reserve(16000);
         projected.reserve((highTerrain.size()+5000)*2);
         vertices.reserve((highTerrain.size()+5000)*6);
     }
@@ -231,8 +231,28 @@ Basis limbBasis(Vec3 from,Vec3 to){
     Vec3 helper=std::abs(y.z)<.93f?Vec3{0,0,1}:Vec3{1,0,0};
     Vec3 x=norm(cross(y,helper)),z=cross(x,y);return {x,y,z};
 }
+void appendGpuTriangle(const Triangle& t,std::vector<aincrad_render::Vertex>& vertices){
+    // Authored faces wind inward; flip to outward-facing normals.
+    auto n=cross(t.c-t.a,t.b-t.a);
+    const float length=std::sqrt(dot(n,n));
+    if(length<1e-8f)return;
+    n={n.x/length,n.y/length,n.z/length};
+    const auto material=aincrad_render::mapping(t.surface);
+    const std::array<Vec3,3> positions{t.a,t.b,t.c};
+    for(unsigned i=0;i<3;i++){
+        const auto p=positions[i];const auto normal=t.smooth?t.smoothNormals[i]:n;
+        float u,v;
+        if(std::abs(n.y)>=std::max(std::abs(n.x),std::abs(n.z))){u=p.x;v=p.z;}
+        else if(std::abs(n.x)>=std::abs(n.z)){u=p.z;v=p.y;}
+        else{u=p.x;v=p.y;}
+        if(t.smooth){u=t.localUv[i][0];v=t.localUv[i][1];}
+        vertices.push_back({p.x,p.y,p.z,normal.x,normal.y,normal.z,t.color.r/255.f,t.color.g/255.f,t.color.b/255.f,t.color.a/255.f,
+            u*material.repeats,v*material.repeats,float(t.surface),material.roughness});
+    }
+}
 class ModelBuilder {
-    std::vector<Triangle>& mesh;
+    std::vector<Triangle>* mesh{};
+    aincrad_render::IndexedMesh* indexed{};
     Vec3 origin;
     float size,c,s;
     bool detailed;
@@ -240,7 +260,9 @@ class ModelBuilder {
     Vec3 point(Vec3 p)const{return origin+rotate(p)*size;}
 public:
     ModelBuilder(std::vector<Triangle>& target,Vec2 base,float heading,float scale,bool high):
-        mesh(target),origin{base.x,0,base.z},size(scale),c(std::cos(heading)),s(std::sin(heading)),detailed(high){}
+        mesh(&target),origin{base.x,0,base.z},size(scale),c(std::cos(heading)),s(std::sin(heading)),detailed(high){}
+    ModelBuilder(aincrad_render::IndexedMesh& target,Vec2 base,float heading,float scale,bool high):
+        indexed(&target),origin{base.x,0,base.z},size(scale),c(std::cos(heading)),s(std::sin(heading)),detailed(high){}
     void oval(Vec3 center,Vec3 radii,Color color,Surface material,Basis basis={},bool feature=false){
         static const auto low=unitSphere(6,3),medium=unitSphere(8,4),high=unitSphere(12,6);
         const auto& sphere=detailed?(feature?high:medium):low;
@@ -252,8 +274,17 @@ public:
             positions[i]=point(center+transform(basis,{v.x*radii.x,v.y*radii.y,v.z*radii.z}));
             normals[i]=rotate(norm(transform(basis,{v.x/radii.x,v.y/radii.y,v.z/radii.z})));
         }
-        for(const auto& f:sphere.faces){
-            mesh.push_back({positions[f[0]],positions[f[1]],positions[f[2]],color,material,true,
+        if(indexed){
+            const auto base=indexed->baseFor(sphere.samples.size());
+            const auto desc=aincrad_render::mapping(material);
+            for(std::size_t i=0;i<sphere.samples.size();i++){
+                const auto p=positions[i],n=normals[i];const auto uv=sphere.samples[i].uv;
+                indexed->vertices.push_back({p.x,p.y,p.z,n.x,n.y,n.z,color.r/255.f,color.g/255.f,color.b/255.f,color.a/255.f,
+                    uv[0]*desc.repeats,uv[1]*desc.repeats,float(material),desc.roughness});
+            }
+            for(const auto& f:sphere.faces)indexed->face(base,f);
+        }else for(const auto& f:sphere.faces){
+            mesh->push_back({positions[f[0]],positions[f[1]],positions[f[2]],color,material,true,
                 {normals[f[0]],normals[f[1]],normals[f[2]]},
                 {sphere.samples[f[0]].uv,sphere.samples[f[1]].uv,sphere.samples[f[2]].uv},true});
         }
@@ -265,7 +296,12 @@ public:
         oval((from+to)*.5f,{width,length*.58f,depth},color,material,limbBasis(from,to));
     }
     void flat(Vec3 a,Vec3 b,Vec3 c,Color color,Surface material){
-        mesh.push_back({point(a),point(b),point(c),color,material});
+        const Triangle t{point(a),point(b),point(c),color,material};
+        if(indexed){
+            const auto base=indexed->baseFor(3);
+            appendGpuTriangle(t,indexed->vertices);
+            if(indexed->vertices.size()==base+3)indexed->face(base,{0,1,2});
+        }else mesh->push_back(t);
     }
     void armor(float sign,float bob,Color color){
         // Shaped cuirass over the cloth body; center ridge and scalloped
@@ -298,7 +334,8 @@ public:
         limb(base-side*.16f,base+side*.16f,.035f,.035f,{191,147,62,255},Surface::Steel);
     }
 };
-void playerModel(std::vector<Triangle>& mesh,const VerticalSlice& game,const aincrad_render::ActorPose& pose,bool detailed){
+template<class Mesh>
+void playerModel(Mesh& mesh,const VerticalSlice& game,const aincrad_render::ActorPose& pose,bool detailed){
     ModelBuilder m(mesh,game.position(),pose.heading,1.f,detailed);
     const Color cloth=game.player().life==Life::Alive?Color{47,105,143,255}:Color{107,111,115,255};
     const Color leather{56,53,49,255},steel{145,170,182,255},trim{192,150,74,255},skin{205,154,116,255};
@@ -354,7 +391,8 @@ void playerModel(std::vector<Triangle>& mesh,const VerticalSlice& game,const ain
         if(i==1)m.sword(hand,weaponDir);
     }
 }
-void boarModel(std::vector<Triangle>& mesh,const EnemyState& enemy,const aincrad_render::ActorPose& pose,bool detailed){
+template<class Mesh>
+void boarModel(Mesh& mesh,const EnemyState& enemy,const aincrad_render::ActorPose& pose,bool detailed){
     const float scale=enemy.maxHp>40?1.32f:1.f;
     const Color fur=enemy.maxHp>40?Color{133,72,58,255}:Color{111,78,54,255};
     const Color dark{66,48,38,255},snout{157,108,85,255},ivory{232,219,181,255};
@@ -378,7 +416,8 @@ void boarModel(std::vector<Triangle>& mesh,const EnemyState& enemy,const aincrad
         m.oval(foot,{.106f,.09f,.13f},dark,Surface::Leather);
     }
 }
-void makeDynamicWorld(const VerticalSlice& game,const aincrad_render::ScenePose& pose,std::vector<Triangle>& world,bool detailed){
+template<class Mesh>
+void makeDynamicWorld(const VerticalSlice& game,const aincrad_render::ScenePose& pose,Mesh& world,bool detailed){
     world.clear();
     for(unsigned i=0;i<game.enemies().size();i++)if(game.enemies()[i].hp)boarModel(world,game.enemies()[i],pose.enemies[i],detailed);
     playerModel(world,game,pose.player,detailed);
@@ -396,28 +435,18 @@ bool validModelMesh(const std::vector<Triangle>& mesh){
     }
     return smoothFaces>100;
 }
+bool validModelMesh(const aincrad_render::IndexedMesh& mesh){
+    if(!mesh.valid()||mesh.indices.size()>6500*3||mesh.vertices.size()>=mesh.indices.size())return false;
+    for(const auto& v:mesh.vertices){
+        const float n=v.nx*v.nx+v.ny*v.ny+v.nz*v.nz;
+        if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z)||
+           !std::isfinite(n)||std::abs(n-1.f)>.002f||!std::isfinite(v.u)||!std::isfinite(v.v))return false;
+    }
+    return true;
+}
 void toGpuVertices(const std::vector<Triangle>& mesh,std::vector<aincrad_render::Vertex>& vertices,bool castersOnly=false){
     vertices.clear();vertices.reserve(mesh.size()*3);
-    for(const auto& t:mesh){
-        if(castersOnly&&!t.castsShadow)continue;
-        // Authored faces wind inward; flip to outward-facing normals.
-        auto n=cross(t.c-t.a,t.b-t.a);
-        const float length=std::sqrt(dot(n,n));
-        if(length<1e-8f)continue;
-        n={n.x/length,n.y/length,n.z/length};
-        const auto material=aincrad_render::mapping(t.surface);
-        const std::array<Vec3,3> positions{t.a,t.b,t.c};
-        for(unsigned i=0;i<3;i++){
-            const auto p=positions[i];const auto normal=t.smooth?t.smoothNormals[i]:n;
-            float u,v;
-            if(std::abs(n.y)>=std::max(std::abs(n.x),std::abs(n.z))){u=p.x;v=p.z;}
-            else if(std::abs(n.x)>=std::abs(n.z)){u=p.z;v=p.y;}
-            else{u=p.x;v=p.y;}
-            if(t.smooth){u=t.localUv[i][0];v=t.localUv[i][1];}
-            vertices.push_back({p.x,p.y,p.z,normal.x,normal.y,normal.z,t.color.r/255.f,t.color.g/255.f,t.color.b/255.f,t.color.a/255.f,
-                u*material.repeats,v*material.repeats,float(t.surface),material.roughness});
-        }
-    }
+    for(const auto& t:mesh)if(!castersOnly||t.castsShadow)appendGpuTriangle(t,vertices);
 }
 void renderWorld(SDL_Renderer* r,const VerticalSlice& game,const aincrad_render::ScenePose& pose,int w,int h,RenderScratch& scratch,bool detailed){
     const auto meshStart=std::chrono::steady_clock::now();
@@ -728,10 +757,9 @@ struct App{
             if(gpu){
                 const auto start=std::chrono::steady_clock::now();
                 const bool rich=detailed();
-                makeDynamicWorld(*game,pose,renderScratch.dynamic,rich);
-                toGpuVertices(renderScratch.dynamic,renderScratch.gpuDynamic);
+                makeDynamicWorld(*game,pose,renderScratch.gpuDynamic,rich);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic,rich,settings.quality!=Quality::Low,settings.renderScale,shadows);
+                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices);
             }else drawScene(r,w,h);
             ui.blend(true);
             panel(ui,{14,14,330,109},{9,20,34,225});
@@ -802,6 +830,8 @@ int main(int argc,char** argv){
                     if(smoke)std::cout<<"Directional shadow readback: PASS\n";
                     if(smoke&&!gpu->uiSmoke())throw std::runtime_error("Compact overlay blend readback failed");
                     if(smoke)std::cout<<"Compact overlay blend readback: PASS\n";
+                    if(smoke&&!gpu->indexedSmoke())throw std::runtime_error("Indexed mesh readback/version check failed");
+                    if(smoke)std::cout<<"Indexed mesh readback/version check: PASS\n";
                     SDL_GL_SetSwapInterval(smoke?0:1);
                 }
             }catch(const std::exception& error){std::cerr<<"GPU initialization: "<<error.what()<<"\n";gpu.reset();}
@@ -855,7 +885,7 @@ int main(int argc,char** argv){
         if(gpu)gpu->begin(width,height);
         app.draw(r,gpu.get(),width,height);
         if(gpu)gpu->flush();
-        if(smoke&&app.game&&(frame==63||frame==65))modelTest=modelTest&&validModelMesh(app.renderScratch.dynamic);
+        if(smoke&&app.game&&(frame==63||frame==65))modelTest=modelTest&&(gpu?validModelMesh(app.renderScratch.gpuDynamic):validModelMesh(app.renderScratch.dynamic));
         if(smoke&&gpu&&app.game&&(frame==63||frame==65)){
             const int expected=app.shadows&&app.settings.renderScale>70?(app.settings.renderScale==100?2:1):0;
             shadowTierTest=shadowTierTest&&gpu->activeShadowQuality()==expected;
@@ -878,7 +908,11 @@ int main(int argc,char** argv){
                 std::sort(frameTimes.begin(),frameTimes.end());
                 std::cout<<"Frame work incl present, excl cap delay, ms: median="<<frameTimes[frameTimes.size()/2]<<" p95="<<frameTimes[(frameTimes.size()*95-1)/100]<<" (120 FPS budget 8.33 ms)\n";
                 std::cout<<"Mesh preparation ms: median="<<meshTimes[meshTimes.size()/2]<<" p95="<<meshTimes[(meshTimes.size()*95-1)/100]<<"\n";
-                if(gpu)std::cout<<"Shadow maps updated="<<gpu->updatedShadows()<<" reused="<<gpu->reusedShadows()<<"\n";
+                if(gpu){
+                    std::cout<<"Shadow maps updated="<<gpu->updatedShadows()<<" reused="<<gpu->reusedShadows()<<"\n";
+                    std::cout<<"Dynamic vertices="<<gpu->dynamicVertices()<<" indices="<<gpu->dynamicIndices()
+                        <<" index uploads="<<gpu->uploadedTopologies()<<" reused="<<gpu->reusedTopologies()<<"\n";
+                }
                 std::cout<<"CPU draw submission ms: n="<<renderMs.size()<<" median="<<renderMs[renderMs.size()/2]<<" p95="<<renderMs[(renderMs.size()*95-1)/100]<<"\n";
             }
             std::cout<<(ok?"SDL title -> solo selection -> third-person movement/render/combat: PASS":"SDL smoke test failed")<<"\n";

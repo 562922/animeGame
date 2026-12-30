@@ -1,6 +1,7 @@
 #pragma once
 #include <SDL.h>
 #include "material.hpp"
+#include "mesh.hpp"
 #include "shaders.hpp"
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
 #define SDL_USE_BUILTIN_OPENGL_DEFINITIONS
@@ -19,10 +20,6 @@
 // Portable GLES2 subset; loaded through SDL, no platform GL linker dependency.
 // The owner must keep its SDL GL context current until this object is destroyed.
 namespace aincrad_render {
-struct Vertex {
-    float x,y,z,nx,ny,nz,r,g,b,a;
-    float u{},v{},surface{},roughness{.85f};
-};
 #define AINCRAD_GL_FUNCTIONS(X) \
  X(PFNGLGETSTRINGPROC,GetString) X(PFNGLGETERRORPROC,GetError) X(PFNGLGETINTEGERVPROC,GetIntegerv) \
  X(PFNGLCLEARCOLORPROC,ClearColor) X(PFNGLCLEARPROC,Clear) X(PFNGLVIEWPORTPROC,Viewport) \
@@ -36,7 +33,7 @@ struct Vertex {
  X(PFNGLUNIFORM1IPROC,Uniform1i) X(PFNGLUNIFORM2FPROC,Uniform2f) X(PFNGLUNIFORM3FPROC,Uniform3f) \
  X(PFNGLGENBUFFERSPROC,GenBuffers) X(PFNGLDELETEBUFFERSPROC,DeleteBuffers) X(PFNGLBINDBUFFERPROC,BindBuffer) \
  X(PFNGLBUFFERDATAPROC,BufferData) X(PFNGLENABLEVERTEXATTRIBARRAYPROC,EnableVertexAttribArray) X(PFNGLDISABLEVERTEXATTRIBARRAYPROC,DisableVertexAttribArray) \
- X(PFNGLVERTEXATTRIBPOINTERPROC,VertexAttribPointer) X(PFNGLDRAWARRAYSPROC,DrawArrays) \
+ X(PFNGLVERTEXATTRIBPOINTERPROC,VertexAttribPointer) X(PFNGLDRAWARRAYSPROC,DrawArrays) X(PFNGLDRAWELEMENTSPROC,DrawElements) \
  X(PFNGLGENTEXTURESPROC,GenTextures) X(PFNGLDELETETEXTURESPROC,DeleteTextures) X(PFNGLBINDTEXTUREPROC,BindTexture) \
  X(PFNGLGENERATEMIPMAPPROC,GenerateMipmap) X(PFNGLTEXIMAGE2DPROC,TexImage2D) X(PFNGLTEXPARAMETERIPROC,TexParameteri) X(PFNGLACTIVETEXTUREPROC,ActiveTexture) \
  X(PFNGLGENFRAMEBUFFERSPROC,GenFramebuffers) X(PFNGLDELETEFRAMEBUFFERSPROC,DeleteFramebuffers) \
@@ -59,7 +56,7 @@ struct Gl {
 
 class Gpu {
     Gl gl;
-    GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},staticMeshes[2]{},shadowMeshes[2]{},stream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
+    GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
     GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{};
     int shadowSize{},activeShadow{};
     bool shadowUnavailable{},softwareDriver{};
@@ -73,6 +70,9 @@ class Gpu {
     static_assert(sizeof(UiVertex)==12,"Expected compact 12-byte overlay vertex");
     std::vector<UiVertex> overlay;
     std::vector<std::array<float,3>> cachedCasterPositions;
+    std::vector<Index> uploadedIndices,cachedCasterIndices;
+    unsigned indexUploads{},indexReuses{};
+    std::size_t frameVertices{},frameIndices{};
     bool cacheValid{};
     unsigned cachedTier{},shadowUpdates{},shadowReuses{};
     GLuint shader(GLenum type,const char* source){
@@ -115,6 +115,20 @@ class Gpu {
     }
     void upload(GLuint b,const std::vector<Vertex>& v,GLenum usage){
         bind(b);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(v.size()*sizeof(Vertex)),v.data(),usage);
+    }
+    void uploadTopology(const std::vector<Index>& indices){
+        if(indices.empty())return;
+        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+        if(uploadedIndices==indices){++indexReuses;return;}
+        gl.BufferData(GL_ELEMENT_ARRAY_BUFFER,GLsizeiptr(indices.size()*sizeof(Index)),indices.data(),GL_STREAM_DRAW);
+        uploadedIndices=indices;++indexUploads;
+    }
+    void drawDynamic(std::size_t vertexCount,const std::vector<Index>& indices){
+        if(indices.empty())gl.DrawArrays(GL_TRIANGLES,0,GLsizei(vertexCount));
+        else{
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+            gl.DrawElements(GL_TRIANGLES,GLsizei(indices.size()),GL_UNSIGNED_SHORT,nullptr);
+        }
     }
     void uploadCasters(GLuint b,const std::vector<Vertex>& v){
         std::vector<std::array<float,3>> p;p.reserve(v.size());
@@ -170,8 +184,8 @@ class Gpu {
         }
         shadowSize=size;cacheValid=false;return true;
     }
-    bool sameCasters(unsigned tier,const std::vector<Vertex>& dynamic)const{
-        if(!cacheValid||tier!=cachedTier||dynamic.size()!=cachedCasterPositions.size())return false;
+    bool sameCasters(unsigned tier,const std::vector<Vertex>& dynamic,const std::vector<Index>& indices={})const{
+        if(!cacheValid||tier!=cachedTier||dynamic.size()!=cachedCasterPositions.size()||indices!=cachedCasterIndices)return false;
         // Reuse only while every caster vertex remains within one fifth of
         // a light-space texel in world distance from the LAST rendered map.
         // This is a bounded sub-texel tolerance, not a fixed update-rate lag.
@@ -183,10 +197,10 @@ class Gpu {
         }
         return true;
     }
-    void cacheCasters(unsigned tier,const std::vector<Vertex>& dynamic){
+    void cacheCasters(unsigned tier,const std::vector<Vertex>& dynamic,const std::vector<Index>& indices={}){
         cachedCasterPositions.resize(dynamic.size());
         for(std::size_t i=0;i<dynamic.size();i++)cachedCasterPositions[i]={dynamic[i].x,dynamic[i].y,dynamic[i].z};
-        cachedTier=tier;cacheValid=true;
+        cachedTier=tier;cachedCasterIndices=indices;cacheValid=true;
     }
     void beginShadow(){
         // The color target cannot be sampled while it is attached for writing.
@@ -214,12 +228,12 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        if(gl.DeleteBuffers){gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
+        if(gl.DeleteBuffers){gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);}
         if(gl.DeleteRenderbuffers){gl.DeleteRenderbuffers(1,&depth);gl.DeleteRenderbuffers(1,&shadowDepth);}
         if(gl.DeleteProgram)for(GLuint p:{program,shadowProgram,skyProgram,blitProgram,uiProgram})if(p)gl.DeleteProgram(p);
-        program=shadowProgram=skyProgram=blitProgram=uiProgram=stream=ui=quad=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
+        program=shadowProgram=skyProgram=blitProgram=uiProgram=stream=indexStream=ui=quad=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
         shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=0;shadowSize=0;cacheValid=false;
     }
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
@@ -255,7 +269,7 @@ public:
         gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
         gl.GenerateMipmap(GL_TEXTURE_2D);
         gl.ActiveTexture(GL_TEXTURE0);
-        gl.GenBuffers(2,staticMeshes);gl.GenBuffers(2,shadowMeshes);gl.GenBuffers(1,&stream);gl.GenBuffers(1,&ui);
+        gl.GenBuffers(2,staticMeshes);gl.GenBuffers(2,shadowMeshes);gl.GenBuffers(1,&stream);gl.GenBuffers(1,&indexStream);gl.GenBuffers(1,&ui);
         gl.GenBuffers(1,&quad);
         constexpr float quadVertices[]{-1,-1,1,-1,1,1,-1,-1,1,1,-1,1};
         gl.BindBuffer(GL_ARRAY_BUFFER,quad);gl.BufferData(GL_ARRAY_BUFFER,sizeof(quadVertices),quadVertices,GL_STATIC_DRAW);
@@ -274,19 +288,20 @@ public:
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={}){
         const unsigned i=detailed?1:0;
-        upload(stream,dynamic,GL_STREAM_DRAW);
+        upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
+        frameVertices=dynamic.size();frameIndices=indices.size();
         int shadowLevel=0;
         if(shadows&&textured&&shadowTarget(detailed?1024:512)){
             shadowLevel=detailed?2:1;
-            if(sameCasters(i,dynamic)){
+            if(sameCasters(i,dynamic,indices)){
                 ++shadowReuses;
             }else{
                 beginShadow();
                 bindPosition(shadowMeshes[i],3,sizeof(std::array<float,3>));gl.DrawArrays(GL_TRIANGLES,0,shadowCounts[i]);
-                bindPosition(stream,3,sizeof(Vertex));gl.DrawArrays(GL_TRIANGLES,0,GLsizei(dynamic.size()));
-                endShadow();cacheCasters(i,dynamic);++shadowUpdates;
+                bindPosition(stream,3,sizeof(Vertex));drawDynamic(dynamic.size(),indices);
+                endShadow();cacheCasters(i,dynamic,indices);++shadowUpdates;
             }
         }
         gl.UseProgram(program);activeShadow=shadowLevel;gl.Uniform1i(shadowQuality,shadowLevel);
@@ -309,7 +324,7 @@ public:
         gl.UseProgram(program);gl.Enable(GL_DEPTH_TEST);gl.DepthFunc(GL_LEQUAL);
         gl.Uniform1i(detail,textured?1:0);
         bind(staticMeshes[i]);gl.DrawArrays(GL_TRIANGLES,0,staticCounts[i]);
-        bind(stream);gl.DrawArrays(GL_TRIANGLES,0,GLsizei(dynamic.size()));
+        bind(stream);drawDynamic(dynamic.size(),indices);
         gl.Disable(GL_DEPTH_TEST);
         if(scaleApplied){
             gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
@@ -322,6 +337,10 @@ public:
     int activeShadowQuality()const{return activeShadow;}
     unsigned updatedShadows()const{return shadowUpdates;}
     unsigned reusedShadows()const{return shadowReuses;}
+    unsigned uploadedTopologies()const{return indexUploads;}
+    unsigned reusedTopologies()const{return indexReuses;}
+    std::size_t dynamicVertices()const{return frameVertices;}
+    std::size_t dynamicIndices()const{return frameIndices;}
     // A real framebuffer readback: farther green triangle is submitted after
     // nearer red, then in reverse order. The same nearer pixel must win.
     bool depthSmoke(){
@@ -415,6 +434,36 @@ public:
         const bool cached=shadowUpdates==beforeUpdates+2&&shadowReuses==beforeReuses+1&&check();
         shadowUpdates=beforeUpdates;shadowReuses=beforeReuses;cacheValid=false;
         return cached;
+    }
+    // A direct framebuffer comparison between expanded and indexed triangles
+    // verifies the actual GLES2 draw-elements path and topology reuse.
+    bool indexedSmoke(){
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(program);
+        gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);
+        gl.Uniform3f(eye,0,0,0);gl.Uniform3f(right,1,0,0);gl.Uniform3f(up,0,1,0);
+        gl.Uniform3f(forward,0,0,1);gl.Uniform2f(projection,1,1);
+        const std::vector<Vertex> unique{{-1,-1,2,0,1,0,.8f,.2f,.3f,1},
+            {1,-1,2,0,1,0,.3f,.8f,.2f,1},{1,1,2,0,1,0,.2f,.3f,.8f,1},{-1,1,2,0,1,0,.5f,.4f,.1f,1}};
+        const std::vector<Index> indices{0,1,2,0,2,3};
+        std::vector<Vertex> expanded;for(auto i:indices)expanded.push_back(unique[i]);
+        std::array<unsigned char,64*64*4> a{},b{};
+        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);upload(stream,expanded,GL_STREAM_DRAW);
+        drawDynamic(expanded.size(),{});gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,a.data());
+        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);upload(stream,unique,GL_STREAM_DRAW);
+        const unsigned n=indexUploads,r=indexReuses;
+        uploadTopology(indices);uploadTopology(indices);
+        drawDynamic(unique.size(),indices);gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,b.data());
+        const bool reuse=indexUploads==n+1&&indexReuses==r+1;
+        cacheCasters(0,unique,indices);
+        auto changed=indices;changed[1]=3;
+        const bool key=sameCasters(0,unique,indices)&&!sameCasters(0,unique,changed);
+        cacheValid=false;indexUploads=n;indexReuses=r;
+        // Force a fresh topology upload on the first measured actor frame.
+        uploadedIndices.clear();
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        return a==b&&reuse&&key&&check();
     }
     bool uiSmoke(){
         begin(64,64);
