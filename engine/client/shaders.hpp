@@ -49,7 +49,7 @@ varying mediump vec4 vMaterial;
     vDepth=z;
 }
 )GLSL";}
-inline std::string worldFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief;
+inline std::string worldFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief,uCanopy;
 uniform mediump int uDetail,uShadowQuality;
 uniform mediump vec2 uShadowTexel;
 uniform mediump vec3 uEye;
@@ -122,7 +122,10 @@ void main(){
     float hemi=0.5+0.5*n.y;
     float roughness=clamp(vMaterial.w,0.18,1.0);
     vec3 surface=vColor.rgb;
-    if(uDetail!=0&&material>0.5){
+    if(uDetail!=0&&material>9.5){
+        float leaf=texture2D(uCanopy,vMaterial.xy).r;
+        surface*=mix(vec3(.59,.64,.63),vec3(1.24,1.18,1.04),leaf);
+    }else if(uDetail!=0&&material>0.5){
         vec4 tiles=texture2D(uMaterials,vMaterial.xy);
         float value=tiles.r;float strength=1.15;
         if(material<1.5){value=tiles.r;strength=1.50;}

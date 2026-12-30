@@ -1,6 +1,7 @@
 #pragma once
 #include <SDL.h>
 #include "material.hpp"
+#include "flora.hpp"
 #include "mesh.hpp"
 #include "visibility.hpp"
 #include "shaders.hpp"
@@ -58,7 +59,7 @@ struct Gl {
 class Gpu {
     Gl gl;
     GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
-    GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{};
+    GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{},canopyTexture{};
     int shadowSize{},activeShadow{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
@@ -233,11 +234,11 @@ public:
     void release(){
         if(gl.DeleteBuffers){gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
-        if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);}
+        if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);}
         if(gl.DeleteRenderbuffers){gl.DeleteRenderbuffers(1,&depth);gl.DeleteRenderbuffers(1,&shadowDepth);}
         if(gl.DeleteProgram)for(GLuint p:{program,shadowProgram,skyProgram,blitProgram,uiProgram})if(p)gl.DeleteProgram(p);
         program=shadowProgram=skyProgram=blitProgram=uiProgram=stream=indexStream=ui=quad=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
-        shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=reliefTextures[0]=reliefTextures[1]=0;shadowSize=0;cacheValid=false;
+        shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=reliefTextures[0]=reliefTextures[1]=canopyTexture=0;shadowSize=0;cacheValid=false;
     }
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
@@ -265,6 +266,7 @@ public:
         gl.Uniform1i(materials,1);gl.Uniform1i(shadowSampler,2);gl.Uniform1i(shadowQuality,0);
         gl.Uniform1i(gl.GetUniformLocation(program,"uGroundRelief"),3);
         gl.Uniform1i(gl.GetUniformLocation(program,"uWallRelief"),4);
+        gl.Uniform1i(gl.GetUniformLocation(program,"uCanopy"),5);
         skyRight=gl.GetUniformLocation(skyProgram,"uRight");skyUp=gl.GetUniformLocation(skyProgram,"uUp");
         skyForward=gl.GetUniformLocation(skyProgram,"uForward");skyProjection=gl.GetUniformLocation(skyProgram,"uProjection");
         gl.UseProgram(blitProgram);gl.Uniform1i(gl.GetUniformLocation(blitProgram,"uScene"),0);gl.UseProgram(program);
@@ -287,6 +289,14 @@ public:
             gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
             gl.GenerateMipmap(GL_TEXTURE_2D);
         }
+        gl.ActiveTexture(GL_TEXTURE5);gl.GenTextures(1,&canopyTexture);gl.BindTexture(GL_TEXTURE_2D,canopyTexture);
+        const auto canopy=flora::makeCanopyTexture();
+        gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,flora::canopyTextureSize,flora::canopyTextureSize,0,GL_RGBA,GL_UNSIGNED_BYTE,canopy.data());
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+        gl.GenerateMipmap(GL_TEXTURE_2D);
         gl.ActiveTexture(GL_TEXTURE0);
         gl.GenBuffers(2,staticMeshes);gl.GenBuffers(2,shadowMeshes);gl.GenBuffers(1,&stream);gl.GenBuffers(1,&indexStream);gl.GenBuffers(1,&ui);
         gl.GenBuffers(1,&quad);
@@ -423,6 +433,31 @@ public:
         }
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         return pixels[0][0]>pixels[1][0]+12&&pixels[1][0]>20&&check();
+    }
+    bool canopySmoke(){
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(program);gl.Uniform1i(shadowQuality,0);
+        gl.Uniform3f(eye,0,2,0);gl.Uniform3f(right,1,0,0);
+        gl.Uniform3f(up,0,0,1);gl.Uniform3f(forward,0,-1,0);gl.Uniform2f(projection,1,1);
+        const float m=float(Surface::Canopy);
+        const Vertex a{-2,0,-2,0,1,0,.4f,.65f,.3f,1,0,0,m,.85f};
+        const Vertex b{2,0,-2,0,1,0,.4f,.65f,.3f,1,.5f,0,m,.85f};
+        const Vertex c{2,0,2,0,1,0,.4f,.65f,.3f,1,.5f,.5f,m,.85f};
+        const Vertex d{-2,0,2,0,1,0,.4f,.65f,.3f,1,0,.5f,m,.85f};
+        upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
+        std::array<unsigned char,64*64*4> flat{},leaves{};
+        gl.Uniform1i(detail,0);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        gl.DrawArrays(GL_TRIANGLES,0,6);gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,flat.data());
+        gl.Uniform1i(detail,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        gl.DrawArrays(GL_TRIANGLES,0,6);gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,leaves.data());
+        unsigned changed=0;int low=255,high=0;
+        for(std::size_t i=1;i<flat.size();i+=4){
+            if(std::abs(int(flat[i])-int(leaves[i]))>8)++changed;
+            low=std::min(low,int(leaves[i]));high=std::max(high,int(leaves[i]));
+        }
+        gl.Uniform1i(detail,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        return changed>500&&high-low>15&&check();
     }
     // Read back the real world program, comparing high-tier color with and
     // without its normal perturbation. This isolates relief from color tint.

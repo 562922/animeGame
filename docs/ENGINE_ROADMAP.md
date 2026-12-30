@@ -312,3 +312,37 @@ not a physical GPU benchmark. Medium paired old 80.08 / 112.11 and new
 to reduce high-tier fragment costs and add genuinely richer foliage,
 silhouettes, and terrain assets. The current scene remains primitive
 stylized art, far from the intended fidelity/120 FPS quality threshold.
+
+### Original broadleaf tree kit and bounded environment tiers
+
+The old conical distant scenery and three simple canopy spheres are replaced
+by deterministic crooked trunks, tapering branches, root flares, asymmetrical
+smooth-normal crown clusters and opaque leaf fringe geometry. Near high,
+near low and distant backdrop trees share the central trunk/crown design,
+with budgets of 500 / 124 / 88 triangles respectively; the high leaf fringe
+uses 216 triangles and does not enter the shadow pass. The other tree
+surfaces cast ordinary depth-tested shadows. Distant roots are positioned
+on the actual rendered terrain triangles rather than the continuous height
+formula. These remain decorative trees, not new collision or canon content.
+This is region/preset selection, not a runtime distance-transition system.
+
+A separate deterministic original 256 × 256 repeat canopy texture (about
+341 KiB including uncompressed mip levels) represents overlapping tapered
+leaves and fine veins. Textured quality tiers sample it instead of grass
+texture for crown shells. It is opaque; the real fringe supplies the
+silhouette without alpha-cutout overdraw. A framebuffer test verifies
+canopy texture variation independently of the other materials. The pure
+flora unit test checks finite non-degenerate geometry, unit normals, UVs,
+seed reproducibility/variation, tile periodicity and triangle/shadow budgets.
+
+Paired Linux llvmpipe software-only 960 × 600 high scene: before 84.37 /
+118.67 ms median/p95; after 79.58 / 117.50 ms; runs vary substantially,
+so do not infer a speed increase. Submitted static vertices increased from
+10,089 of 14,373 to 18,864 of 26,526; the rotated scene submitted 20,691
+and rendered 99.43 / 143.98 ms. Orbit culling enabled/disabled captures
+were pixel-identical. Forced GLES2 touch 49.51 / 93.46 ms; SDL fallback
+touch new 18.69 / 42.48 versus old 30.57 / 42.00 ms, also variable.
+Neither physical GPU target nor AAA quality is established. This palette and
+geometry are still stylized; future runtime projected-size LOD, textured
+cutout/mesh foliage, dense near-ground cover, genuine terrain/character art,
+and hardware measurements are needed.

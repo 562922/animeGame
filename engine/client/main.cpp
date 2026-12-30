@@ -1,5 +1,6 @@
 #include <SDL.h>
 #include "gpu.hpp"
+#include "flora.hpp"
 #include "pose.hpp"
 #include "visibility.hpp"
 #include <map>
@@ -51,20 +52,6 @@ void box(std::vector<Triangle>& t,float x,float y,float z,float w,float h,float 
     quad(t,a,e,ee,aa,shade(c,.72f),surface);quad(t,e,f,ff,ee,shade(c,.88f),surface);
     quad(t,f,g,gg,ff,shade(c,.94f),surface);quad(t,g,a,aa,gg,shade(c,.80f),surface);quad(t,aa,ee,ff,gg,c,surface);
 }
-// Low-poly tapered ring mesh (actual 3D geometry), suitable for official
-// native GPU backends later; geometric assets are original to this project.
-void taper(std::vector<Triangle>& t,float x,float y,float z,float rx,float rz,float height,float topScale,Color c,int sides=6,Surface surface=Surface::Flat){
-    constexpr float tau=6.283185307f;
-    for(int i=0;i<sides;i++){
-        float a=tau*float(i)/float(sides),b=tau*float(i+1)/float(sides);
-        Vec3 lowA{x+std::cos(a)*rx,y,z+std::sin(a)*rz};
-        Vec3 lowB{x+std::cos(b)*rx,y,z+std::sin(b)*rz};
-        Vec3 highA{x+std::cos(a)*rx*topScale,y+height,z+std::sin(a)*rz*topScale};
-        Vec3 highB{x+std::cos(b)*rx*topScale,y+height,z+std::sin(b)*rz*topScale};
-        quad(t,lowA,lowB,highB,highA,shade(c,.72f+.28f*std::abs(std::sin(a))),surface);
-        t.push_back({{x,y+height,z},highA,highB,c,surface});
-    }
-}
 double meshMs=0.0;
 // Clip each triangle against the camera near plane; draw sorted opaque faces.
 // Initial debug rasterization uses SDL geometry, not a commercial engine.
@@ -76,37 +63,32 @@ float hill(float x,float z){
     return envelope*(1.8f+7.f*(.5f+.5f*std::sin(x*.09f+z*.04f))*
         (.5f+.5f*std::cos(z*.09f-x*.03f)));
 }
+// Match the actual two triangles of the surrounding terrain grid, not the
+// continuous hill function (which would sometimes leave tree roots floating).
+float visualGroundHeight(float x,float z){
+    const float gx=8.f*std::floor(x/8.f),gz=8.f*std::floor(z/8.f);
+    const float u=(x-gx)/8.f,v=(z-gz)/8.f;
+    const float a=hill(gx,gz),b=hill(gx+8,gz),c=hill(gx+8,gz+8),d=hill(gx,gz+8);
+    return u>=v?a+(b-a)*u+(c-b)*v:a+(d-a)*v+(c-d)*u;
+}
 Color variation(Color c,int x,int y,unsigned seed){
     const float f=.88f+.22f*float(aincrad_render::hash(std::uint32_t(x)*73856093u^
         std::uint32_t(y)*19349663u^seed)&255u)/255.f;
     return {Uint8(std::min(255.f,c.r*f)),Uint8(std::min(255.f,c.g*f)),Uint8(std::min(255.f,c.b*f)),255};
 }
-void crown(std::vector<Triangle>& t,float x,float y,float z,float rx,float ry,float rz,Color color,unsigned seed){
-    // Four rings and poles, asymmetric, original broadleaf canopy silhouette.
-    constexpr int n=9;
-    constexpr float pi=3.14159265359f;
-    const auto point=[&](int ring,int sector){
-        const float a=2*pi*float(sector%n)/n,l=-pi*.5f+pi*float(ring)/4;
-        const float jitter=.86f+.23f*float(aincrad_render::hash(seed+unsigned(ring*n+sector%n))&255u)/255.f;
-        return Vec3{x+rx*std::cos(l)*std::cos(a)*jitter,y+ry*std::sin(l),z+rz*std::cos(l)*std::sin(a)*jitter};
-    };
-    for(int k=0;k<4;k++)for(int j=0;j<n;j++){
-        const auto a=point(k,j),b=point(k,j+1),c=point(k+1,j+1),d=point(k+1,j);
-        const auto col=variation(color,j,k,seed);
-        if(k==0)t.push_back({a,c,d,col,Surface::Foliage});
-        else if(k==3)t.push_back({a,b,c,col,Surface::Foliage});
-        else quad(t,a,b,c,d,col,Surface::Foliage);
+void tree(std::vector<Triangle>& t,float x,float y,float z,float size,unsigned seed,aincrad_render::flora::Detail detail){
+    const auto mesh=aincrad_render::flora::broadleaf(seed,detail);
+    const Vec3 origin{x,y,z};
+    const auto point=[&](const auto& p){return origin+Vec3{p.x,p.y,p.z}*size;};
+    for(const auto& f:mesh){
+        Triangle tri{point(f.points[0]),point(f.points[1]),point(f.points[2]),
+            {f.color[0],f.color[1],f.color[2],255},f.surface,f.castsShadow};
+        if(f.smooth){
+            tri.smooth=true;tri.localUv=f.uv;
+            for(unsigned i=0;i<3;i++)tri.smoothNormals[i]={f.normals[i].x,f.normals[i].y,f.normals[i].z};
+        }
+        t.push_back(tri);
     }
-}
-void tree(std::vector<Triangle>& t,float x,float y,float z,float size,unsigned seed,bool detailed){
-    Color bark{99,75,49,255},leaf{75,112,50,255};
-    taper(t,x,y,z,.30f*size,.28f*size,3.4f*size,.49f,bark,8,Surface::Bark);
-    if(detailed){
-        taper(t,x,y,z,.54f*size,.5f*size,.65f*size,.54f,bark,7,Surface::Bark);
-        crown(t,x,y+3.55f*size,z,1.82f*size,1.62f*size,1.64f*size,leaf,seed);
-        crown(t,x-.93f*size,y+3.0f*size,z+.52f*size,1.17f*size,1.1f*size,1.16f*size,{91,130,57,255},seed+211);
-        crown(t,x+.84f*size,y+3.38f*size,z-.61f*size,1.26f*size,1.02f*size,1.24f*size,{68,104,47,255},seed+652);
-    }else taper(t,x,y+2.3f*size,z,1.45f*size,1.35f*size,2.65f*size,.12f,leaf,6,Surface::Foliage);
 }
 void arch(std::vector<Triangle>& world,Color stone){
     // Segmental stone arch; decorative geometry only, not a canon floor gate.
@@ -159,12 +141,12 @@ std::vector<Triangle> makeStaticWorld(bool detailed){
     arch(world,stone);
     for(int i=0;i<11;i++){
         const float x=(i%2?-1.f:1.f)*(13.f+float(i%3)*2.f),z=float(i*4%36)-18.f;
-        tree(world,x,0,z,.88f+float(i%4)*.12f,100u+unsigned(i)*63u,detailed);
+        tree(world,x,0,z,.88f+float(i%4)*.12f,100u+unsigned(i)*63u,detailed?aincrad_render::flora::Detail::High:aincrad_render::flora::Detail::Low);
     }
     for(int i=0;i<18;i++){
         float angle=float(i)*6.2831853f/18.f;
         float x=36.f*std::cos(angle),z=36.f*std::sin(angle);
-        tree(world,x,hill(x,z),z,1.15f+float(i%5)*.17f,600u+unsigned(i)*37u,false);
+        tree(world,x,visualGroundHeight(x,z),z,1.15f+float(i%5)*.17f,600u+unsigned(i)*37u,aincrad_render::flora::Detail::Distant);
     }
     if(detailed){
         for(int i=0;i<16;i++){
@@ -884,6 +866,8 @@ int main(int argc,char** argv){
                     if(smoke)std::cout<<"Depth occlusion order test: PASS\n";
                     if(smoke&&!gpu->materialSmoke())throw std::runtime_error("Material texture readback failed");
                     if(smoke)std::cout<<"Material texture readback: PASS\n";
+                    if(smoke&&!gpu->canopySmoke())throw std::runtime_error("Canopy texture readback failed");
+                    if(smoke)std::cout<<"Canopy texture readback: PASS\n";
                     if(smoke&&!gpu->reliefSmoke())throw std::runtime_error("Material relief readback failed");
                     if(smoke)std::cout<<"Material relief readback: PASS\n";
                     if(smoke&&!gpu->shadowSmoke())throw std::runtime_error("Directional shadow readback failed");
