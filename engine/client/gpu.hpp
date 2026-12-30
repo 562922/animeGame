@@ -7,6 +7,7 @@
 #include "visibility.hpp"
 #include "vegetation_lod.hpp"
 #include "shaders.hpp"
+#include "gpu_timer.hpp"
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
 #define SDL_USE_BUILTIN_OPENGL_DEFINITIONS
 #endif
@@ -70,6 +71,7 @@ struct Gl {
 
 class Gpu {
     Gl gl;
+    GpuTimer timer;
     GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},treeMesh{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
     GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{},canopyTexture{},cloudTexture{};
     int shadowSize{},activeShadow{};
@@ -278,6 +280,7 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
+        timer.release();
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);}
@@ -445,6 +448,7 @@ public:
     bool multiDrawElementsAvailable()const{return gl.MultiDrawElements!=nullptr;}
     std::size_t staticSubmissions()const{return staticApiDraws;}
     std::size_t actorSubmissions()const{return actorApiDraws;}
+    GpuTimer& benchmarkTimer(){return timer;}
     bool didScale()const{return scaleApplied;}
     bool isSoftware()const{return softwareDriver;}
     bool supportsShadows()const{return !shadowUnavailable;}

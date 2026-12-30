@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Optional SDL offscreen integration (requires a built native client).
+
+Usage: python3 engine/tests/benchmark_integration.py path/to/project-aincrad
+Add --gpu to also verify the current offscreen GLES path (Mesa or hardware).
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("client", type=Path)
+parser.add_argument("--gpu", action="store_true")
+args = parser.parse_args()
+client = args.client.resolve(strict=True)
+env = dict(os.environ, SDL_VIDEODRIVER="offscreen", MESA_SHADER_CACHE_DISABLE="true")
+
+def run(*flags, status=0):
+    result = subprocess.run([str(client), *flags], env=env, capture_output=True,
+                            text=True, timeout=240)
+    assert result.returncode == status, (flags, result.returncode, result.stdout, result.stderr)
+    return result.stdout
+
+for bad in [
+    ("--benchmark", "0"),
+    ("--benchmark", "3601"),
+    ("--benchmark", "60", "--benchmark-warmup", "1"),
+    ("--benchmark", "60", "--benchmark-size", "640x999999"),
+    ("--benchmark", "60", "--benchmark-cap", "abc"),
+    ("--benchmark", "60", "--smoke"),
+    ("--benchmark", "60", "--screenshot", "unused.bmp"),
+    ("--benchmark-size", "640x420"),
+]:
+    run(*bad, status=2)
+
+common = ("--benchmark", "60", "--benchmark-warmup", "30",
+          "--benchmark-size", "640x420", "--scale", "70",
+          "--benchmark-no-vsync")
+def verify(output, frames=60):
+    assert "Benchmark complete" in output, output
+    assert "requested window=640x420; output=640x420 scene=448x294; preset=70%" in output, output
+    match = re.search(r"Full loop cadence[^\n]*n=(\d+) mean=([0-9.]+) p50=([0-9.]+) p95=([0-9.]+) p99=([0-9.]+)", output)
+    assert match and int(match[1]) == frames, output
+    mean, p50, p95, p99 = map(float, match.groups()[1:])
+    assert mean > 0 and p99 >= p95 >= p50 > 0, output
+    for label in ("Simulation CPU", "Draw CPU submission", "Mesh CPU", "Present call CPU"):
+        assert re.search(re.escape(label) + r"[^\n]*n=" + str(frames), output), output
+    final = re.search(r"Route final state: (.*)", output)
+    assert final, output
+    return p50, final[1]
+
+capped = run("--software", *common, "--benchmark-cap", "30", "--benchmark-touch")
+p50, state = verify(capped)
+assert p50 >= 30, capped  # actual cap delay must be included (millisecond rounding)
+assert "GPU elapsed query unavailable: SDL fallback" in capped, capped
+uncapped = run("--software", *common, "--benchmark-cap", "0")
+assert verify(uncapped)[1] == state  # UI choice and cap do not affect the route
+if args.gpu:
+    gl = run("--gpu", *common, "--benchmark-cap", "0")
+    assert verify(gl)[1] == state, gl
+    assert ("GPU query coverage=" in gl or "GPU elapsed query unavailable:" in gl), gl
+    disabled = run("--gpu", *common, "--benchmark-cap", "0", "--benchmark-no-gpu-timer")
+    assert verify(disabled)[1] == state, disabled
+    assert "GPU elapsed query unavailable: disabled" in disabled, disabled
+print("Benchmark CLI, fixed preset/route, cap cadence and fallback integration passed")

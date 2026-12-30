@@ -4,6 +4,7 @@
 #include "vegetation_lod.hpp"
 #include "ground_cover.hpp"
 #include "pose.hpp"
+#include "benchmark.hpp"
 #include "visibility.hpp"
 #include <map>
 #include <type_traits>
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <iomanip>
 #include <optional>
 #include <string>
 #include <vector>
@@ -784,6 +786,7 @@ struct App{
     std::array<bool,SDL_CONTROLLER_BUTTON_MAX> buttons{};
     SDL_Texture* sceneTarget=nullptr;
     int targetW=0,targetH=0;
+    bool sceneScaled{};
     void clearInput(){keys.fill(false);touch.clear();axes.fill(0);buttons.fill(false);mouseAttack=false;mouseOrbit=false;mouseTurn=0;}
     void openPad(int i){
         if(!pad&&SDL_IsGameController(i)){
@@ -889,6 +892,7 @@ struct App{
         }
     }
     void drawScene(SDL_Renderer* r,int w,int h){
+        sceneScaled=false;
         int sw=w*settings.renderScale/100,sh=h*settings.renderScale/100;
         if(settings.renderScale<100&&SDL_RenderTargetSupported(r)){
             if(!sceneTarget||targetW!=sw||targetH!=sh){
@@ -898,7 +902,7 @@ struct App{
             }
             if(sceneTarget&&SDL_SetRenderTarget(r,sceneTarget)==0){
                 renderWorld(r,*game,pose,sw,sh,renderScratch,detailed(),culling,lod,cover);
-                SDL_SetRenderTarget(r,nullptr);SDL_RenderCopy(r,sceneTarget,nullptr,nullptr);return;
+                SDL_SetRenderTarget(r,nullptr);SDL_RenderCopy(r,sceneTarget,nullptr,nullptr);sceneScaled=true;return;
             }
         }
         renderWorld(r,*game,pose,w,h,renderScratch,detailed(),culling,lod,cover);
@@ -982,16 +986,178 @@ struct App{
         }
     }
 };
+using BenchClock=std::chrono::steady_clock;
+double milliseconds(BenchClock::time_point a,BenchClock::time_point b){return std::chrono::duration<double,std::milli>(b-a).count();}
+void capFrame(BenchClock::time_point start,unsigned cap){
+    if(cap){
+        const double remaining=1000.0/cap-milliseconds(start,BenchClock::now());
+        if(remaining>=1.0)SDL_Delay(static_cast<Uint32>(remaining));
+    }
+}
+void printStats(const char* label,const std::vector<double>& samples,bool cadence=false){
+    const auto s=aincrad_render::summarizeFrames(samples);
+    if(!s){std::cout<<label<<": unavailable (no valid samples)\n";return;}
+    std::cout<<label<<": n="<<s->count<<" mean="<<s->mean<<" p50="<<s->p50
+        <<" p95="<<s->p95<<" p99="<<s->p99<<" ms";
+    if(cadence)std::cout<<"; >8.33ms="<<s->overBudget<<"/"<<s->count
+        <<" ("<<s->overPercent()<<"%) mean loop rate="<<(s->total>0?1000.0*s->count/s->total:0)<<" frames/s";
+    std::cout<<"\n";
+}
+int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_render::Gpu* gpu,
+                 const aincrad_render::BenchSettings& options,int swapSetResult){
+    using namespace aincrad_render;
+    app.settings.frameLimit=static_cast<std::uint16_t>(options.cap);
+    app.settings.vsync=options.vsync;app.touchVisible=options.touch;
+    auto* timer=gpu?&gpu->benchmarkTimer():nullptr;
+    if(timer&&options.gpuTimer)timer->initialize(options.frames);
+    std::vector<double> cadence,submit,mesh,present,simulation;
+    for(auto* v:{&cadence,&submit,&mesh,&present,&simulation})v->reserve(options.frames);
+    int expectedW=0,expectedH=0,sceneW=0,sceneH=0,activeShadow=-1;
+    bool measuredScale=false;
+    BenchClock::time_point previousStart{};
+    const auto size=[&](int& w,int& h){if(gpu)SDL_GL_GetDrawableSize(window,&w,&h);else SDL_GetRendererOutputSize(renderer,&w,&h);};
+    size(expectedW,expectedH);
+    if(expectedW<=0||expectedH<=0){std::cerr<<"Benchmark requires a drawable window\n";return 1;}
+    // Warm the actual scene and pipeline, then replay the same exact route
+    // from a fresh synthetic session. No files or user saves are opened.
+    for(unsigned frame=0;frame<options.warmup+options.frames;frame++){
+        const auto start=BenchClock::now();
+        const bool measured=frame>=options.warmup;
+        const unsigned route=measured?frame-options.warmup:frame;
+        if(measured){
+            if(route)cadence.push_back(milliseconds(previousStart,start));
+            previousStart=start;
+        }
+        SDL_Event event;
+        while(SDL_PollEvent(&event)){
+            if(event.type==SDL_QUIT||(event.type==SDL_KEYDOWN&&event.key.keysym.scancode==SDL_SCANCODE_ESCAPE)||
+               (event.type==SDL_WINDOWEVENT&&(event.window.event==SDL_WINDOWEVENT_MINIMIZED||event.window.event==SDL_WINDOWEVENT_CLOSE))){
+                std::cerr<<"Benchmark interrupted; no completed result\n";return 1;
+            }
+        }
+        int width=0,height=0;size(width,height);
+        if(width!=expectedW||height!=expectedH){std::cerr<<"Benchmark drawable size changed; no completed result\n";return 1;}
+        const auto simulationStart=BenchClock::now();
+        if(route%benchmarkRouteLength==0){
+            app.game.emplace(false);app.pose.reset(*app.game);app.clearInput();
+        }
+        const auto control=benchmarkControl(route);
+        app.keys[SDL_SCANCODE_W]=control.forward>0;
+        app.keys[SDL_SCANCODE_A]=control.strafe<0;app.keys[SDL_SCANCODE_D]=control.strafe>0;
+        app.keys[SDL_SCANCODE_RIGHT]=control.orbit>0;app.keys[SDL_SCANCODE_LEFT]=control.orbit<0;
+        app.keys[SDL_SCANCODE_SPACE]=control.attack;app.keys[SDL_SCANCODE_LSHIFT]=control.sprint;
+        app.step(1.f/60.f);
+        const auto simulationEnd=BenchClock::now();
+        if(!app.game){std::cerr<<"Benchmark unexpectedly left the scene\n";return 1;}
+        if(measured&&timer&&options.gpuTimer){
+            if(route==0)timer->beginMeasurement();
+            timer->begin();
+        }
+        const auto drawStart=BenchClock::now();
+        if(gpu)gpu->begin(width,height);
+        app.draw(renderer,gpu,width,height);
+        if(gpu)gpu->flush();
+        const auto drawEnd=BenchClock::now();
+        if(measured&&timer&&options.gpuTimer)timer->end();
+        const bool scaled=gpu?gpu->didScale():app.sceneScaled;
+        const int shadow=gpu?gpu->activeShadowQuality():0;
+        if(measured){
+            if(route==0){
+                measuredScale=scaled;activeShadow=shadow;
+                sceneW=scaled?std::max(1,width*int(app.settings.renderScale)/100):width;
+                sceneH=scaled?std::max(1,height*int(app.settings.renderScale)/100):height;
+            }else if(measuredScale!=scaled||activeShadow!=shadow){std::cerr<<"Benchmark scene tier changed; no completed result\n";return 1;}
+        }
+        const auto presentStart=BenchClock::now();
+        if(gpu)SDL_GL_SwapWindow(window);else SDL_RenderPresent(renderer);
+        const auto presentEnd=BenchClock::now();
+        // This is normal presentation, no glFinish, screenshot or readback.
+        // The complete loop sample includes event polling and the cap delay.
+        if(measured){
+            submit.push_back(milliseconds(drawStart,drawEnd));mesh.push_back(meshMs);
+            simulation.push_back(milliseconds(simulationStart,simulationEnd));
+            present.push_back(milliseconds(presentStart,presentEnd));
+        }
+        capFrame(start,options.cap);
+    }
+    cadence.push_back(milliseconds(previousStart,BenchClock::now()));
+    // Harvest only queries already available. Never stall presentation or
+    // spin waiting for the last result; incomplete coverage is explicit.
+    if(timer&&options.gpuTimer)timer->poll();
+    if(gpu&&!gpu->check()){std::cerr<<"Benchmark GL error; no completed result\n";return 1;}
+    SDL_DisplayMode mode{};const int display=SDL_GetWindowDisplayIndex(window);
+    const bool refreshKnown=display>=0&&SDL_GetCurrentDisplayMode(display,&mode)==0&&mode.refresh_rate>0;
+    const char* video=SDL_GetCurrentVideoDriver();
+    std::cout<<std::fixed<<std::setprecision(3);
+    std::cout<<"Benchmark route v1: "<<options.warmup<<" warm-up, "<<options.frames
+        <<" measured frames; "<<benchmarkRouteLength<<"-tick synthetic route, one fixed 60Hz tick per frame\n";
+    std::cout<<"Backend="<<(gpu?(gpu->isSoftware()?"GLES software driver":"GLES hardware/unknown driver"):"SDL renderer")
+        <<"; video="<<(video?video:"unknown")<<"; requested window="<<options.width<<"x"<<options.height<<"; output="<<expectedW<<"x"<<expectedH<<" scene="<<sceneW<<"x"<<sceneH
+        <<"; preset="<<app.settings.renderScale<<"%; scale applied="<<measuredScale<<"; touch UI="<<app.touchVisible<<"\n";
+    std::cout<<"Shadows requested="<<app.shadows<<" actual tier="<<activeShadow<<"; culling="<<app.culling
+        <<"; relief="<<app.relief<<"; vegetation LOD="<<app.lod<<"; atmosphere="<<app.atmosphere
+        <<"; sky last="<<app.skyLast<<"; ground cover="<<app.cover<<"; multi-draw="<<app.multi<<"\n";
+    std::cout<<"Cap requested="<<options.cap<<" (0 uncapped); VSync requested="<<options.vsync;
+    if(gpu)std::cout<<" actual swap interval="<<SDL_GL_GetSwapInterval()<<" set result="<<swapSetResult;
+    else{
+        SDL_RendererInfo info{};
+        if(SDL_GetRendererInfo(renderer,&info)==0)std::cout<<" SDL renderer="<<(info.name?info.name:"unknown")
+            <<" VSync flag="<<bool(info.flags&SDL_RENDERER_PRESENTVSYNC)<<" software flag="<<bool(info.flags&SDL_RENDERER_SOFTWARE)
+            <<" set result="<<swapSetResult;
+        else std::cout<<" actual VSync unknown";
+    }
+    if(refreshKnown)std::cout<<"; display refresh="<<mode.refresh_rate<<"Hz";else std::cout<<"; display refresh=unknown";
+    std::cout<<"\n";
+    printStats("Full loop cadence including event polling, present call and cap",cadence,true);
+    printStats("Simulation CPU",simulation);
+    printStats("Draw CPU submission (may include driver stalls)",submit);
+    printStats("Mesh CPU",mesh);
+    printStats("Present call CPU wall time",present);
+    if(timer&&options.gpuTimer&&timer->valid()&&!timer->samples().empty()){
+        printStats("GPU elapsed query, render commands only",timer->samples());
+        std::cout<<"GPU query coverage="<<timer->samples().size()<<"/"<<options.frames
+            <<"; skipped full ring="<<timer->skippedCount()<<"; pending at end="<<timer->pendingCount()<<"\n";
+    }else{
+        std::cout<<"GPU elapsed query unavailable: "<<(timer?(options.gpuTimer?
+            (timer->valid()?"no completed samples":timer->status()):"disabled"):"SDL fallback")<<"\n";
+        if(timer&&options.gpuTimer)std::cout<<"GPU query coverage=0/"<<options.frames
+            <<"; skipped full ring="<<timer->skippedCount()<<"; pending at end="<<timer->pendingCount()<<"\n";
+    }
+    std::cout<<"Route final state: x="<<app.game->position().x<<" z="<<app.game->position().z<<" yaw="<<app.game->yaw()<<" defeated="<<app.game->defeats()<<"\n";
+    std::cout<<"Loop cadence is not physical display scan-out or input latency. Offscreen/software results do not qualify a device for 120 FPS.\nBenchmark complete\n";
+    return 0;
+}
+
 void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.type=type;e.tfinger.touchId=1;e.tfinger.fingerId=id;e.tfinger.x=x;e.tfinger.y=y;e.tfinger.pressure=1;SDL_PushEvent(&e);}
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
     bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false;std::string shot;unsigned startupScale=0;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--scale"&&i+1<argc){
+    aincrad_render::BenchSettings bench;bool benchOption=false;
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
+        const auto v=aincrad_render::boundedUnsigned(argv[++i],60,3600);
+        if(!v){std::cerr<<"--benchmark expects 60..3600 frames\n";return 2;}bench.frames=*v;
+    }else if(a=="--benchmark-warmup"&&i+1<argc){
+        const auto v=aincrad_render::boundedUnsigned(argv[++i],30,600);
+        if(!v){std::cerr<<"--benchmark-warmup expects 30..600 frames\n";return 2;}bench.warmup=*v;benchOption=true;
+    }else if(a=="--benchmark-cap"&&i+1<argc){
+        const auto v=aincrad_render::boundedUnsigned(argv[++i],0,360);
+        if(!v){std::cerr<<"--benchmark-cap expects 0..360 FPS\n";return 2;}bench.cap=*v;benchOption=true;
+    }else if(a=="--benchmark-size"&&i+1<argc){
+        const auto v=aincrad_render::benchmarkSize(argv[++i]);
+        if(!v){std::cerr<<"--benchmark-size expects WxH (640..3840 x 420..2160)\n";return 2;}
+        bench.width=v->first;bench.height=v->second;benchOption=true;
+    }else if(a=="--benchmark-no-vsync"){bench.vsync=false;benchOption=true;}
+    else if(a=="--benchmark-touch"){bench.touch=true;benchOption=true;}
+    else if(a=="--benchmark-no-gpu-timer"){bench.gpuTimer=false;benchOption=true;}
+    else if(a=="--scale"&&i+1<argc){
         const std::string scale=argv[++i];
         if(scale=="70")startupScale=70;else if(scale=="85")startupScale=85;else if(scale=="100")startupScale=100;
         else{std::cerr<<"--scale must be 70, 85 or 100\n";return 2;}
     }else if(a=="--screenshot"&&i+1<argc)shot=argv[++i];else{std::cerr<<"Unknown argument\n";return 2;}}
+    if((bench.frames&&(smoke||profile||!shot.empty()))||(!bench.frames&&benchOption)){
+        std::cerr<<"Benchmark options require --benchmark and cannot be mixed with smoke/profile/screenshot\n";return 2;
+    }
     if(profile&&!smoke){std::cerr<<"--profile requires --smoke\n";return 2;}
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
@@ -1001,13 +1167,14 @@ int main(int argc,char** argv){
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
     SDL_Renderer* r=nullptr;
+    int swapSetResult=0;
     if(!forceSoftware){
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_ES);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,2);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,0);
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,24);
         SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1);
-        w=SDL_CreateWindow("Project: Aincrad",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,960,600,
+        w=SDL_CreateWindow("Project: Aincrad",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,int(bench.width),int(bench.height),
             SDL_WINDOW_RESIZABLE|SDL_WINDOW_ALLOW_HIGHDPI|SDL_WINDOW_OPENGL);
         if(w)context=SDL_GL_CreateContext(w);
         if(context){
@@ -1023,7 +1190,7 @@ int main(int argc,char** argv){
                 gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast,lowRanges,highRanges,trees,treeRanges);
                 if(gpu->isSoftware()&&!requireGpu){
                     std::cout<<"Software GL detected; using SDL fallback (override with --gpu)\n";
-                    gpu.reset();forceSoftware=true;if(!startupScale)app.quality(85);
+                    gpu.reset();forceSoftware=true;if(!startupScale&&!bench.frames)app.quality(85);
                 }else{
                     if(smoke&&!gpu->depthSmoke())throw std::runtime_error("Depth occlusion test failed");
                     if(smoke)std::cout<<"Depth occlusion order test: PASS\n";
@@ -1045,7 +1212,7 @@ int main(int argc,char** argv){
                     if(smoke)std::cout<<"Compact overlay blend readback: PASS\n";
                     if(smoke&&!gpu->indexedSmoke())throw std::runtime_error("Indexed mesh readback/version check failed");
                     if(smoke)std::cout<<"Indexed mesh readback/version check: PASS\n";
-                    SDL_GL_SetSwapInterval(smoke?0:1);
+                    swapSetResult=SDL_GL_SetSwapInterval(bench.frames?int(bench.vsync):smoke?0:1);
                 }
             }catch(const std::exception& error){std::cerr<<"GPU initialization: "<<error.what()<<"\n";gpu.reset();}
         }
@@ -1057,11 +1224,12 @@ int main(int argc,char** argv){
     }
     if(!gpu){
         SDL_GL_ResetAttributes();
-        w=SDL_CreateWindow("Project: Aincrad",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,960,600,SDL_WINDOW_RESIZABLE|SDL_WINDOW_ALLOW_HIGHDPI);
+        w=SDL_CreateWindow("Project: Aincrad",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,int(bench.width),int(bench.height),SDL_WINDOW_RESIZABLE|SDL_WINDOW_ALLOW_HIGHDPI);
         if(!w){std::cerr<<SDL_GetError()<<"\n";SDL_Quit();return 1;}
-        r=forceSoftware?nullptr:SDL_CreateRenderer(w,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);
+        r=forceSoftware?nullptr:SDL_CreateRenderer(w,-1,SDL_RENDERER_ACCELERATED|((!bench.frames||bench.vsync)?SDL_RENDERER_PRESENTVSYNC:0));
         if(!r)r=SDL_CreateRenderer(w,-1,SDL_RENDERER_SOFTWARE);
         if(!r){std::cerr<<SDL_GetError()<<"\n";SDL_DestroyWindow(w);SDL_Quit();return 1;}
+        if(bench.frames)swapSetResult=SDL_RenderSetVSync(r,int(bench.vsync));
         std::cout<<"SDL fallback renderer\n";
     }
     SDL_SetWindowMinimumSize(w,640,420);
@@ -1072,6 +1240,7 @@ int main(int argc,char** argv){
         if(r)SDL_DestroyRenderer(r);
         SDL_DestroyWindow(w);SDL_Quit();
     };
+    if(bench.frames){const int result=runBenchmark(app,w,r,gpu.get(),bench,swapSetResult);cleanup();return result;}
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
     std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=true;
     while(app.running){
@@ -1138,11 +1307,7 @@ int main(int argc,char** argv){
             cleanup();return ok?0:1;
         }
         ++frame;
-        if(!smoke&&app.settings.frameLimit!=0){
-            const auto frameElapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-now).count();
-            const auto remaining=1000.0/app.settings.frameLimit-frameElapsed;
-            if(remaining>=1.0)SDL_Delay(static_cast<Uint32>(remaining));
-        }
+        if(!smoke)capFrame(now,app.settings.frameLimit);
     }
     cleanup();return 0;
 }

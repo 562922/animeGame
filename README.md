@@ -118,6 +118,47 @@ SDL_VIDEODRIVER=offscreen ./build/cardinal/project-aincrad --software --smoke
 ```
 GL profile mode synchronizes GPU work before presentation to measure completed
 frame work; normal gameplay does not introduce this synchronization.
+
+### Native frame cadence benchmark
+
+Run a warm, fixed-preset, deterministic scene benchmark separately from smoke.
+For a physical desktop GPU, first measure uncapped rendering headroom, then
+repeat with normal VSync and a 120 FPS cap:
+
+```sh
+./build/cardinal/project-aincrad --gpu --benchmark 1200 --benchmark-warmup 240 --benchmark-size 1920x1080 --scale 100 --benchmark-cap 0 --benchmark-no-vsync
+./build/cardinal/project-aincrad --gpu --benchmark 1200 --benchmark-warmup 240 --benchmark-size 1920x1080 --scale 100
+```
+
+`--benchmark` accepts 60–3600 measured frames, with 30–600 warm-up frames
+(default 60), a fixed 240-tick route repeated from a clean synthetic session and
+one 60 Hz simulation step per rendered frame. The requested window size is
+bounded to 640–3840 × 420–2160; actual drawable and scene resolutions are
+reported. The cap defaults to 120 (0 uncapped), requested VSync defaults on,
+and `--benchmark-touch` enables touch UI for a same-route comparison.
+The existing `--scale 70|85|100` and renderer toggles stay fixed throughout
+the run. Resize/minimize/quit abort the benchmark rather than combine presets
+or silently report a partial successful result. Smoke, screenshots and
+`--profile` cannot be combined with benchmark mode.
+
+Results report full loop cadence (including polling, present and cap),
+CPU simulation, mesh and draw submission, present-call wall time, and optional
+GLES timer-query elapsed render time. Each reports count, mean, p50/p95/p99;
+cadence also reports percentage of frames over 8.33 ms. GPU queries are
+asynchronous, bounded and optional: incomplete, unavailable or disjoint
+timings are explicitly identified, never assumed zero. Disable query overhead
+with `--benchmark-no-gpu-timer`. The route permits repeatable scene comparisons,
+not real-time simulation performance during lag or physical display scan-out.
+Use the same preset, route count, warm-up, resolution, driver and presentation
+settings when comparing commits. Real-hardware, long-run and representative
+floor-scale tests are required before claiming sustained 120 FPS.
+
+Optional offscreen integration regression (not a hardware qualification):
+
+```sh
+python3 engine/tests/benchmark_integration.py ./build/cardinal/project-aincrad --gpu
+```
+
 SDL touch, mouse and controller event paths are implemented but actual iOS/Android
 packaging and controller-device validation are pending. No mobile build is
 claimed until tested on a real supported device.

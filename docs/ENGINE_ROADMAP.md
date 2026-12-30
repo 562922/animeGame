@@ -537,3 +537,56 @@ queries, report p50/p95/p99 and share above 8.33 ms, and avoid readbacks
 during the measured interval. Physical target-device testing remains
 required. Future higher-quality work needs materially richer environment
 and actor materials, authored articulated meshes and animation.
+
+### Normal-presentation, fixed-route benchmark
+
+A dedicated `--benchmark N` path now warms the renderer and then replays
+a repeatable 240-tick input route in a fresh in-memory solo session. It
+uses the same input, simulation, pose, world and HUD render paths as
+gameplay with one fixed 60 Hz simulation tick per rendered frame; measured
+scene state does not depend on machine speed. One explicit quality
+preset and drawable dimensions are maintained; unexpected resize or
+interruption aborts the result, rather than silently mixing settings.
+The requested window size, actual output/scene resolutions, active shadow
+tier, renderer switches, driver, VSync request/actual swap or renderer flag,
+cap and display refresh (if available) are printed. The benchmark cannot
+run concurrently with smoke, synchronized profile or screenshot modes.
+Recorded full-loop start-to-start distributions include polling, ordinary
+presentation and requested cap delays. CPU simulation, draw submission
+(which may include driver stalls), mesh preparation and present-call
+duration are distinct metrics. Mean, p50, p95, p99, sample counts and
+cadence over the 8.33 ms budget are reported.
+
+For GLES, a bounded 16-object asynchronous elapsed query ring uses the
+[EXT_disjoint_timer_query specification](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_disjoint_timer_query.txt).
+The extension, counter bits and all entry points must be supported;
+poll availability before requesting a result, skip frames rather than
+block on a full ring, discard GPU timing series on disjoint clock changes
+and report unresolved or unavailable samples explicitly. No forced
+completion, screenshot or readback is issued within the measured loop.
+Query time covers render commands, not presentation or scan-out; CPU
+draw time and elapsed query time may overlap and are not additive. The
+GPU timer can be disabled for overhead comparisons and the SDL fallback
+has no GPU timer.
+
+Software-only example at 960 × 600, 60 warm-up, 240 measured frames,
+Mesa llvmpipe uncapped/VSync off: high full-loop p50/p95/p99
+67.64/234.71/340.51 ms (238/240 over 8.33 ms); medium touch
+72.75/96.31/112.26 ms (240/240 over). High and medium provided 239
+of 240 ready elapsed-query results; one last sample remained outstanding,
+none skipped a full ring. SDL software 70% touch at requested 30 FPS cap
+34.32/49.19/72.44 ms, 240/240 over budget; all three routes ended at
+x=2.318, z=2.613, yaw=1.467 and one defeated enemy. These tests demonstrate
+the measurement tool, not a physical GPU result or 120 FPS claim.
+
+Unit tests cover strict option bounds, nearest-rank percentiles, budget
+threshold, deterministic route, query-ring wrap, delayed results,
+saturation, disjoint invalidation and unavailable entry points. Offscreen
+integration verifies actual CLI errors, fixed-size scaled scenes,
+same-route state, cap time inclusion, optional timer disabled and normal
+GLES/SDL fallback runs. Actual forced GLES2, extension-hidden fallback,
+native smoke tests and unchanged high framebuffer were verified.
+Use documented commands on physical target GPUs, including uncapped
+and normal capped/VSync runs on capable high-refresh displays; verify
+representative floor-scale workloads and thermal stability. Shader,
+geometry and environment detail work remains the immediate priority.
