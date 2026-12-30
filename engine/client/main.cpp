@@ -1,6 +1,7 @@
 #include <SDL.h>
 #include "gpu.hpp"
 #include "flora.hpp"
+#include "vegetation_lod.hpp"
 #include "pose.hpp"
 #include "visibility.hpp"
 #include <map>
@@ -139,15 +140,6 @@ std::vector<Triangle> makeStaticWorld(bool detailed){
         }
     }
     arch(world,stone);
-    for(int i=0;i<11;i++){
-        const float x=(i%2?-1.f:1.f)*(13.f+float(i%3)*2.f),z=float(i*4%36)-18.f;
-        tree(world,x,0,z,.88f+float(i%4)*.12f,100u+unsigned(i)*63u,detailed?aincrad_render::flora::Detail::High:aincrad_render::flora::Detail::Low);
-    }
-    for(int i=0;i<18;i++){
-        float angle=float(i)*6.2831853f/18.f;
-        float x=36.f*std::cos(angle),z=36.f*std::sin(angle);
-        tree(world,x,visualGroundHeight(x,z),z,1.15f+float(i%5)*.17f,600u+unsigned(i)*37u,aincrad_render::flora::Detail::Distant);
-    }
     if(detailed){
         for(int i=0;i<16;i++){
             float z=-22.f+3.f*i;
@@ -190,8 +182,43 @@ SpatialWorld spatialWorld(std::vector<Triangle> source){
     }
     return result;
 }
+struct VegetationWorld{
+    std::vector<Triangle> triangles;
+    std::vector<aincrad_render::VegetationObject> objects;
+};
+VegetationWorld makeVegetation(){
+    VegetationWorld result;
+    result.triangles.reserve(11*712+18*212);result.objects.reserve(29);
+    const auto add=[&](float x,float y,float z,float scale,unsigned seed,bool backdrop){
+        aincrad_render::VegetationObject obj;obj.backdrop=backdrop;
+        const std::array<aincrad_render::flora::Detail,3> tiers{
+            aincrad_render::flora::Detail::Distant,aincrad_render::flora::Detail::Low,aincrad_render::flora::Detail::High};
+        for(unsigned i=0;i<tiers.size();i++){
+            const auto first=result.triangles.size();
+            if(!backdrop||i!=2)tree(result.triangles,x,y,z,scale,seed,tiers[i]);
+            obj.levels[i]={first,result.triangles.size()-first};
+            for(std::size_t q=first;q<result.triangles.size();q++){
+                const auto& t=result.triangles[q];
+                for(auto p:{t.a,t.b,t.c})obj.bounds.include(aincrad_render::cullPoint(p));
+            }
+        }
+        result.objects.push_back(obj);
+    };
+    for(int i=0;i<11;i++){
+        const float x=(i%2?-1.f:1.f)*(13.f+float(i%3)*2.f),z=float(i*4%36)-18.f;
+        add(x,0,z,.88f+float(i%4)*.12f,100u+unsigned(i)*63u,false);
+    }
+    for(int i=0;i<18;i++){
+        const float angle=float(i)*6.2831853f/18.f;
+        const float x=36.f*std::cos(angle),z=36.f*std::sin(angle);
+        add(x,visualGroundHeight(x,z),z,1.15f+float(i%5)*.17f,600u+unsigned(i)*37u,true);
+    }
+    return result;
+}
 struct RenderScratch {
     const SpatialWorld lowTerrain=spatialWorld(makeStaticWorld(false)),highTerrain=spatialWorld(makeStaticWorld(true));
+    const VegetationWorld vegetation=makeVegetation();
+    aincrad_render::VegetationSelection vegetationSelection;
     std::vector<aincrad_render::DrawSpan> visible;
     std::vector<aincrad_render::SpatialRange> actorRanges;
     std::vector<Triangle> dynamic;
@@ -200,8 +227,10 @@ struct RenderScratch {
     aincrad_render::IndexedMesh gpuDynamic;
     RenderScratch(){
         dynamic.reserve(5000);gpuDynamic.vertices.reserve(5000);gpuDynamic.indices.reserve(16000);
-        projected.reserve((highTerrain.triangles.size()+5000)*2);
-        vertices.reserve((highTerrain.triangles.size()+5000)*6);
+        std::size_t maxVegetation=0;
+        for(const auto& o:vegetation.objects)maxVegetation+=o.levels[o.backdrop?1:2].count;
+        projected.reserve((highTerrain.triangles.size()+maxVegetation+5000)*2);
+        vertices.reserve((highTerrain.triangles.size()+maxVegetation+5000)*6);
     }
 };
 // A small original model library. Unit sphere samples are cached, and
@@ -483,7 +512,25 @@ void toGpuSpatial(const SpatialWorld& world,std::vector<aincrad_render::Vertex>&
         if(out.count)ranges.push_back(out);
     }
 }
-void renderWorld(SDL_Renderer* r,const VerticalSlice& game,const aincrad_render::ScenePose& pose,int w,int h,RenderScratch& scratch,bool detailed,bool culling){
+void toGpuVegetation(const VegetationWorld& world,std::vector<aincrad_render::Vertex>& vertices,
+                     std::vector<aincrad_render::VegetationObject>& ranges){
+    if(!aincrad_render::completeVegetation(world.objects,world.triangles.size()))throw std::runtime_error("Invalid tree lod source");
+    vertices.clear();vertices.reserve(world.triangles.size()*3);ranges=world.objects;
+    for(auto& o:ranges)for(auto& span:o.levels){
+        const auto source=span;span.first=vertices.size();
+        for(std::size_t i=source.first;i<source.first+source.count;i++)appendGpuTriangle(world.triangles[i],vertices);
+        span.count=vertices.size()-span.first;
+    }
+}
+void appendVegetationCasters(const VegetationWorld& world,std::vector<aincrad_render::Vertex>& vertices,bool high){
+    for(const auto& o:world.objects){
+        const auto span=o.levels[aincrad_render::tierIndex(aincrad_render::baselineTier(o,high))];
+        for(std::size_t i=span.first;i<span.first+span.count;i++){
+            const auto& t=world.triangles[i];if(t.castsShadow)appendGpuTriangle(t,vertices);
+        }
+    }
+}
+void renderWorld(SDL_Renderer* r,const VerticalSlice& game,const aincrad_render::ScenePose& pose,int w,int h,RenderScratch& scratch,bool detailed,bool culling,bool lod){
     const auto meshStart=std::chrono::steady_clock::now();
     auto& world=scratch.dynamic;makeDynamicWorld(game,pose,world,detailed,scratch.actorRanges);
     Camera cam(game.position(),game.yaw(),w,h);
@@ -510,6 +557,9 @@ void renderWorld(SDL_Renderer* r,const VerticalSlice& game,const aincrad_render:
     const auto& terrain=detailed?scratch.highTerrain:scratch.lowTerrain;
     aincrad_render::visibleSpans(terrain.ranges,aincrad_render::Frustum(cam,w,h),scratch.visible,culling);
     for(const auto& span:scratch.visible)projectMesh(terrain.triangles,span.first,span.count);
+    aincrad_render::vegetationSpans(scratch.vegetation.objects,aincrad_render::Frustum(cam,w,h),
+        aincrad_render::cullPoint(cam.eye),h,detailed,lod,culling,scratch.vegetationSelection,scratch.visible);
+    for(const auto& span:scratch.visible)projectMesh(scratch.vegetation.triangles,span.first,span.count);
     aincrad_render::visibleSpans(scratch.actorRanges,aincrad_render::Frustum(cam,w,h),scratch.visible,culling);
     for(const auto& span:scratch.visible)projectMesh(world,span.first,span.count);
     std::sort(tris.begin(),tris.end(),[](auto const& a,auto const& b){return a.depth>b.depth;});
@@ -612,7 +662,7 @@ struct App{
     RenderScratch renderScratch;
     aincrad_render::ScenePose pose;
     std::optional<VerticalSlice> game;
-    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true;
+    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true;
     bool mouseAttack=false,mouseOrbit=false;
     float mouseTurn{};
     int selection=0,width=960,height=600;
@@ -738,11 +788,11 @@ struct App{
                 targetW=sw;targetH=sh;
             }
             if(sceneTarget&&SDL_SetRenderTarget(r,sceneTarget)==0){
-                renderWorld(r,*game,pose,sw,sh,renderScratch,detailed(),culling);
+                renderWorld(r,*game,pose,sw,sh,renderScratch,detailed(),culling,lod);
                 SDL_SetRenderTarget(r,nullptr);SDL_RenderCopy(r,sceneTarget,nullptr,nullptr);return;
             }
         }
-        renderWorld(r,*game,pose,w,h,renderScratch,detailed(),culling);
+        renderWorld(r,*game,pose,w,h,renderScratch,detailed(),culling,lod);
     }
     void drawTouch(Ui& ui,int w,int h){
         const Color fill{10,32,50,102},line{97,212,225,210};
@@ -798,7 +848,7 @@ struct App{
                 const bool rich=detailed();
                 makeDynamicWorld(*game,pose,renderScratch.gpuDynamic,rich,renderScratch.actorRanges);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief);
+                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod);
             }else drawScene(r,w,h);
             ui.blend(true);
             panel(ui,{14,14,330,109},{9,20,34,225});
@@ -827,8 +877,8 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false;std::string shot;unsigned startupScale=0;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--scale"&&i+1<argc){
+    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false;std::string shot;unsigned startupScale=0;
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--scale"&&i+1<argc){
         const std::string scale=argv[++i];
         if(scale=="70")startupScale=70;else if(scale=="85")startupScale=85;else if(scale=="100")startupScale=100;
         else{std::cerr<<"--scale must be 70, 85 or 100\n";return 2;}
@@ -837,7 +887,7 @@ int main(int argc,char** argv){
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;if(startupScale)app.quality(startupScale);
+    App app;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;if(startupScale)app.quality(startupScale);
     SDL_Window* w=nullptr;
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
@@ -853,11 +903,15 @@ int main(int argc,char** argv){
         if(w)context=SDL_GL_CreateContext(w);
         if(context){
             try{
-                std::vector<aincrad_render::Vertex> low,high,lowCast,highCast;
+                std::vector<aincrad_render::Vertex> low,high,lowCast,highCast,trees;
+                std::vector<aincrad_render::VegetationObject> treeRanges;
                 std::vector<aincrad_render::SpatialRange> lowRanges,highRanges;
                 toGpuSpatial(app.renderScratch.lowTerrain,low,lowRanges);toGpuSpatial(app.renderScratch.highTerrain,high,highRanges);
                 toGpuVertices(app.renderScratch.lowTerrain.triangles,lowCast,true);toGpuVertices(app.renderScratch.highTerrain.triangles,highCast,true);
-                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast,lowRanges,highRanges);
+                toGpuVegetation(app.renderScratch.vegetation,trees,treeRanges);
+                appendVegetationCasters(app.renderScratch.vegetation,lowCast,false);
+                appendVegetationCasters(app.renderScratch.vegetation,highCast,true);
+                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast,lowRanges,highRanges,trees,treeRanges);
                 if(gpu->isSoftware()&&!requireGpu){
                     std::cout<<"Software GL detected; using SDL fallback (override with --gpu)\n";
                     gpu.reset();forceSoftware=true;if(!startupScale)app.quality(85);
@@ -958,6 +1012,7 @@ int main(int argc,char** argv){
                     std::cout<<"Shadow maps updated="<<gpu->updatedShadows()<<" reused="<<gpu->reusedShadows()<<"\n";
                     std::cout<<"Dynamic vertices="<<gpu->dynamicVertices()<<" indices="<<gpu->dynamicIndices()
                         <<" index uploads="<<gpu->uploadedTopologies()<<" reused="<<gpu->reusedTopologies()<<"\n";
+                    std::cout<<"Vegetation: "<<gpu->vegetationCounts()[0]<<" distant, "<<gpu->vegetationCounts()[1]<<" low, "<<gpu->vegetationCounts()[2]<<" high; vertices "<<gpu->vegetationSubmitted()<<" / "<<gpu->vegetationBaseline()<<" (unculled previous preset)\n";
                     std::cout<<"Static vertices submitted="<<gpu->staticSubmitted()<<" / "<<gpu->staticTotal()<<" in "<<gpu->staticDraws()<<" draws; actor indices submitted="<<gpu->actorSubmitted()<<" / "<<gpu->dynamicIndices()<<" in "<<gpu->actorDraws()<<" draws\n";
                 }
                 std::cout<<"CPU draw submission ms: n="<<renderMs.size()<<" median="<<renderMs[renderMs.size()/2]<<" p95="<<renderMs[(renderMs.size()*95-1)/100]<<"\n";

@@ -4,6 +4,7 @@
 #include "flora.hpp"
 #include "mesh.hpp"
 #include "visibility.hpp"
+#include "vegetation_lod.hpp"
 #include "shaders.hpp"
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
 #define SDL_USE_BUILTIN_OPENGL_DEFINITIONS
@@ -58,12 +59,13 @@ struct Gl {
 
 class Gpu {
     Gl gl;
-    GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
+    GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},treeMesh{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
     GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{},canopyTexture{};
     int shadowSize{},activeShadow{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
     std::vector<SpatialRange> spatialRanges[2];std::vector<DrawSpan> visible;
+    std::vector<VegetationObject> trees;VegetationSelection vegetation;
     std::size_t submittedStatic{},totalStatic{},drawsStatic{},submittedActors{},drawsActors{};
     GLint eye{},right{},up{},forward{},projection{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{};
     GLint skyRight{},skyUp{},skyForward{},skyProjection{};
@@ -232,17 +234,20 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        if(gl.DeleteBuffers){gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
+        if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);}
         if(gl.DeleteRenderbuffers){gl.DeleteRenderbuffers(1,&depth);gl.DeleteRenderbuffers(1,&shadowDepth);}
         if(gl.DeleteProgram)for(GLuint p:{program,shadowProgram,skyProgram,blitProgram,uiProgram})if(p)gl.DeleteProgram(p);
-        program=shadowProgram=skyProgram=blitProgram=uiProgram=stream=indexStream=ui=quad=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
+        program=shadowProgram=skyProgram=blitProgram=uiProgram=stream=indexStream=ui=quad=treeMesh=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
         shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=reliefTextures[0]=reliefTextures[1]=canopyTexture=0;shadowSize=0;cacheValid=false;
     }
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
-              const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges){
+              const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges){
+        if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
+        trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
         spatialRanges[0]=lowRanges;spatialRanges[1]=highRanges;visible.reserve(std::max(lowRanges.size(),highRanges.size()));
         gl.load();
@@ -298,10 +303,11 @@ public:
         gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
         gl.GenerateMipmap(GL_TEXTURE_2D);
         gl.ActiveTexture(GL_TEXTURE0);
-        gl.GenBuffers(2,staticMeshes);gl.GenBuffers(2,shadowMeshes);gl.GenBuffers(1,&stream);gl.GenBuffers(1,&indexStream);gl.GenBuffers(1,&ui);
+        gl.GenBuffers(1,&treeMesh);gl.GenBuffers(2,staticMeshes);gl.GenBuffers(2,shadowMeshes);gl.GenBuffers(1,&stream);gl.GenBuffers(1,&indexStream);gl.GenBuffers(1,&ui);
         gl.GenBuffers(1,&quad);
         constexpr float quadVertices[]{-1,-1,1,-1,1,1,-1,-1,1,1,-1,1};
         gl.BindBuffer(GL_ARRAY_BUFFER,quad);gl.BufferData(GL_ARRAY_BUFFER,sizeof(quadVertices),quadVertices,GL_STATIC_DRAW);
+        upload(treeMesh,treeVertices,GL_STATIC_DRAW);
         upload(staticMeshes[0],low,GL_STATIC_DRAW);staticCounts[0]=GLsizei(low.size());
         upload(staticMeshes[1],high,GL_STATIC_DRAW);staticCounts[1]=GLsizei(high.size());
         uploadCasters(shadowMeshes[0],lowCast);shadowCounts[0]=GLsizei(lowCast.size());
@@ -317,7 +323,7 @@ public:
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true){
         const unsigned i=detailed?1:0;
         upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
         frameVertices=dynamic.size();frameIndices=indices.size();
@@ -358,6 +364,10 @@ public:
         for(const auto& span:visible){
             gl.DrawArrays(GL_TRIANGLES,GLint(span.first),GLsizei(span.count));submittedStatic+=span.count;
         }
+        vegetationSpans(trees,frustum,cullPoint(cam.eye),scaleApplied?h:screenH,detailed,lod,culling,vegetation,visible);
+        totalStatic+=vegetation.baseline;submittedStatic+=vegetation.submitted;drawsStatic+=visible.size();
+        bind(treeMesh);
+        for(const auto& span:visible)gl.DrawArrays(GL_TRIANGLES,GLint(span.first),GLsizei(span.count));
         bind(stream);
         submittedActors=0;drawsActors=0;
         if(!indices.empty()&&!actorRanges.empty()&&completeRanges(actorRanges,indices.size())){
@@ -387,6 +397,9 @@ public:
     unsigned reusedTopologies()const{return indexReuses;}
     std::size_t dynamicVertices()const{return frameVertices;}
     std::size_t dynamicIndices()const{return frameIndices;}
+    const std::array<std::size_t,3>& vegetationCounts()const{return vegetation.visibleByTier;}
+    std::size_t vegetationSubmitted()const{return vegetation.submitted;}
+    std::size_t vegetationBaseline()const{return vegetation.baseline;}
     std::size_t staticSubmitted()const{return submittedStatic;}
     std::size_t staticTotal()const{return totalStatic;}
     std::size_t staticDraws()const{return drawsStatic;}
@@ -539,7 +552,7 @@ public:
         sample[0].x+=.5f;
         begin(64,64);world(cam,sample,false,true,100,true);
         const bool cached=shadowUpdates==beforeUpdates+2&&shadowReuses==beforeReuses+1&&check();
-        shadowUpdates=beforeUpdates;shadowReuses=beforeReuses;cacheValid=false;
+        shadowUpdates=beforeUpdates;shadowReuses=beforeReuses;cacheValid=false;vegetation.reset();
         return cached;
     }
     // A direct framebuffer comparison between expanded and indexed triangles

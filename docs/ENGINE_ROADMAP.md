@@ -346,3 +346,45 @@ Neither physical GPU target nor AAA quality is established. This palette and
 geometry are still stylized; future runtime projected-size LOD, textured
 cutout/mesh foliage, dense near-ground cover, genuine terrain/character art,
 and hardware measurements are needed.
+
+### Per-tree projected-size detail selection
+
+Each tree now has one shared enclosing AABB and contiguous vertex ranges
+for its allowed detail meshes. Static terrain retains its original 16 m
+spatial batches, while vegetation is culled per whole tree and selects
+detail by approximate projected size using camera distance to the
+enclosing bounds and actual scene render height. The high/low boundary has
+155/195-pixel exit/entry thresholds; low/distant has 68/92 pixels. Per-tree
+hysteresis prevents rapid tier toggles at a boundary; distance does not
+depend on camera orientation. Backdrop trees never exceed the low tier
+and no unused high backdrop geometry is allocated. Low preset caps
+near trees at low and backdrop at distant. All tiers are cached once in
+a shared static buffer, and the SDL fallback uses the same selection logic.
+This is an abrupt mesh swap with hysteresis, not a cross-faded transition.
+
+Fixed previous-preset tree geometry still drives light-pass shadows,
+independent of the camera and chosen visible tier; there may be modest
+silhouette differences between camera and shadow representations.
+`--no-vegetation-lod` selects the old fixed quality/region meshes for
+comparison without disabling per-tree culling. A new test validates
+complete range bounds, projected size, viewport sensitivity, hysteresis,
+tier caps, camera rotation, and culling-independent choices.
+
+At 960 × 600, the previous renderer submitted 18,864 static vertices in
+the straight view, the separated tree culling path with fixed detail
+9,183, and projected-size selection 8,595 (54% below previous). The
+fixed-detail capture was pixel-identical to the previous renderer.
+Rotated static submissions were previously 20,691, then 13,125 with
+fixed detail and individual culling, then 8,133 with LOD (61% below
+previous); LOD on/off changed mean absolute RGB 0.54/255, with near
+tree detail retained. Rotated LOD-enabled culling on/off captures matched
+exactly. Draw calls increased, so future multi-draw or instanced foliage
+and transition profiling remain important.
+
+In a Linux llvmpipe CPU-only pair, original high straight median/p95
+101.56 / 145.44 ms, new fixed detail 82.44 / 155.75, LOD on
+81.98 / 110.73; rotated fixed 84.95 / 115.74, on 79.68 / 114.91.
+Forced GLES2 touch 47.01 / 90.44; SDL touch fixed 24.46 / 48.06,
+LOD 19.86 / 28.75 ms. Software timing varies; vertex reductions are
+deterministic, not proof of a hardware 120 FPS target. The original
+foliage/terrain and characters still need substantially richer artwork.
