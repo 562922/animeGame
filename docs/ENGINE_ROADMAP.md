@@ -277,3 +277,38 @@ Paired Linux Mesa llvmpipe, 960×600 software-only: straight GPU median/p95
 at 85% 23.93 / 37.47 ms without, 21.08 / 31.24 ms with. Mixed GLES2 touch
 46.28 / 83.35 ms. These are not physical-GPU or 120 FPS results, and the
 tiny scene is not a floor-scale stress test.
+
+### Mip-filtered terrain and masonry relief
+
+High quality now adds original signed surface-height gradients for grass,
+compacted earth with rounded irregular pebbles, masonry, and bark. CPU
+authoring generates two 256 × 256 RGBA repeat textures; each packs two
+material-specific UV slopes. Wrapped central differences and neutral-128
+encoding let the GPU filter and mip the signed data. The additional full
+mip chains consume about 683 KiB of uncompressed texture storage. The
+world program chooses one relief texture for the material, projects its
+gradient onto the same dominant-axis world UV plane used by the mesh,
+and perturbs the shading normal. Geometric normals still drive the shadow
+map's receiver bias/visibility and silhouettes remain unchanged. A restrained
+palette variation differentiates dry grass, gravel, stone and bark. This
+does not simulate geometry displacement, parallax or physical self-shadowing.
+Actor spherical UVs and foliage are deliberately excluded.
+
+The medium and low settings skip relief; `--no-material-relief` restores
+the prior high shading for A/B comparisons. The high-disabled and the
+medium captures were pixel-identical to their respective previous builds.
+The high-enabled capture averages a 2.41/255 absolute RGB difference across
+the frame with 169,500 pixels changing by more than five color levels.
+Actual framebuffer readbacks isolate normal relief from color variation
+for all four surfaces, leaving flat material exact. CPU tests verify
+determinism, tile periodicity, signed neutral encoding, and wrapped slopes.
+
+Measured 960 × 600 Linux llvmpipe CPU-only high scene: old shader median
+78.50 ms / p95 111.91 ms; new shader disabled 81.55 / 124.08; new
+relief enabled 97.49 / 147.08. This is a real cost on software rendering,
+not a physical GPU benchmark. Medium paired old 80.08 / 112.11 and new
+71.44 / 92.49 ms, subject to timing variability. Forced GLES2 touch
+55.22 / 99.71 ms; SDL fallback touch 26.06 / 36.11 ms. The next step is
+to reduce high-tier fragment costs and add genuinely richer foliage,
+silhouettes, and terrain assets. The current scene remains primitive
+stylized art, far from the intended fidelity/120 FPS quality threshold.

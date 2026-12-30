@@ -72,4 +72,69 @@ inline std::vector<std::uint8_t> makeMaterialTexture(){
     }
     return texels;
 }
+// Small irregular rounded pebbles embedded in compacted soil. Use a
+// wrapped lattice with variable radius and offset so there is no hard seam.
+inline float pebbleHeight(float u,float v) noexcept {
+    constexpr int cells=23;
+    const float px=u*cells,py=v*cells;
+    const int ix=int(std::floor(px)),iy=int(std::floor(py));
+    float top=0.f;
+    for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+        const int x=ix+dx,y=iy+dy;
+        const float radius=.19f+.20f*lattice(x,y,cells,cells,653);
+        const float cx=x+.18f+.64f*lattice(x,y,cells,cells,911);
+        const float cy=y+.18f+.64f*lattice(x,y,cells,cells,412);
+        const float ex=(px-cx)/radius,ey=(py-cy)/(radius*.77f);
+        const float dome=std::max(0.f,1.f-ex*ex-ey*ey);
+        top=std::max(top,dome*dome*(.45f+.55f*lattice(x,y,cells,cells,847)));
+    }
+    return top;
+}
+// Separate height from color: mottles do not automatically become dents.
+// Height patterns are original, tileable and at material-specific scales.
+inline std::array<float,4> materialHeight(float u,float v) noexcept {
+    const auto albedo=materialTexel(u,v);
+    const float tuft=periodicNoise(u,v,46,26,241);
+    const float blade=periodicNoise(u,v,96,34,752);
+    const float pebble=pebbleHeight(u,v);
+    const float grit=periodicNoise(u,v,79,78,145);
+    const float chip=periodicNoise(u,v,27,37,397);
+    const float fissure=periodicNoise(u,v,52,5,892);
+    // Material-specific height amplitudes in repeats of a UV tile.
+    return {(.43f*tuft+.32f*blade+.25f*albedo[0])*.016f,
+            (.80f*pebble+.20f*grit)*.012f,
+            (.76f*albedo[2]+.24f*chip)*.065f,
+            (.65f*albedo[3]+.35f*fissure)*.036f};
+}
+using HeightField=std::vector<std::array<float,4>>;
+inline HeightField makeMaterialHeights(){
+    constexpr int size=materialTextureSize;
+    HeightField height(std::size_t(size)*size);
+    for(int y=0;y<size;y++)for(int x=0;x<size;x++)
+        height[std::size_t(y)*size+x]=materialHeight((x+.5f)/size,(y+.5f)/size);
+    return height;
+}
+using ReliefTextures=std::array<std::vector<std::uint8_t>,2>;
+// Two packed direction textures: RG=height slope for the first surface,
+// BA=height slope for the next. Central differences wrap at tile boundaries.
+// Signed zero is exactly 128, so filtering/mips converge toward flat relief.
+inline ReliefTextures makeReliefTextures(const HeightField& height){
+    constexpr int size=materialTextureSize;
+    if(height.size()!=std::size_t(size)*size)return {};
+    ReliefTextures result;
+    for(auto& texture:result)texture.resize(std::size_t(size)*size*4);
+    const auto at=[&](int x,int y)->const std::array<float,4>&{
+        return height[std::size_t((y+size)%size)*size+(x+size)%size];
+    };
+    const auto encode=[](float slope){
+        return std::uint8_t(std::lround(128.f+127.f*std::clamp(slope,-1.f,1.f)));
+    };
+    for(int y=0;y<size;y++)for(int x=0;x<size;x++)for(unsigned c=0;c<4;c++){
+        auto& out=result[c/2];
+        const auto i=(std::size_t(y)*size+x)*4+(c%2)*2;
+        out[i]=encode((at(x+1,y)[c]-at(x-1,y)[c])*(size*.5f));
+        out[i+1]=encode((at(x,y+1)[c]-at(x,y-1)[c])*(size*.5f));
+    }
+    return result;
+}
 } // namespace aincrad_render

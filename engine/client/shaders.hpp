@@ -49,7 +49,7 @@ varying mediump vec4 vMaterial;
     vDepth=z;
 }
 )GLSL";}
-inline std::string worldFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
+inline std::string worldFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief;
 uniform mediump int uDetail,uShadowQuality;
 uniform mediump vec2 uShadowTexel;
 uniform mediump vec3 uEye;
@@ -88,13 +88,38 @@ float shadowVisibility(vec3 n,vec3 L,float slope){
     float edge=max(abs(vShadow.x-.5),abs(vShadow.y-.5));
     return mix(visibility,1.0,smoothstep(.45,.50,edge));
 }
+// World-planar UVs are authored from the dominant geometric normal axis.
+// Project the sampled height gradient onto the actual surface plane.
+// No derivative extension, extra vertex attributes or tangent seams required.
+vec3 reliefNormal(vec3 n,float material){
+    vec4 encodedSlope;
+    if(material<2.5)encodedSlope=texture2D(uGroundRelief,vMaterial.xy);
+    else encodedSlope=texture2D(uWallRelief,vMaterial.xy);
+    vec2 slope=(material<1.5||(material>=2.5&&material<3.5))?encodedSlope.rg:encodedSlope.ba;
+    slope=(slope*255.0-128.0)/127.0;
+    vec3 a=abs(n),gradient;
+    if(a.y>=max(a.x,a.z))gradient=vec3(slope.x,0.0,slope.y);
+    else if(a.x>=a.z)gradient=vec3(0.0,slope.y,slope.x);
+    else gradient=vec3(slope,0.0);
+    gradient-=n*dot(n,gradient);
+    return normalize(n-gradient);
+}
 void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-0.42,0.82,-0.27));
     vec3 viewDir=normalize(uEye-vPosition);
     float sun=max(dot(n,L),0.0);
-    float direct=sun*shadowVisibility(n,L,sun);
-    float hemi=0.5+0.5*n.y;
+    float visibility=shadowVisibility(n,L,sun);
+    float direct=sun*visibility;
     float material=vMaterial.z;
+    // Only world-planar ground, masonry and bark use this path. Spherical
+    // actor UVs and foliage need their own tangent/normal authoring later.
+    bool rich=uDetail>=2&&material>.5&&material<4.5;
+    bool relief=rich&&uDetail==2;
+    if(relief){
+        n=reliefNormal(n,material);
+        direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
+    }
+    float hemi=0.5+0.5*n.y;
     float roughness=clamp(vMaterial.w,0.18,1.0);
     vec3 surface=vColor.rgb;
     if(uDetail!=0&&material>0.5){
@@ -110,6 +135,14 @@ void main(){
         else if(material<8.5){value=tiles.g;strength=.25;}
         else{value=tiles.r;strength=.12;}
         surface*=clamp(1.0+(value-.68)*strength,.45,1.30);
+        if(rich){
+            // Warm gravel, cool deep masonry joints and less saturated grass
+            // in dry patches. Vary modestly rather than baking in lighting.
+            if(material<1.5)surface=mix(surface,surface*vec3(1.07,1.0,.91),smoothstep(.66,.85,value));
+            else if(material<2.5)surface*=mix(vec3(.94,.96,.99),vec3(1.035,1.01,.96),smoothstep(.56,.85,value));
+            else if(material<3.5)surface*=mix(vec3(.82,.85,.89),vec3(1.05,1.02,.96),smoothstep(.38,.83,value));
+            else surface*=mix(vec3(.84,.90,.94),vec3(1.10,1.02,.88),smoothstep(.43,.81,value));
+        }
     }
     vec3 base=surface*surface; // approximate linear conversion
     vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);

@@ -58,7 +58,7 @@ struct Gl {
 class Gpu {
     Gl gl;
     GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
-    GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{};
+    GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{};
     int shadowSize{},activeShadow{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
@@ -233,11 +233,11 @@ public:
     void release(){
         if(gl.DeleteBuffers){gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
-        if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);}
+        if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);}
         if(gl.DeleteRenderbuffers){gl.DeleteRenderbuffers(1,&depth);gl.DeleteRenderbuffers(1,&shadowDepth);}
         if(gl.DeleteProgram)for(GLuint p:{program,shadowProgram,skyProgram,blitProgram,uiProgram})if(p)gl.DeleteProgram(p);
         program=shadowProgram=skyProgram=blitProgram=uiProgram=stream=indexStream=ui=quad=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
-        shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=0;shadowSize=0;cacheValid=false;
+        shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=reliefTextures[0]=reliefTextures[1]=0;shadowSize=0;cacheValid=false;
     }
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
@@ -263,6 +263,8 @@ public:
         shadowSampler=gl.GetUniformLocation(program,"uShadowMap");shadowQuality=gl.GetUniformLocation(program,"uShadowQuality");
         shadowTexel=gl.GetUniformLocation(program,"uShadowTexel");
         gl.Uniform1i(materials,1);gl.Uniform1i(shadowSampler,2);gl.Uniform1i(shadowQuality,0);
+        gl.Uniform1i(gl.GetUniformLocation(program,"uGroundRelief"),3);
+        gl.Uniform1i(gl.GetUniformLocation(program,"uWallRelief"),4);
         skyRight=gl.GetUniformLocation(skyProgram,"uRight");skyUp=gl.GetUniformLocation(skyProgram,"uUp");
         skyForward=gl.GetUniformLocation(skyProgram,"uForward");skyProjection=gl.GetUniformLocation(skyProgram,"uProjection");
         gl.UseProgram(blitProgram);gl.Uniform1i(gl.GetUniformLocation(blitProgram,"uScene"),0);gl.UseProgram(program);
@@ -274,6 +276,17 @@ public:
         gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
         gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
         gl.GenerateMipmap(GL_TEXTURE_2D);
+        const auto relief=makeReliefTextures(makeMaterialHeights());
+        gl.GenTextures(2,reliefTextures);
+        for(unsigned i=0;i<2;i++){
+            gl.ActiveTexture(GL_TEXTURE3+i);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[i]);
+            gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,materialTextureSize,materialTextureSize,0,GL_RGBA,GL_UNSIGNED_BYTE,relief[i].data());
+            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+            gl.GenerateMipmap(GL_TEXTURE_2D);
+        }
         gl.ActiveTexture(GL_TEXTURE0);
         gl.GenBuffers(2,staticMeshes);gl.GenBuffers(2,shadowMeshes);gl.GenBuffers(1,&stream);gl.GenBuffers(1,&indexStream);gl.GenBuffers(1,&ui);
         gl.GenBuffers(1,&quad);
@@ -294,7 +307,7 @@ public:
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={}){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true){
         const unsigned i=detailed?1:0;
         upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
         frameVertices=dynamic.size();frameIndices=indices.size();
@@ -328,7 +341,7 @@ public:
         gl.Uniform2f(skyProjection,1.72f*screenH/screenW,1.72f);
         gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);fullscreen(skyProgram);
         gl.UseProgram(program);gl.Enable(GL_DEPTH_TEST);gl.DepthFunc(GL_LEQUAL);
-        gl.Uniform1i(detail,textured?1:0);
+        gl.Uniform1i(detail,textured?(detailed&&relief?2:1):0);
         const Frustum frustum(cam,screenW,screenH);visibleSpans(spatialRanges[i],frustum,visible,culling);
         totalStatic=std::size_t(staticCounts[i]);submittedStatic=0;drawsStatic=visible.size();
         bind(staticMeshes[i]);
@@ -410,6 +423,37 @@ public:
         }
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         return pixels[0][0]>pixels[1][0]+12&&pixels[1][0]>20&&check();
+    }
+    // Read back the real world program, comparing high-tier color with and
+    // without its normal perturbation. This isolates relief from color tint.
+    bool reliefSmoke(){
+        begin(64,64);gl.Viewport(0,0,64,64);
+        if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(program);
+        gl.Uniform1i(shadowQuality,0);
+        gl.Uniform3f(eye,0,2,0);gl.Uniform3f(right,1,0,0);
+        gl.Uniform3f(up,0,0,1);gl.Uniform3f(forward,0,-1,0);gl.Uniform2f(projection,1,1);
+        bool valid=true;
+        for(unsigned surface=0;surface<=4;surface++){
+            const float m=float(surface);
+            const Vertex a{-2,0,-2,0,1,0,.7f,.7f,.7f,1,0,0,m,.82f};
+            const Vertex b{2,0,-2,0,1,0,.7f,.7f,.7f,1,1,0,m,.82f};
+            const Vertex c{2,0,2,0,1,0,.7f,.7f,.7f,1,1,1,m,.82f};
+            const Vertex d{-2,0,2,0,1,0,.7f,.7f,.7f,1,0,1,m,.82f};
+            upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
+            std::array<unsigned char,64*64*4> flat{},bumped{};
+            gl.Uniform1i(detail,3);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            gl.DrawArrays(GL_TRIANGLES,0,6);gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,flat.data());
+            gl.Uniform1i(detail,2);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            gl.DrawArrays(GL_TRIANGLES,0,6);gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,bumped.data());
+            unsigned changed=0;
+            for(std::size_t j=0;j<flat.size();j+=4)
+                if(std::abs(int(flat[j])-int(bumped[j]))>2)++changed;
+            valid=valid&&(surface==0?flat==bumped:changed>100);
+        }
+        gl.Uniform1i(detail,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        return valid&&check();
     }
     bool shadowSmoke(){
         cacheValid=false;begin(64,64);

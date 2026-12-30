@@ -27,5 +27,34 @@ int main(){
     }
     assert(mapping(Surface::Steel).roughness<mapping(Surface::Grass).roughness);
     assert(mapping(Surface::Cloth).repeats>mapping(Surface::Masonry).repeats);
-    std::cout<<"Material generation and periodicity tests passed\n";
+    const auto height=makeMaterialHeights();
+    const auto relief=makeReliefTextures(height);
+    assert(relief==makeReliefTextures(makeMaterialHeights()));
+    const auto flat=makeReliefTextures(HeightField(height.size(),{.03f,.02f,.01f,.04f}));
+    for(auto& t:flat)assert(std::all_of(t.begin(),t.end(),[](auto v){return v==128;}));
+    assert(makeReliefTextures({})[0].empty());
+    for(const auto& tile:relief){
+        assert(tile.size()==std::size_t(materialTextureSize)*materialTextureSize*4);
+        for(unsigned c=0;c<4;c++){
+            int mn=255,mx=0;double sum=0;
+            for(std::size_t i=c;i<tile.size();i+=4){mn=std::min(mn,int(tile[i]));mx=std::max(mx,int(tile[i]));sum+=tile[i]-128;}
+            assert(mn<118&&mx>138);
+            assert(std::abs(sum/(tile.size()/4))<2.0);
+        }
+    }
+    // Check the wrapping central difference on both sides of the tile.
+    constexpr int n=materialTextureSize;
+    HeightField synthetic(std::size_t(n)*n);
+    for(int y=0;y<n;y++)for(int x=0;x<n;x++){
+        const float v=.05f*std::sin(6.2831853f*x/n);
+        synthetic[std::size_t(y)*n+x]={v,v,v,v};
+    }
+    auto edges=makeReliefTextures(synthetic);
+    assert(edges[0][0]>160&&edges[0][(n-1)*4]>160);
+    assert(edges[0][1]==128&&edges[0][(n/2)*4]<96);
+    for(float u:{.01f,.27f,.89f})for(float v:{.11f,.56f,.97f}){
+        auto a=materialHeight(u,v),b=materialHeight(u+1,v-1);
+        for(unsigned c=0;c<4;c++)assert(std::abs(a[c]-b[c])<.0001f);
+    }
+    std::cout<<"Material color/height generation, signed relief and periodicity tests passed\n";
 }
