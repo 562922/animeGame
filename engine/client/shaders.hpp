@@ -122,10 +122,10 @@ void main(){
     float hemi=0.5+0.5*n.y;
     float roughness=clamp(vMaterial.w,0.18,1.0);
     vec3 surface=vColor.rgb;
-    if(uDetail!=0&&material>9.5){
+    if(uDetail!=0&&material>9.5&&material<10.5){
         float leaf=texture2D(uCanopy,vMaterial.xy).r;
         surface*=mix(vec3(.59,.64,.63),vec3(1.24,1.18,1.04),leaf);
-    }else if(uDetail!=0&&material>0.5){
+    }else if(uDetail!=0&&material>0.5&&material<9.5){
         vec4 tiles=texture2D(uMaterials,vMaterial.xy);
         float value=tiles.r;float strength=1.15;
         if(material<1.5){value=tiles.r;strength=1.50;}
@@ -150,7 +150,7 @@ void main(){
     vec3 base=surface*surface; // approximate linear conversion
     vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);
     vec3 lit=base*(ambient+direct*vec3(0.94,0.85,0.64));
-    float spec=max(dot(n,normalize(L+viewDir)),0.0);
+    float spec=material>10.5?0.0:max(dot(n,normalize(L+viewDir)),0.0);
     spec*=spec;spec*=spec;
     float wide=spec;spec*=spec;spec*=spec;
     spec=mix(spec,wide,roughness)*direct*mix(.23,.025,roughness);

@@ -334,7 +334,7 @@ public:
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true){
         const unsigned i=detailed?1:0;
         upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
         frameVertices=dynamic.size();frameIndices=indices.size();
@@ -377,7 +377,7 @@ public:
         for(const auto& span:visible){
             gl.DrawArrays(GL_TRIANGLES,GLint(span.first),GLsizei(span.count));submittedStatic+=span.count;
         }
-        vegetationSpans(trees,frustum,cullPoint(cam.eye),scaleApplied?h:screenH,detailed,lod,culling,vegetation,visible);
+        vegetationSpans(trees,frustum,cullPoint(cam.eye),scaleApplied?h:screenH,detailed,lod,culling,vegetation,visible,cover);
         totalStatic+=vegetation.baseline;submittedStatic+=vegetation.submitted;drawsStatic+=visible.size();
         bind(treeMesh);
         for(const auto& span:visible)gl.DrawArrays(GL_TRIANGLES,GLint(span.first),GLsizei(span.count));
@@ -414,6 +414,8 @@ public:
     std::size_t dynamicVertices()const{return frameVertices;}
     std::size_t dynamicIndices()const{return frameIndices;}
     const std::array<std::size_t,3>& vegetationCounts()const{return vegetation.visibleByTier;}
+    const std::array<std::size_t,3>& coverCounts()const{return vegetation.coverByTier;}
+    std::size_t coverSubmitted()const{return vegetation.coverSubmitted;}
     std::size_t vegetationSubmitted()const{return vegetation.submitted;}
     std::size_t vegetationBaseline()const{return vegetation.baseline;}
     std::size_t staticSubmitted()const{return submittedStatic;}

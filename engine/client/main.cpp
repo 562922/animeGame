@@ -2,6 +2,7 @@
 #include "gpu.hpp"
 #include "flora.hpp"
 #include "vegetation_lod.hpp"
+#include "ground_cover.hpp"
 #include "pose.hpp"
 #include "visibility.hpp"
 #include <map>
@@ -188,7 +189,7 @@ struct VegetationWorld{
 };
 VegetationWorld makeVegetation(){
     VegetationWorld result;
-    result.triangles.reserve(11*712+18*212);result.objects.reserve(29);
+    result.triangles.reserve(11*712+18*212+144*(aincrad_render::ground_cover::maxHighFaces+aincrad_render::ground_cover::maxLowFaces));result.objects.reserve(173);
     const auto add=[&](float x,float y,float z,float scale,unsigned seed,bool backdrop){
         aincrad_render::VegetationObject obj;obj.backdrop=backdrop;
         const std::array<aincrad_render::flora::Detail,3> tiers{
@@ -213,6 +214,29 @@ VegetationWorld makeVegetation(){
         const float x=36.f*std::cos(angle),z=36.f*std::sin(angle);
         add(x,visualGroundHeight(x,z),z,1.15f+float(i%5)*.17f,600u+unsigned(i)*37u,true);
     }
+    // 144 bounded meadow patches. Exclude the central road, curbs and
+    // simulation boundary; the earlier sparse clumps remain distant detail.
+    for(int sign:{-1,1})for(int ix=0;ix<6;ix++)for(int iz=0;iz<12;iz++){
+        const float lo=4.05f+float(ix)*3.2f,hi=lo+3.2f;
+        const float x0=sign>0?lo:-hi,x1=sign>0?hi:-lo;
+        const float z0=-23.6f+float(iz)*3.92f,z1=z0+3.92f;
+        const auto seed=aincrad_render::hash(197u+unsigned(ix*127+iz*23+(sign>0?10031:0)));
+        aincrad_render::VegetationObject obj;obj.groundCover=true;
+        obj.levels[0]={result.triangles.size(),0};
+        for(unsigned k=1;k<3;k++){
+            const auto first=result.triangles.size();
+            for(const auto& f:aincrad_render::ground_cover::patch(x0,x1,z0,z1,seed,k==2)){
+                const auto point=[](const auto& p){return Vec3{p.x,p.y,p.z};};
+                Triangle tri{point(f.points[0]),point(f.points[1]),point(f.points[2]),
+                    {f.color[0],f.color[1],f.color[2],255},f.surface,false};
+                tri.smooth=true;tri.localUv=f.uv;
+                for(unsigned j=0;j<3;j++){tri.smoothNormals[j]=point(f.normals[j]);obj.bounds.include(aincrad_render::cullPoint(point(f.points[j])));}
+                result.triangles.push_back(tri);
+            }
+            obj.levels[k]={first,result.triangles.size()-first};
+        }
+        result.objects.push_back(obj);
+    }
     return result;
 }
 struct RenderScratch {
@@ -228,9 +252,9 @@ struct RenderScratch {
     RenderScratch(){
         dynamic.reserve(5000);gpuDynamic.vertices.reserve(5000);gpuDynamic.indices.reserve(16000);
         std::size_t maxVegetation=0;
-        for(const auto& o:vegetation.objects)maxVegetation+=o.levels[o.backdrop?1:2].count;
-        projected.reserve((highTerrain.triangles.size()+maxVegetation+5000)*2);
-        vertices.reserve((highTerrain.triangles.size()+maxVegetation+5000)*6);
+        for(const auto& o:vegetation.objects)if(!o.groundCover)maxVegetation+=o.levels[o.backdrop?1:2].count;
+        projected.reserve((highTerrain.triangles.size()+maxVegetation+5000+8000)*2);
+        vertices.reserve((highTerrain.triangles.size()+maxVegetation+5000+8000)*6);
     }
 };
 // A small original model library. Unit sphere samples are cached, and
@@ -530,7 +554,7 @@ void appendVegetationCasters(const VegetationWorld& world,std::vector<aincrad_re
         }
     }
 }
-void renderWorld(SDL_Renderer* r,const VerticalSlice& game,const aincrad_render::ScenePose& pose,int w,int h,RenderScratch& scratch,bool detailed,bool culling,bool lod){
+void renderWorld(SDL_Renderer* r,const VerticalSlice& game,const aincrad_render::ScenePose& pose,int w,int h,RenderScratch& scratch,bool detailed,bool culling,bool lod,bool cover){
     const auto meshStart=std::chrono::steady_clock::now();
     auto& world=scratch.dynamic;makeDynamicWorld(game,pose,world,detailed,scratch.actorRanges);
     Camera cam(game.position(),game.yaw(),w,h);
@@ -558,7 +582,7 @@ void renderWorld(SDL_Renderer* r,const VerticalSlice& game,const aincrad_render:
     aincrad_render::visibleSpans(terrain.ranges,aincrad_render::Frustum(cam,w,h),scratch.visible,culling);
     for(const auto& span:scratch.visible)projectMesh(terrain.triangles,span.first,span.count);
     aincrad_render::vegetationSpans(scratch.vegetation.objects,aincrad_render::Frustum(cam,w,h),
-        aincrad_render::cullPoint(cam.eye),h,detailed,lod,culling,scratch.vegetationSelection,scratch.visible);
+        aincrad_render::cullPoint(cam.eye),h,detailed,lod,culling,scratch.vegetationSelection,scratch.visible,cover);
     for(const auto& span:scratch.visible)projectMesh(scratch.vegetation.triangles,span.first,span.count);
     aincrad_render::visibleSpans(scratch.actorRanges,aincrad_render::Frustum(cam,w,h),scratch.visible,culling);
     for(const auto& span:scratch.visible)projectMesh(world,span.first,span.count);
@@ -662,7 +686,7 @@ struct App{
     RenderScratch renderScratch;
     aincrad_render::ScenePose pose;
     std::optional<VerticalSlice> game;
-    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true;
+    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true,cover=true;
     bool mouseAttack=false,mouseOrbit=false;
     float mouseTurn{};
     int selection=0,width=960,height=600;
@@ -788,11 +812,11 @@ struct App{
                 targetW=sw;targetH=sh;
             }
             if(sceneTarget&&SDL_SetRenderTarget(r,sceneTarget)==0){
-                renderWorld(r,*game,pose,sw,sh,renderScratch,detailed(),culling,lod);
+                renderWorld(r,*game,pose,sw,sh,renderScratch,detailed(),culling,lod,cover);
                 SDL_SetRenderTarget(r,nullptr);SDL_RenderCopy(r,sceneTarget,nullptr,nullptr);return;
             }
         }
-        renderWorld(r,*game,pose,w,h,renderScratch,detailed(),culling,lod);
+        renderWorld(r,*game,pose,w,h,renderScratch,detailed(),culling,lod,cover);
     }
     void drawTouch(Ui& ui,int w,int h){
         const Color fill{10,32,50,102},line{97,212,225,210};
@@ -848,7 +872,7 @@ struct App{
                 const bool rich=detailed();
                 makeDynamicWorld(*game,pose,renderScratch.gpuDynamic,rich,renderScratch.actorRanges);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast);
+                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover);
             }else drawScene(r,w,h);
             ui.blend(true);
             panel(ui,{14,14,330,109},{9,20,34,225});
@@ -877,8 +901,8 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false;std::string shot;unsigned startupScale=0;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--scale"&&i+1<argc){
+    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false;std::string shot;unsigned startupScale=0;
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--scale"&&i+1<argc){
         const std::string scale=argv[++i];
         if(scale=="70")startupScale=70;else if(scale=="85")startupScale=85;else if(scale=="100")startupScale=100;
         else{std::cerr<<"--scale must be 70, 85 or 100\n";return 2;}
@@ -887,7 +911,7 @@ int main(int argc,char** argv){
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;if(startupScale)app.quality(startupScale);
+    App app;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;app.cover=!noCover;if(startupScale)app.quality(startupScale);
     SDL_Window* w=nullptr;
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
@@ -1014,7 +1038,8 @@ int main(int argc,char** argv){
                     std::cout<<"Shadow maps updated="<<gpu->updatedShadows()<<" reused="<<gpu->reusedShadows()<<"\n";
                     std::cout<<"Dynamic vertices="<<gpu->dynamicVertices()<<" indices="<<gpu->dynamicIndices()
                         <<" index uploads="<<gpu->uploadedTopologies()<<" reused="<<gpu->reusedTopologies()<<"\n";
-                    std::cout<<"Vegetation: "<<gpu->vegetationCounts()[0]<<" distant, "<<gpu->vegetationCounts()[1]<<" low, "<<gpu->vegetationCounts()[2]<<" high; vertices "<<gpu->vegetationSubmitted()<<" / "<<gpu->vegetationBaseline()<<" (unculled previous preset)\n";
+                    std::cout<<"Vegetation: "<<gpu->vegetationCounts()[0]<<" distant, "<<gpu->vegetationCounts()[1]<<" low, "<<gpu->vegetationCounts()[2]<<" high; vertices "<<gpu->vegetationSubmitted()-gpu->coverSubmitted()<<" / "<<gpu->vegetationBaseline()<<" (unculled previous preset)\n";
+                    std::cout<<"Ground cover: "<<gpu->coverCounts()[1]<<" low, "<<gpu->coverCounts()[2]<<" high patches, "<<gpu->coverSubmitted()<<" vertices\n";
                     std::cout<<"Static vertices submitted="<<gpu->staticSubmitted()<<" / "<<gpu->staticTotal()<<" in "<<gpu->staticDraws()<<" draws; actor indices submitted="<<gpu->actorSubmitted()<<" / "<<gpu->dynamicIndices()<<" in "<<gpu->actorDraws()<<" draws\n";
                 }
                 std::cout<<"CPU draw submission ms: n="<<renderMs.size()<<" median="<<renderMs[renderMs.size()/2]<<" p95="<<renderMs[(renderMs.size()*95-1)/100]<<"\n";

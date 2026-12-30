@@ -9,13 +9,13 @@ inline constexpr std::size_t tierIndex(VegetationTier t){return std::size_t(t);}
 struct VegetationObject {
     Bounds bounds;
     std::array<DrawSpan,3> levels{}; // distant, low, high
-    bool backdrop{};
+    bool backdrop{},groundCover{};
 };
 // Keep the earlier region/preset choices as a diagnostic baseline and as
 // the fixed independent light-pass mesh. Never select a camera-dependent
 // shadow caster; a tree outside the view can still cast a visible shadow.
 inline VegetationTier baselineTier(const VegetationObject& object,bool high){
-    return object.backdrop?VegetationTier::Distant:high?VegetationTier::High:VegetationTier::Low;
+    return object.groundCover||object.backdrop?VegetationTier::Distant:high?VegetationTier::High:VegetationTier::Low;
 }
 inline bool completeVegetation(const std::vector<VegetationObject>& objects,std::size_t size){
     std::size_t next=0;
@@ -23,7 +23,7 @@ inline bool completeVegetation(const std::vector<VegetationObject>& objects,std:
         if(!o.bounds.valid())return false;
         for(std::size_t i=0;i<o.levels.size();i++){
             const auto s=o.levels[i];
-            if(s.first!=next||s.count>size-next||(!s.count&&!(o.backdrop&&i==2)))return false;
+            if(s.first!=next||s.count>size-next||(!s.count&&!(o.backdrop&&i==2)&&!(o.groundCover&&i==0)))return false;
             next+=s.count;
         }
     }
@@ -44,6 +44,12 @@ inline float projectedExtent(const Bounds& b,CullPoint eye,int sceneHeight){
     return .86f*sceneHeight*extent/std::max(distance,.42f);
 }
 inline VegetationTier selectTier(const VegetationObject& object,float pixels,bool high,VegetationTier previous){
+    if(object.groundCover){
+        if(!high)return VegetationTier::Distant;
+        if(pixels>=(previous==VegetationTier::High?135.f:165.f))return VegetationTier::High;
+        if(pixels>=(tierIndex(previous)>=1?52.f:68.f))return VegetationTier::Low;
+        return VegetationTier::Distant;
+    }
     // Backdrop never exceeds Low; the low preset never exceeds its
     // original region budget. Threshold hysteresis prevents oscillation.
     const auto ceiling=object.backdrop?(high?VegetationTier::Low:VegetationTier::Distant):
@@ -56,14 +62,14 @@ inline VegetationTier selectTier(const VegetationObject& object,float pixels,boo
 }
 struct VegetationSelection {
     std::vector<VegetationTier> tiers;
-    std::array<std::size_t,3> visibleByTier{};
-    std::size_t submitted{},baseline{};
+    std::array<std::size_t,3> visibleByTier{},coverByTier{};
+    std::size_t submitted{},baseline{},coverSubmitted{};
     void reset(){tiers.clear();}
 };
 inline void vegetationSpans(const std::vector<VegetationObject>& objects,const Frustum& frustum,
                             CullPoint eye,int sceneHeight,bool high,bool lod,bool culling,
-                            VegetationSelection& state,std::vector<DrawSpan>& spans){
-    spans.clear();state.visibleByTier.fill(0);state.submitted=state.baseline=0;
+                            VegetationSelection& state,std::vector<DrawSpan>& spans,bool cover=true){
+    spans.clear();state.visibleByTier.fill(0);state.coverByTier.fill(0);state.submitted=state.baseline=state.coverSubmitted=0;
     if(state.tiers.size()!=objects.size()){
         state.tiers.clear();state.tiers.reserve(objects.size());
         for(const auto& o:objects)state.tiers.push_back(baselineTier(o,high));
@@ -72,12 +78,14 @@ inline void vegetationSpans(const std::vector<VegetationObject>& objects,const F
         const auto& o=objects[i];
         const auto base=baselineTier(o,high);
         state.baseline+=o.levels[tierIndex(base)].count;
-        const auto selected=lod?selectTier(o,projectedExtent(o.bounds,eye,sceneHeight),high,state.tiers[i]):base;
+        const auto selected=lod&&(!o.groundCover||cover)?selectTier(o,projectedExtent(o.bounds,eye,sceneHeight),high,state.tiers[i]):base;
         state.tiers[i]=selected;
         if(culling&&!frustum.visible(o.bounds))continue;
         const auto span=o.levels[tierIndex(selected)];
         if(!span.count)continue;
-        ++state.visibleByTier[tierIndex(selected)];state.submitted+=span.count;
+        if(o.groundCover){++state.coverByTier[tierIndex(selected)];state.coverSubmitted+=span.count;}
+        else ++state.visibleByTier[tierIndex(selected)];
+        state.submitted+=span.count;
         if(!spans.empty()&&spans.back().first+spans.back().count==span.first)spans.back().count+=span.count;
         else spans.push_back(span);
     }

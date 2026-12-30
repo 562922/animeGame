@@ -54,5 +54,22 @@ int main(){
     assert(state.submitted==1090&&state.baseline==1090);
     vegetationSpans(objects,Frustum(c,960,600),c.eye,600,false,false,false,state,spans);
     assert(state.submitted==330&&state.baseline==330);
+    VegetationObject patch;patch.groundCover=true;patch.bounds.include({4,0,3});patch.bounds.include({8,.4f,7});
+    patch.levels={{{0,0},{0,18},{18,250}}};
+    const std::vector<VegetationObject> grass{patch};
+    assert(completeVegetation(grass,268));
+    patch.groundCover=false;assert(!completeVegetation({patch},268));
+    patch.groundCover=true;
+    assert(baselineTier(patch,true)==Tier::Distant);
+    assert(selectTier(patch,165,true,Tier::Low)==Tier::High);
+    assert(selectTier(patch,145,true,Tier::High)==Tier::High);
+    assert(selectTier(patch,145,true,Tier::Low)==Tier::Low);
+    assert(selectTier(patch,51,true,Tier::Low)==Tier::Distant);
+    assert(selectTier(patch,999,false,Tier::High)==Tier::Distant);
+    c.eye={6,1,4};c.right={1,0,0};c.forward={0,0,1};state.reset();
+    vegetationSpans(grass,Frustum(c,960,600),c.eye,600,true,true,false,state,spans);
+    assert(state.coverSubmitted==250&&state.coverByTier[2]==1&&state.baseline==0&&state.submitted==250);
+    vegetationSpans(grass,Frustum(c,960,600),c.eye,600,true,true,false,state,spans,false);
+    assert(state.coverSubmitted==0&&spans.empty());
     std::cout<<"Projected foliage LOD, hysteresis, visibility and range tests passed\n";
 }

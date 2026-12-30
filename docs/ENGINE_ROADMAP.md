@@ -424,3 +424,43 @@ touch 20.71 / 30.79. Timing is noisy, and a deferred sky may avoid
 shading overdraw on equipped GPUs, but no physical GPU 120 FPS minimum
 is established. Original ground cover, terrain and actor models still
 need substantial fidelity work.
+
+### Spatially bounded original meadow geometry
+
+High quality now adds 144 seeded ground-cover patches to the playable
+test field. Blades are actual opaque geometry: near tuft blades have a
+curved midpoint and tapered tip with root/tip color variation, while the
+middle tier retains the same tuft anchors with three single-triangle
+blades rather than five three-triangle blades. Each patch is capped at
+300 detailed / 60 simplified triangles and includes an empty distant
+tier. Stratified jitter, density variation and dry/green colors avoid a
+regular grid. Patch geometry is inset outside the central road and inside
+the existing area; no simulation, collision or lore changes. Blades use
+their original vertex palette, largely upward diffuse normals, no fabric
+texture or specular sample, receive world shadows but are not shadow
+casters. Existing sparse geometry remains for distant views.
+
+The vegetation LOD selector handles these independently, using 135/165
+pixel high exit/entry and 52/68 low exit/entry thresholds; medium/low
+presets skip dense patches. The GPU and SDL fallback share the selection;
+`--no-ground-cover` disables the new geometry while keeping tree LOD.
+Tests validate deterministic and finite nondegenerate blades, normalized
+normals, patch bounds, shared high/low anchors, tier ceilings, empty
+distant ranges, and display counts. Full high disabled vs previous
+capture is pixel-identical, enabled mean RGB absolute difference 0.54/255
+(12,198 pixels changed by over five levels). Orbit culling on/off captures
+are pixel-identical. The additional high scene submitted 6,363 grass
+vertices (32 low, 2 high patches) straight; 9,081 (43 low, 3 high) in
+orbit. This increased draw count from 18 to 50 straight and is still
+sparse, stylized vegetation, not a photoreal meadow. Runtime batching,
+streaming, wind and a dedicated cutout/instanced grass renderer are future
+work if measured useful.
+
+Linux Mesa llvmpipe CPU-only timings at 960 × 600: previous high straight
+116.96 / 160.91 ms median/p95; new ground cover disabled 86.09 / 109.85;
+new enabled 110.92 / 159.57. Rotated enabled 105.85 / 131.42;
+forced GLES2 high 103.39 / 131.66; forced GLES2 mixed medium/low touch
+52.52 / 92.39; SDL high 22.34 / 38.79 and touch 20.13 / 51.14.
+These are variable software measurements and confirm the high-tier
+geometry/draw cost is material, not a 120 FPS hardware result. Optimize
+draw batching and richer assets before increasing density further.
