@@ -52,8 +52,9 @@ from canon observations. Add reproducible combat math tests, deterministic
 simulation where practical, inventory/quest transactions and atomic local saves.
 Build the first major boss as a full vertical slice, then scale floor production
 with designer tooling, streaming, authored encounter patterns and unique original
-assets instead of duplicating a template. For unknown floor details, document
-the original interpretation. Never pretend a procedural map is official canon.
+assets instead of duplicating a template. Retain undocumented/candidate-only floor IDs without building them. Only
+expand documented floors after the visual gate. Never pretend a procedural
+map is official canon.
 
 ## Milestone 3: multiplayer
 
@@ -499,3 +500,40 @@ median/p95; new fallback 89.07 / 111.19; multi-draw enabled 82.02 /
 128.35. Forced GLES2 high 104.42 / 135.25, touch 51.71 / 95.74, SDL
 fallback touch 20.86 / 39.93. Full-frame timing is variable and no
 physical-GPU speed claim follows from these API call reductions.
+
+### Fitted, original actor silhouettes
+
+Replace the round torso, limb and animal placeholder volumes with continuous
+profile ring meshes. Each ring has independent transverse and sagittal
+radii and sagittal offset; smooth normals use the longitudinal derivative
+and angular tangent, generated seam UVs remain local, and collapsed end
+poles emit only one triangle per sector. Ten/six sectors for high/other
+presets keep the ring vertices indexed with fixed bounded scratch.
+The original adult humanoid now has narrower head/neck, fitted layered
+metal cuirass, belt, articulated limbs and boots; the original boar has
+a sloping shoulder ridge, tapered rump, wedge muzzle, curved tusks and
+cloven feet. These are procedurally modeled original assets, not copied
+characters, physical skinning, final textured meshes or photoreal art.
+Existing gait, combat, positions, health and tier selection are unchanged.
+
+Representative full actor scene sample at smoke frames 63 and 65 is
+7,554 high or 2,868 simplified triangles. A high run with one enemy
+defeated ends with 5,329 vertices and 17,400 indices. The smoke tests now
+validate nondegenerate indexed and expanded model faces as well as finite
+positions, normal lengths and ranges. Old placeholder versus updated
+high captures visibly show improved head/body proportions and distinct
+wild-boar muzzle, legs and tusks. High and GLES2 touch smoke and SDL
+touch fallback passed. Linux Mesa llvmpipe high smoke was 115.16 ms median
+and 151.55 ms p95; forced GLES2 mixed touch was 53.13/114.71 ms and SDL
+touch 30.61/56.27 ms, with other tests running concurrently. These are
+synchronized correctness diagnostics, not real hardware frame budgets.
+
+The existing smoke profiler calls glFinish before each swap, excludes
+cap delay and event polling, and changes preset during touch smoke. It
+cannot establish sustained 120 FPS or isolate GPU time. A dedicated
+warm fixed-route benchmark should measure ordinary frame cadence,
+separate CPU submission and optionally nonblocking disjoint timer
+queries, report p50/p95/p99 and share above 8.33 ms, and avoid readbacks
+during the measured interval. Physical target-device testing remains
+required. Future higher-quality work needs materially richer environment
+and actor materials, authored articulated meshes and animation.

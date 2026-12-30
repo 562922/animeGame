@@ -8,6 +8,7 @@
 #include <map>
 #include <type_traits>
 #include <memory>
+#include <initializer_list>
 #include "cardinal/vertical_slice.hpp"
 #include "cardinal/input.hpp"
 #include <algorithm>
@@ -250,11 +251,11 @@ struct RenderScratch {
     std::vector<SDL_Vertex> vertices;
     aincrad_render::IndexedMesh gpuDynamic;
     RenderScratch(){
-        dynamic.reserve(5000);gpuDynamic.vertices.reserve(5000);gpuDynamic.indices.reserve(16000);
+        dynamic.reserve(8500);gpuDynamic.vertices.reserve(8500);gpuDynamic.indices.reserve(25500);
         std::size_t maxVegetation=0;
         for(const auto& o:vegetation.objects)if(!o.groundCover)maxVegetation+=o.levels[o.backdrop?1:2].count;
-        projected.reserve((highTerrain.triangles.size()+maxVegetation+5000+8000)*2);
-        vertices.reserve((highTerrain.triangles.size()+maxVegetation+5000+8000)*6);
+        projected.reserve((highTerrain.triangles.size()+maxVegetation+8500+8000)*2);
+        vertices.reserve((highTerrain.triangles.size()+maxVegetation+8500+8000)*6);
     }
 };
 // A small original model library. Unit sphere samples are cached, and
@@ -351,6 +352,64 @@ public:
                 {sphere.samples[f[0]].uv,sphere.samples[f[1]].uv,sphere.samples[f[2]].uv},true});
         }
     }
+    // Profile rings form tapered, connected anatomical volumes rather than
+    // overlapping spheres. y is distance along the local axis; z is the
+    // center offset in the perpendicular sagittal plane. Endpoint poles
+    // are collapsed with one triangle per sector, seam UVs stay continuous.
+    struct Ring{float y,rx,rz,z;};
+    void profile(Vec3 center,Basis basis,Color color,Surface material,std::initializer_list<Ring> rings){
+        const unsigned sectors=detailed?10u:6u,stride=sectors+1;
+        const unsigned count=static_cast<unsigned>(rings.size());
+        if(count<3||count*stride>256)return;
+        const auto* rs=rings.begin();
+        std::array<Vec3,256> positions{},normals{};
+        std::array<std::array<float,2>,256> uvs{};
+        constexpr float pi=3.14159265359f;
+        for(unsigned i=0;i<count;i++){
+            const auto& r=rs[i];const auto& lo=rs[i?i-1:i];const auto& hi=rs[std::min(i+1,count-1)];
+            const float dy=hi.y-lo.y;
+            for(unsigned j=0;j<=sectors;j++){
+                const float a=2*pi*float(j%sectors)/sectors,co=std::cos(a),si=std::sin(a);
+                const unsigned k=i*stride+j;
+                positions[k]=point(center+transform(basis,{r.rx*co,r.y,r.z+r.rz*si}));
+                Vec3 n;
+                if(r.rx==0&&r.rz==0)n={0,i==0?-1.f:1.f,0};
+                else{
+                    const float dx=(hi.rx-lo.rx)*co/dy,dz=((hi.rz-lo.rz)*si+hi.z-lo.z)/dy;
+                    n=norm(Vec3{r.rz*co,-r.rz*co*dx-r.rx*si*dz,r.rx*si});
+                }
+                normals[k]=rotate(transform(basis,n));
+                uvs[k]={float(j)/sectors,(r.y-rs[0].y)/(rs[count-1].y-rs[0].y)};
+            }
+        }
+        std::size_t base=0;
+        if(indexed){
+            base=indexed->baseFor(count*stride);
+            const auto desc=aincrad_render::mapping(material);
+            for(unsigned k=0;k<count*stride;k++){
+                const auto p=positions[k],n=normals[k];const auto uv=uvs[k];
+                indexed->vertices.push_back({p.x,p.y,p.z,n.x,n.y,n.z,color.r/255.f,color.g/255.f,color.b/255.f,color.a/255.f,
+                    uv[0]*desc.repeats,uv[1]*desc.repeats,float(material),desc.roughness});
+            }
+        }
+        const auto face=[&](unsigned a,unsigned b,unsigned c){
+            if(indexed)indexed->face(base,{a,b,c});
+            else mesh->push_back({positions[a],positions[b],positions[c],color,material,true,
+                {normals[a],normals[b],normals[c]},{uvs[a],uvs[b],uvs[c]},true});
+        };
+        for(unsigned i=0;i+1<count;i++)for(unsigned j=0;j<sectors;j++){
+            const unsigned a=i*stride+j,b=a+1,d=a+stride,c=d+1;
+            if(rs[i].rx>0)face(a,b,c);
+            if(rs[i+1].rx>0)face(a,c,d);
+        }
+    }
+    void fittedLimb(Vec3 from,Vec3 to,float width,float depth,Color color,Surface material,float taper=.65f){
+        const float length=std::sqrt(dot(to-from,to-from));if(length<.001f)return;
+        profile(from,limbBasis(from,to),color,material,{{-.14f*length,0,0,0},
+            {.14f*length,width,depth,0},
+            {.58f*length,width*.90f,depth*.90f,0},{.94f*length,width*taper,depth*taper,0},
+            {1.10f*length,0,0,0}});
+    }
     void limb(Vec3 from,Vec3 to,float width,float depth,Color color,Surface material){
         const Vec3 d=to-from;
         const float length=std::sqrt(dot(d,d));
@@ -364,19 +423,6 @@ public:
             appendGpuTriangle(t,indexed->vertices);
             if(indexed->vertices.size()==base+3)indexed->face(base,{0,1,2});
         }else mesh->push_back(t);
-    }
-    void armor(float sign,float bob,Color color){
-        // Shaped cuirass over the cloth body; center ridge and scalloped
-        // lower edge are deliberately distinct from the spherical joints.
-        const float z=sign*.14f;
-        const std::array<Vec3,8> rim{{{-.24f,1.42f+bob,z},{0,1.50f+bob,z},{.24f,1.42f+bob,z},
-            {.27f,1.28f+bob,z},{.19f,1.04f+bob,z},{0,1.00f+bob,z},{-.19f,1.04f+bob,z},{-.27f,1.28f+bob,z}}};
-        const Vec3 center{0,1.26f+bob,sign*.245f};
-        for(unsigned i=0;i<rim.size();i++){
-            const auto a=rim[i],b=rim[(i+1)%rim.size()];
-            if(sign>0)flat(center,a,b,color,Surface::Steel);
-            else flat(center,b,a,color,Surface::Steel);
-        }
     }
     void sword(Vec3 hand,Vec3 direction){
         const Vec3 d=norm(direction),side=norm(cross(d,std::abs(d.y)<.85f?Vec3{0,1,0}:Vec3{0,0,1}));
@@ -399,84 +445,116 @@ public:
 template<class Mesh>
 void playerModel(Mesh& mesh,const VerticalSlice& game,const aincrad_render::ActorPose& pose,bool detailed){
     ModelBuilder m(mesh,game.position(),pose.heading,1.f,detailed);
-    const Color cloth=game.player().life==Life::Alive?Color{47,105,143,255}:Color{107,111,115,255};
-    const Color leather{56,53,49,255},steel{145,170,182,255},trim{192,150,74,255},skin{205,154,116,255};
+    const Color cloth=game.player().life==Life::Alive?Color{57,78,88,255}:Color{101,101,103,255};
+    const Color leather{65,49,36,255},steel{134,153,157,255},trim{158,119,67,255},skin{184,138,104,255};
+    const Color trousers{61,64,65,255},darkSteel{82,101,106,255};
     const float l=pose.step(),r=pose.step(3.14159265f),swing=pose.swing();
     const float bob=.025f*std::abs(l);
-    m.oval({0,.82f+bob,0},{.25f,.24f,.19f},cloth,Surface::Cloth);
-    m.oval({0,1.23f+bob,0},{.31f,.35f,.20f},cloth,Surface::Cloth,{},true);
-    m.armor(-1.f,bob,{100,130,146,255});
+    m.profile({0,bob,0},{},trousers,Surface::Cloth,{{.81f,0,0,0},{.88f,.185f,.13f,0},{.99f,.197f,.137f,0},{1.08f,.16f,.125f,0},{1.12f,0,0,0}});
+    m.profile({0,bob,0},{},cloth,Surface::Cloth,{{.96f,0,0,0},{1.01f,.174f,.12f,0},{1.13f,.177f,.127f,0},
+        {1.29f,.224f,.148f,.008f},{1.40f,.239f,.132f,0},{1.48f,.135f,.088f,0},{1.52f,0,0,0}});
+    // Fitted chest/back and overlapping lower armor bands, with a belt.
+    m.profile({0,bob,0},{},darkSteel,Surface::Steel,{{1.05f,0,0,0},{1.075f,.181f,.139f,0},
+        {1.18f,.198f,.143f,.004f},{1.32f,.242f,.165f,.012f},{1.41f,.225f,.147f,0},{1.47f,.14f,.100f,0},{1.49f,0,0,0}});
     if(detailed){
-        m.armor(1.f,bob,steel);
-        m.oval({0,.99f+bob,-.17f},{.25f,.07f,.06f},trim,Surface::Steel);
-    }
-    m.oval({0,.84f+bob,0},{.28f,.07f,.205f},leather,Surface::Leather);
-    m.oval({0,.84f+bob,-.20f},{.075f,.055f,.035f},trim,Surface::Steel);
-    if(detailed){
+        for(float y:{1.09f,1.17f})m.profile({0,bob,0},{},steel,Surface::Steel,{{y-.03f,0,0,0},
+            {y-.018f,.191f+(y-1.09f)*.22f,.146f,0},{y+.008f,.199f+(y-1.09f)*.22f,.153f,0},{y+.022f,0,0,0}});
+        // Two articulated, curved hip tassets; not a rigid skirt.
         for(float side:{-1.f,1.f}){
-            const Vec3 a{side*.025f,.80f+bob,-.205f},b{side*.23f,.80f+bob,-.18f};
-            const Vec3 c{side*.26f,.53f+bob,-.205f},d{side*.045f,.55f+bob,-.245f};
-            m.flat(a,b,c,cloth,Surface::Cloth);m.flat(a,c,d,cloth,Surface::Cloth);
+            const Vec3 top{side*.155f,1.00f+bob,.008f},bottom{side*.173f,.77f+bob,-.018f};
+            m.fittedLimb(top,bottom,.10f,.155f,cloth,Surface::Cloth,.80f);
         }
     }
-
-    m.oval({0,1.55f+bob,0},{.085f,.14f,.08f},skin,Surface::Skin);
-    m.oval({0,1.76f+bob,0},{.175f,.225f,.175f},skin,Surface::Skin,{},true);
-    // Original short swept hair and forehead band. No copied character model.
-    m.oval({0,1.88f+bob,-.026f},{.185f,.13f,.187f},{49,43,39,255},Surface::Leather,{},true);
+    m.profile({0,bob,0},{},leather,Surface::Leather,{{.981f,0,0,0},{.989f,.197f,.143f,0},{1.032f,.198f,.144f,0},{1.04f,0,0,0}});
+    m.oval({0,1.011f+bob,.148f},{.047f,.032f,.019f},trim,Surface::Steel);
+    // Adult head proportions with a jaw, cheek plane, narrower neck and
+    // a close-fitting hair silhouette. Original character design.
+    m.fittedLimb({0,1.43f+bob,0},{0,1.61f+bob,0},.068f,.070f,skin,Surface::Skin,.94f);
+    m.profile({0,bob,0},{},skin,Surface::Skin,{{1.552f,0,0,.025f},{1.58f,.074f,.077f,.024f},
+        {1.64f,.10f,.098f,.009f},{1.72f,.115f,.112f,0},{1.80f,.112f,.108f,-.004f},{1.865f,.080f,.077f,-.005f},{1.898f,0,0,0}});
+    m.profile({0,bob,0},{},{44,35,27,255},Surface::Leather,{{1.70f,0,0,-.067f},{1.73f,.108f,.068f,-.048f},
+        {1.80f,.123f,.114f,-.006f},{1.866f,.104f,.095f,-.008f},{1.909f,0,0,-.009f}});
     if(detailed){
-        m.oval({0,1.76f+bob,-.13f},{.161f,.17f,.065f},{58,48,40,255},Surface::Leather);
-        m.oval({0,1.75f+bob,.171f},{.044f,.055f,.027f},skin,Surface::Skin);
-        for(float x:{-.066f,.066f})m.oval({x,1.79f+bob,.158f},{.019f,.013f,.016f},{41,47,50,255},Surface::Flat);
+        m.oval({0,1.68f+bob,.112f},{.022f,.037f,.027f},skin,Surface::Skin);
+        for(float x:{-.052f,.052f}){
+            m.oval({x,1.724f+bob,.100f},{.023f,.010f,.012f},{63,50,42,255},Surface::Flat);
+            m.oval({x*2.14f,1.672f+bob,-.015f},{.016f,.037f,.024f},skin,Surface::Skin);
+        }
+        m.oval({0,1.617f+bob,.105f},{.030f,.008f,.010f},{128,78,65,255},Surface::Skin);
     }
     for(int i=0;i<2;i++){
         const float side=i==0?-1.f:1.f,step=i==0?l:r;
-        const Vec3 hip{side*.14f,.75f+bob,0},knee{side*.14f,.42f+std::max(0.f,step)*.065f,step*.155f};
-        const Vec3 foot{side*.14f,.12f+std::max(0.f,step)*.08f,step*.27f};
-        m.limb(hip,knee,.112f,.115f,{40,55,68,255},Surface::Cloth);
-        m.limb(knee,foot,.093f,.097f,leather,Surface::Leather);
-        m.oval(foot+Vec3{0,-.035f,.055f},{.105f,.088f,.17f},leather,Surface::Leather);
-        const Vec3 shoulder{side*.31f,1.39f+bob,0};
-        Vec3 elbow{side*.37f,1.12f+bob,-step*.13f},hand{side*.38f,.88f+bob,-step*.23f};
+        const Vec3 hip{side*.11f,.92f+bob,0},knee{side*.115f,.51f+std::max(0.f,step)*.06f,step*.155f+.025f};
+        const Vec3 foot{side*.115f,.115f+std::max(0.f,step)*.08f,step*.27f};
+        m.fittedLimb(hip,knee,.100f,.113f,trousers,Surface::Cloth,.73f);
+        m.fittedLimb(knee,foot,.078f,.085f,leather,Surface::Leather,.70f);
+        if(detailed)m.oval(knee+Vec3{0,0,.055f},{.082f,.071f,.064f},darkSteel,Surface::Steel);
+        m.profile(foot,{},leather,Surface::Leather,{{-.10f,0,0,.065f},{-.085f,.078f,.146f,.056f},
+            {-.02f,.087f,.149f,.056f},{.075f,.065f,.086f,.005f},{.12f,0,0,0}});
+        const Vec3 shoulder{side*.23f,1.40f+bob,0};
+        Vec3 elbow{side*.292f,1.12f+bob,-step*.13f},hand{side*.30f,.865f+bob,-step*.23f};
         Vec3 weaponDir{.12f,-.52f,.62f};
         if(i==1&&pose.attackAge<.36f){
             const float a=1.7f-3.0f*(pose.attackAge/.36f);
-            elbow={.42f,1.30f+bob,.15f+swing*.12f};
-            hand={.42f+.20f*std::sin(a),1.16f+bob+.16f*swing,.25f+.36f*swing};
+            elbow={.33f,1.30f+bob,.15f+swing*.12f};
+            hand={.37f+.20f*std::sin(a),1.16f+bob+.16f*swing,.25f+.36f*swing};
             weaponDir={std::sin(a),.15f,std::cos(a)};
         }
-        m.oval(shoulder,{.145f,.115f,.167f},steel,Surface::Steel);
-        m.limb(shoulder,elbow,.09f,.105f,cloth,Surface::Cloth);
-        m.limb(elbow,hand,.085f,.085f,leather,Surface::Leather);
-        if(detailed)m.oval((elbow+hand)*.5f,{.089f,.11f,.09f},steel,Surface::Steel,limbBasis(elbow,hand));
-        m.oval(hand,{.076f,.086f,.077f},leather,Surface::Leather);
+        m.fittedLimb(shoulder,elbow,.085f,.087f,cloth,Surface::Cloth,.66f);
+        m.fittedLimb(elbow,hand,.069f,.071f,leather,Surface::Leather,.64f);
+        m.oval(shoulder+Vec3{side*.035f,.016f,0},{.111f,.092f,.137f},steel,Surface::Steel);
+        if(detailed){
+            m.fittedLimb(shoulder+(elbow-shoulder)*.2f,shoulder+(elbow-shoulder)*.53f,.092f,.097f,darkSteel,Surface::Steel,.91f);
+            m.fittedLimb(elbow+(hand-elbow)*.16f,elbow+(hand-elbow)*.79f,.072f,.076f,steel,Surface::Steel,.78f);
+        }
+        m.oval(hand,{.048f,.074f,.053f},leather,Surface::Leather,limbBasis(elbow,hand));
         if(i==1)m.sword(hand,weaponDir);
     }
 }
 template<class Mesh>
 void boarModel(Mesh& mesh,const EnemyState& enemy,const aincrad_render::ActorPose& pose,bool detailed){
     const float scale=enemy.maxHp>40?1.32f:1.f;
-    const Color fur=enemy.maxHp>40?Color{133,72,58,255}:Color{111,78,54,255};
-    const Color dark{66,48,38,255},snout{157,108,85,255},ivory{232,219,181,255};
+    const Color fur=enemy.maxHp>40?Color{111,72,59,255}:Color{85,72,57,255};
+    const Color dark{45,39,33,255},snout{113,89,77,255},ivory{218,202,161,255};
     ModelBuilder m(mesh,enemy.position,pose.heading,scale,detailed);
     const float bob=.022f*std::abs(pose.step());
-    m.oval({0,.59f+bob,-.12f},{.45f,.43f,.70f},fur,Surface::Leather,{},true);
-    m.oval({0,.70f+bob,.46f},{.39f,.42f,.37f},shade(fur,.87f),Surface::Leather,{},true);
-    m.oval({0,.49f+bob,.83f},{.235f,.22f,.36f},snout,Surface::Leather);
-    m.oval({0,.48f+bob,1.13f},{.195f,.125f,.09f},dark,Surface::Leather);
-    if(detailed){
-        m.oval({0,.96f+bob,-.04f},{.17f,.12f,.47f},dark,Surface::Leather);
-        for(float side:{-.32f,.32f})m.oval({side,.72f+bob,.70f},{.036f,.034f,.036f},{27,23,22,255},Surface::Flat);
-        for(float side:{-.24f,.24f})m.limb({side,.88f+bob,.38f},{side*1.32f,1.18f+bob,.31f},.085f,.061f,dark,Surface::Leather);
-        for(float side:{-.22f,.22f})m.limb({side,.35f+bob,.95f},{side*.99f,.52f+bob,1.21f},.047f,.043f,ivory,Surface::Flat);
+    // A continuous longitudinal body: narrow rump, high shoulder ridge,
+    // wedge-shaped head, pronounced jowls, and broad flat snout.
+    const Basis forward{{1,0,0},{0,0,1},{0,-1,0}};
+    m.profile({0,.60f+bob,0},forward,fur,Surface::Leather,{{-.83f,0,0,.05f},{-.74f,.24f,.26f,.04f},
+        {-.49f,.33f,.34f,.02f},{-.10f,.36f,.36f,-.01f},{.29f,.39f,.43f,-.065f},
+        {.52f,.32f,.39f,-.025f},{.64f,.24f,.28f,.055f},{.75f,0,0,.09f}});
+    m.profile({0,.62f+bob,0},forward,shade(fur,.91f),Surface::Leather,{{.33f,0,0,-.09f},{.48f,.27f,.30f,-.02f},
+        {.65f,.265f,.282f,.01f},{.82f,.185f,.212f,.08f},{1.02f,.128f,.133f,.14f},
+        {1.15f,.134f,.107f,.16f},{1.18f,0,0,.16f}});
+    m.oval({0,.46f+bob,1.15f},{.145f,.103f,.045f},snout,Surface::Leather);
+    for(float side:{-1.f,1.f}){
+        if(detailed){
+            m.oval({side*.063f,.485f+bob,1.186f},{.029f,.020f,.009f},dark,Surface::Flat);
+            m.oval({side*.238f,.757f+bob,.715f},{.026f,.022f,.029f},{31,24,18,255},Surface::Flat);
+            // Flattened pointed ears and two-segment curved tusks.
+            m.fittedLimb({side*.21f,.85f+bob,.49f},{side*.345f,1.08f+bob,.38f},.084f,.035f,dark,Surface::Leather,.36f);
+            const Vec3 root{side*.155f,.43f+bob,.91f},bend{side*.218f,.37f+bob,1.025f},tip{side*.234f,.53f+bob,1.12f};
+            m.fittedLimb(root,bend,.043f,.040f,ivory,Surface::Flat,.83f);
+            m.fittedLimb(bend,tip,.032f,.030f,ivory,Surface::Flat,.12f);
+        }
+    }
+    if(detailed)for(int i=0;i<10;i++){
+        const float z=-.43f+.087f*i,y=.94f+bob+.16f*float(i)/10.f;
+        const float height=.045f+.035f*float((i*37)%7)/6.f;
+        const Vec3 a{-.033f,y,z},b{.033f,y,z},tip{.009f*float(i%3-1),y+height,z-.09f};
+        m.flat(a,b,tip,dark,Surface::Flat);
     }
     for(int i=0;i<4;i++){
         const float side=i%2==0?-1.f:1.f,front=i<2?1.f:-1.f;
         const float step=pose.step(i==0||i==3?0.f:3.14159265f);
-        const Vec3 shoulder{side*.30f,.48f+bob,front*.39f},foot{side*.30f,.11f+std::max(0.f,step)*.055f,front*.39f+step*.21f};
-        m.limb(shoulder,foot,.10f,.115f,shade(fur,.72f),Surface::Leather);
-        m.oval(foot,{.106f,.09f,.13f},dark,Surface::Leather);
+        const Vec3 shoulder{side*.255f,.51f+bob,front*.39f},knee{side*.27f,.30f+bob,front*.38f+step*.09f-front*.055f};
+        const Vec3 foot{side*.27f,.09f+std::max(0.f,step)*.055f,front*.39f+step*.21f};
+        m.fittedLimb(shoulder,knee,.109f,.133f,fur,Surface::Leather,.55f);
+        m.fittedLimb(knee,foot,.061f,.071f,shade(fur,.70f),Surface::Leather,.72f);
+        for(float toe:{-.028f,.028f})m.oval(foot+Vec3{toe,-.020f,.016f},{.034f,.068f,.090f},dark,Surface::Leather);
     }
+    m.fittedLimb({0,.67f+bob,-.75f},{0,.53f+bob,-.95f},.043f,.040f,dark,Surface::Leather,.34f);
 }
 template<class Mesh>
 void makeDynamicWorld(const VerticalSlice& game,const aincrad_render::ScenePose& pose,Mesh& world,bool detailed,
@@ -502,11 +580,13 @@ void makeDynamicWorld(const VerticalSlice& game,const aincrad_render::ScenePose&
     actor([&](){playerModel(world,game,pose.player,detailed);});
 }
 bool validModelMesh(const std::vector<Triangle>& mesh){
-    if(mesh.empty()||mesh.size()>6500)return false;
+    if(mesh.empty()||mesh.size()>8500)return false;
     unsigned smoothFaces=0;
     for(const auto& t:mesh){
         for(const auto& p:{t.a,t.b,t.c})if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))return false;
         if(t.smooth){
+            const Vec3 area=cross(t.b-t.a,t.c-t.a);
+            if(!std::isfinite(dot(area,area))||dot(area,area)<1e-14f)return false;
             ++smoothFaces;
             for(auto n:t.smoothNormals)if(!std::isfinite(dot(n,n))||std::abs(dot(n,n)-1.f)>.002f)return false;
             for(auto uv:t.localUv)if(uv[0]<0||uv[0]>1||uv[1]<0||uv[1]>1)return false;
@@ -515,11 +595,16 @@ bool validModelMesh(const std::vector<Triangle>& mesh){
     return smoothFaces>100;
 }
 bool validModelMesh(const aincrad_render::IndexedMesh& mesh){
-    if(!mesh.valid()||mesh.indices.size()>6500*3||mesh.vertices.size()>=mesh.indices.size())return false;
+    if(!mesh.valid()||mesh.indices.size()>8500*3||mesh.vertices.size()>=mesh.indices.size())return false;
     for(const auto& v:mesh.vertices){
         const float n=v.nx*v.nx+v.ny*v.ny+v.nz*v.nz;
         if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z)||
            !std::isfinite(n)||std::abs(n-1.f)>.002f||!std::isfinite(v.u)||!std::isfinite(v.v))return false;
+    }
+    for(std::size_t i=0;i<mesh.indices.size();i+=3){
+        const auto& a=mesh.vertices[mesh.indices[i]],&b=mesh.vertices[mesh.indices[i+1]],&c=mesh.vertices[mesh.indices[i+2]];
+        const Vec3 area=cross({b.x-a.x,b.y-a.y,b.z-a.z},{c.x-a.x,c.y-a.y,c.z-a.z});
+        if(!std::isfinite(dot(area,area))||dot(area,area)<1e-14f)return false;
     }
     return true;
 }
@@ -1014,8 +1099,8 @@ int main(int argc,char** argv){
         if(gpu)gpu->begin(width,height);
         app.draw(r,gpu.get(),width,height);
         if(gpu)gpu->flush();
-        if(smoke&&app.game&&(frame==63||frame==65))modelTest=modelTest&&(gpu?validModelMesh(app.renderScratch.gpuDynamic):validModelMesh(app.renderScratch.dynamic))
-            &&aincrad_render::completeRanges(app.renderScratch.actorRanges,gpu?app.renderScratch.gpuDynamic.indices.size():app.renderScratch.dynamic.size());
+        if(smoke&&app.game&&(frame==63||frame==65)){std::cout<<"Actor sample triangles="<<(gpu?app.renderScratch.gpuDynamic.indices.size()/3:app.renderScratch.dynamic.size())<<"\n";modelTest=modelTest&&(gpu?validModelMesh(app.renderScratch.gpuDynamic):validModelMesh(app.renderScratch.dynamic))
+            &&aincrad_render::completeRanges(app.renderScratch.actorRanges,gpu?app.renderScratch.gpuDynamic.indices.size():app.renderScratch.dynamic.size());}
         if(smoke&&gpu&&app.game&&(frame==63||frame==65)){
             const int expected=app.shadows&&app.settings.renderScale>70?(app.settings.renderScale==100?2:1):0;
             shadowTierTest=shadowTierTest&&gpu->activeShadowQuality()==expected;
