@@ -1,0 +1,192 @@
+#pragma once
+#include "organic_flora.hpp"
+#include "landscape.hpp"
+#include "scanned_rock.hpp"
+
+namespace aincrad_render::distant_forest {
+// Original low-cost woodland silhouettes, not canonical map content.
+// All instances are scenery beyond the playable area and noncasting.
+inline constexpr std::size_t maxPlacements=160;
+inline constexpr unsigned templateCount=6;
+inline constexpr std::array<std::size_t,templateCount> faceBudget{84,150,210,60,110,150};
+struct Vertex {float x,y,z,nx,ny,nz,u,v;std::uint8_t r,g,b,kind;};
+static_assert(sizeof(Vertex)==36,"Packed forest template vertex");
+using flora::Point;using flora::Rgb;using flora::Face;
+using flora::pi;using flora::random;using flora::unit;using flora::dot;using flora::cross;using flora::tint;
+using Instance=scanned_rock::Instance;
+struct Templates {
+    std::array<std::vector<Vertex>,templateCount> meshes;
+    std::array<Bounds,2> bounds;
+};
+inline std::vector<Face> broadleaf(std::uint32_t seed,unsigned tier){
+    const bool near=tier==2,ultra=tier==0;
+    std::vector<Face> faces;faces.reserve(210);
+    const float a=2*pi*random(seed),h=.94f+.12f*random(seed+1);
+    const Point lean{.35f*std::cos(a),0,.35f*std::sin(a)};
+    const Point fork=lean+Point{0,2.4f*h,0},tip=lean*1.35f+Point{0,4.15f*h,0};
+    const Rgb bark{91,68,43},leaves=tint({64,102,42},.9f+.18f*random(seed+3));
+    flora::smoothTube(faces,{0,0,0},fork,.27f,.15f,near?5:3,bark,seed+7);
+    flora::smoothTube(faces,fork,tip,.15f,.045f,near?5:3,bark,seed+8);
+    const int sides=near?7:5,rings=ultra?2:3;
+    flora::organicLobe(faces,tip+Point{0,.21f,0},{1.3f,1.14f*h,1.22f},leaves,seed+9,sides,rings);
+    for(unsigned i=0;i<4;i++){
+        const auto k=seed+i*199u+23;
+        const float ang=a+pi*.5f*i+.25f*(random(k)-.5f);
+        const Point dir{std::cos(ang),0,std::sin(ang)};
+        const Point end=fork+dir*(1.22f+.48f*random(k+2))+Point{0,.54f+.79f*random(k+3),0};
+        if(!ultra||i%2==0)flora::smoothTube(faces,fork-Point{0,.28f,0},end,.105f,.033f,near?4:3,bark,k+4);
+        flora::organicLobe(faces,end+Point{0,.28f,0},{1.01f+.19f*random(k+5),.87f*h,1.09f},
+            tint(leaves,.87f+.25f*random(k+6)),k+7,sides,rings);
+    }
+    return faces;
+}
+// Tapering evergreen tiers with uneven radial skirts. Each level keeps
+// its apex, footprint and angular phase between geometrical detail levels.
+inline void coniferTier(std::vector<Face>& out,Point base,float radius,float height,
+                        Rgb baseColor,std::uint32_t seed,unsigned tier){
+    const bool ultra=tier==0;const int sides=tier==2?8:tier==1?6:5;
+    const float spin=2*pi*random(seed);
+    const auto point=[&](int row,int i){
+        const float a=spin+2*pi*float(i%sides)/sides;
+        const float noise=.88f+.22f*random(seed+unsigned(i%sides)*93u);
+        const float y=row==0?.10f*(random(seed+unsigned(i%sides)*71u+4)-.5f):.38f*height;
+        const float k=row==0?radius:radius*.58f;
+        return base+Point{std::cos(a)*k*noise,y,std::sin(a)*k*noise};
+    };
+    const Point apex=base+Point{.07f*radius,height,.04f*radius};
+    const Point center=base+Point{0,-.04f*radius,0};
+    const auto add=[&](Point a,Point b,Point c,Point outward,Rgb rgb,std::array<float,2> ua,std::array<float,2> ub,std::array<float,2> uc){
+        if(dot(cross(c-a,b-a),outward)<0){std::swap(b,c);std::swap(ub,uc);}
+        const auto n=unit(cross(c-a,b-a));
+        const auto smoothN=[&](Point p){
+            const auto r=p-base;
+            const auto radial=unit(Point{r.x,.55f*radius,r.z});
+            return outward.y<0?n:unit(n*.55f+radial*.45f);
+        };
+        out.push_back({{a,b,c},rgb,Surface::Canopy,false,true,{smoothN(a),smoothN(b),smoothN(c)},{ua,ub,uc}});
+    };
+    for(int i=0;i<sides;i++){
+        const auto a=point(0,i),b=point(0,i+1);
+        const auto p=(a+b)*.5f-base;
+        const Point outward{p.x,.15f,p.z};
+        const float u=float(i)/sides,v=float(i+1)/sides;
+        const auto c=tint(baseColor,.89f+.22f*random(seed+64u+unsigned(i)*19u));
+        add(center,a,b,{0,-1,0},tint(c,.73f),{.5f,.1f},{u,0},{v,0});
+        if(!ultra){
+            const auto d=point(1,i),e=point(1,i+1);
+            add(a,b,e,outward,c,{u,0},{v,0},{v,.45f});
+            add(a,e,d,outward,c,{u,0},{v,.45f},{u,.45f});
+            add(d,e,apex,outward,tint(c,1.08f),{u,.45f},{v,.45f},{(u+v)*.5f,1});
+        }else add(a,b,apex,outward,c,{u,0},{v,0},{(u+v)*.5f,1});
+    }
+}
+inline std::vector<Face> conifer(std::uint32_t seed,unsigned tier){
+    std::vector<Face> faces;faces.reserve(150);
+    const float h=.94f+.12f*random(seed+1),w=.87f+.20f*random(seed+2);
+    const Rgb bark{84,64,43},green=tint({48,88,50},.94f+.14f*random(seed+5));
+    flora::smoothTube(faces,{0,0,0},{.07f,5.15f*h,.04f},.21f,.025f,tier==2?5:3,bark,seed+11);
+    for(unsigned i=0;i<4;i++){
+        const float y=(1.2f+1.01f*i)*h;
+        const float radius=(1.65f-.28f*i)*w;
+        coniferTier(faces,{.02f*i,y,.012f*i},radius,(2.0f-.13f*i)*h,
+                    tint(green,.91f+.065f*i),seed+i*137u+81,tier);
+    }
+    return faces;
+}
+inline Templates makeTemplates(){
+    Templates t;
+    for(unsigned i=0;i<t.meshes.size();i++){
+        const unsigned tier=i%3;
+        const auto faces=i<3?broadleaf(4137,tier):conifer(7139,tier);
+        auto& mesh=t.meshes[i];mesh.reserve(faces.size()*3);
+        for(const auto& face:faces){
+            const auto n=unit(cross(face.points[2]-face.points[0],face.points[1]-face.points[0]));
+            const auto m=mapping(face.surface);
+            for(unsigned k=0;k<3;k++){
+                const auto p=face.points[k],normal=face.smooth?face.normals[k]:n;
+                const auto uv=face.uv[k];
+                mesh.push_back({p.x,p.y,p.z,normal.x,normal.y,normal.z,uv[0]*m.repeats,uv[1]*m.repeats,
+                    face.color[0],face.color[1],face.color[2],std::uint8_t(face.surface==Surface::Bark?0:255)});
+                t.bounds[i/3].include({p.x,p.y,p.z});
+            }
+        }
+    }
+    return t;
+}
+inline bool validTemplates(const Templates& t){
+    for(unsigned i=0;i<templateCount;i++){
+        const auto& mesh=t.meshes[i];if(mesh.empty()||mesh.size()%3||mesh.size()/3>faceBudget[i]||!t.bounds[i/3].valid())return false;
+        bool bark=false,canopy=false;
+        for(const auto& v:mesh){
+            const float n=v.nx*v.nx+v.ny*v.ny+v.nz*v.nz;
+            if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z)||
+                std::abs(v.x)>4||std::abs(v.z)>4||v.y<-.15f||v.y>8||
+                !std::isfinite(n)||std::abs(n-1)>.003f||!std::isfinite(v.u)||!std::isfinite(v.v)||(v.kind!=0&&v.kind!=255))return false;
+            bark|=v.kind==0;canopy|=v.kind==255;
+        }
+        if(!bark||!canopy)return false;
+        for(std::size_t j=0;j<mesh.size();j+=3){
+            const auto& a=mesh[j];const auto& b=mesh[j+1];const auto& c=mesh[j+2];
+            const auto n=cross({b.x-a.x,b.y-a.y,b.z-a.z},{c.x-a.x,c.y-a.y,c.z-a.z});
+            if(dot(n,n)<1e-12f)return false;
+        }
+    }
+    return true;
+}
+struct Placement {Instance instance;Bounds bounds;unsigned variant;};
+inline Placement place(const Templates& t,Instance instance,unsigned variant){
+    Placement p{instance,{},variant};
+    const auto& b=t.bounds[variant];
+    for(float x:{b.lo.x,b.hi.x})for(float y:{b.lo.y,b.hi.y})for(float z:{b.lo.z,b.hi.z})
+        p.bounds.include(scanned_rock::transform(instance,{x,y,z}));
+    return p;
+}
+inline std::vector<Placement> placements(const Templates& t){
+    struct Candidate{Placement placement;float priority;unsigned seed;};
+    std::vector<Candidate> candidates;
+    for(int ix=-111;ix<=111;ix+=6)for(int iz=-111;iz<=111;iz+=6){
+        const auto seed=hash(std::uint32_t(ix)*0x9e3779b9u^std::uint32_t(iz)*0x85ebca77u^9169u);
+        const float x=ix+3.2f*(random(seed+31)-.5f),z=iz+3.2f*(random(seed+337)-.5f);
+        const float distance=std::max(std::abs(x),std::abs(z));
+        if(distance<43||distance>112)continue;
+        const float cover=landscape::smooth((landscape::valueNoise(x*.047f,z*.047f,337)-.22f)/.66f);
+        const auto n=landscape::normal(x,z);if(n.y<.76f)continue;
+        const float density=.16f+.52f*cover;
+        const float chance=random(seed+791);
+        if(chance>density)continue;
+        const unsigned type=random(seed+819)<.31f+.20f*landscape::smooth((distance-52)/56)?1:0;
+        const float scale=.83f+.77f*random(seed+9);
+        const float a=2*pi*random(seed+501);
+        const auto p=place(t,{x,landscape::ground(x,z)-.065f,z,scale,std::cos(a),std::sin(a)},type);
+        // Prioritize clustered coverage, particularly the visible nearer
+        // distant band, without traversal-order bias at the hard cap.
+        candidates.push_back({p,chance/density+.65f*(distance-43)/69,seed});
+    }
+    std::sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b){
+        return a.priority==b.priority?a.seed<b.seed:a.priority<b.priority;
+    });
+    if(candidates.size()>maxPlacements)candidates.resize(maxPlacements);
+    std::vector<Placement> out;out.reserve(candidates.size());
+    for(const auto& c:candidates)out.push_back(c.placement);
+    return out;
+}
+struct Selection {
+    std::vector<unsigned char> tier;
+    std::array<std::vector<Instance>,templateCount> visible;
+    void reset(std::size_t n){tier.assign(n,0);for(auto& v:visible){v.clear();v.reserve(n);}}
+};
+inline void select(const std::vector<Placement>& trees,const Frustum& f,CullPoint eye,int height,
+                   bool culling,bool lod,bool detailed,Selection& state,bool full=false){
+    if(state.tier.size()!=trees.size())state.reset(trees.size());
+    for(auto& v:state.visible)v.clear();
+    for(std::size_t i=0;i<trees.size();i++){
+        const auto& tree=trees[i];
+        const float pixels=projectedExtent(tree.bounds,eye,height);
+        const auto previous=state.tier[i];
+        if(!lod)state.tier[i]=detailed?2:1;
+        else if(detailed&&pixels>=(previous==2?(full?48.f:62.f):(full?64.f:84.f)))state.tier[i]=2;
+        else state.tier[i]=full||pixels>=(previous>=1?32.f:42.f)?1:0;
+        if(!culling||f.visible(tree.bounds))state.visible[3*tree.variant+state.tier[i]].push_back(tree.instance);
+    }
+}
+} // namespace aincrad_render::distant_forest

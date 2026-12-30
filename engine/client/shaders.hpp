@@ -353,6 +353,57 @@ void main(){
     vDepth=z;
 }
 )GLSL";}
+// Lightweight opaque material for noncasting distant woodland. Keeps
+// ordinary world depth/fog and uses the existing bark/canopy samplers.
+inline std::string forestVertex(){return R"GLSL(
+attribute vec3 aPosition,aNormal;
+attribute vec4 aColor,aInstance;
+attribute vec2 aMaterial,aRotation;
+uniform mediump vec3 uEye,uRight,uUp,uForward;
+uniform mediump vec2 uProjection;
+varying mediump vec4 vColor;
+varying mediump vec2 vUv;
+varying mediump vec3 vNormal;
+varying mediump float vDepth;
+vec3 rotateY(vec3 p){return vec3(aRotation.x*p.x+aRotation.y*p.z,p.y,-aRotation.y*p.x+aRotation.x*p.z);}
+void main(){
+    vec3 p=aInstance.xyz+rotateY(aPosition)*aInstance.w;
+    vNormal=rotateY(aNormal);vColor=aColor;vUv=aMaterial;
+    vec3 d=p-uEye;
+    float z=dot(d,uForward);
+    const float n=.42,f=180.0;
+    gl_Position=vec4(dot(d,uRight)*uProjection.x,
+       dot(d,uUp)*uProjection.y-z*.04,
+       (f+n)/(f-n)*z-2.0*f*n/(f-n),z);
+    vDepth=z;
+}
+)GLSL";}
+inline std::string forestFragment(){return std::string(precision)+R"GLSL(
+uniform sampler2D uMaterials,uCanopy;
+uniform mediump int uAtmosphere;
+varying mediump vec4 vColor;
+varying mediump vec2 vUv;
+varying mediump vec3 vNormal;
+varying mediump float vDepth;
+void main(){
+    vec3 n=normalize(vNormal),L=normalize(vec3(-.42,.82,-.27));
+    vec3 surface=vColor.rgb;
+    if(vColor.a>.5){
+        float leaf=texture2D(uCanopy,vUv).r;
+        surface*=mix(vec3(.59,.64,.63),vec3(1.24,1.18,1.04),leaf);
+    }else{
+        float bark=texture2D(uMaterials,vUv).a;
+        surface*=clamp(1.0+(bark-.68)*1.3,.45,1.30);
+    }
+    float hemi=.5+.5*n.y,sun=max(dot(n,L),0.0);
+    vec3 ambient=mix(vec3(.23,.25,.27),vec3(.42,.53,.65),hemi);
+    vec3 rgb=surface*sqrt(ambient+sun*vec3(.94,.85,.64));
+    float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
+    vec3 horizon=vec3(.64,.76,.81);
+    if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
+    gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
+}
+)GLSL";}
 // A separate instanced photo-rock pipeline. Two material samplers and the
 // existing shadow sampler, never sampled by the ordinary world shader.
 inline std::string scannedRockVertex(){return std::string(R"GLSL(

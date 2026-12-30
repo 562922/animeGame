@@ -11,6 +11,7 @@
 #include "leaf_cards.hpp"
 #include "scanned_rock.hpp"
 #include "photo_fern.hpp"
+#include "distant_forest.hpp"
 #include "shaders.hpp"
 #include "gpu_timer.hpp"
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
@@ -136,6 +137,14 @@ class Gpu {
     LeafUniforms fernU{};
     bool fernReady{};
     std::size_t fernInstances{},fernTriangles{},fernDraws{},fernBytes{};
+    GLuint forestProgram{},forestTemplates[distant_forest::templateCount]{},forestStreams[distant_forest::templateCount]{};
+    GLsizei forestCounts[distant_forest::templateCount]{};
+    struct ForestUniforms{GLint eye,right,up,forward,projection,atmosphere;} forestU{};
+    std::vector<distant_forest::Placement> forestPlacements;
+    distant_forest::Selection forestSelection;
+    std::array<std::vector<distant_forest::Instance>,distant_forest::templateCount> forestUploaded;
+    bool forestReady{},fullForestLod{};
+    std::size_t forestInstances{},forestTriangles{},forestDraws{},forestBytes{};
     std::size_t leafVertices{},leafDraws{};
     bool leafReady{},leafPhotoReady{};
     GLuint grassProgram{},grassTufts[2]{},grassStream[2]{};
@@ -344,6 +353,47 @@ class Gpu {
             fernInstances+=list.size();fernTriangles+=list.size()*std::size_t(fernCounts[tier])/3;++fernDraws;
         }
         gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);gl.UseProgram(program);
+    }
+    void releaseForest(){
+        if(gl.DeleteBuffers){gl.DeleteBuffers(distant_forest::templateCount,forestTemplates);gl.DeleteBuffers(distant_forest::templateCount,forestStreams);}
+        if(forestProgram&&gl.DeleteProgram)gl.DeleteProgram(forestProgram);
+        for(unsigned i=0;i<distant_forest::templateCount;i++){forestTemplates[i]=forestStreams[i]=0;forestUploaded[i].clear();}
+        forestProgram=0;forestReady=false;forestPlacements.clear();forestSelection={};
+    }
+    template<class Camera>
+    void drawForest(const Camera& cam,const Frustum& f,int sceneHeight,bool culling,bool lod,bool detailed,bool atmosphere){
+        using V=distant_forest::Vertex;using I=distant_forest::Instance;
+        distant_forest::select(forestPlacements,f,cullPoint(cam.eye),sceneHeight,culling,lod,detailed,forestSelection,fullForestLod);
+        gl.UseProgram(forestProgram);
+        gl.Uniform3f(forestU.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(forestU.right,cam.right.x,cam.right.y,cam.right.z);
+        gl.Uniform3f(forestU.up,cam.up.x,cam.up.y,cam.up.z);gl.Uniform3f(forestU.forward,cam.forward.x,cam.forward.y,cam.forward.z);
+        gl.Uniform2f(forestU.projection,1.72f*screenH/screenW,1.72f);
+        gl.Uniform1i(forestU.atmosphere,atmosphere?1:0);
+        gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
+        gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,canopyTexture);
+        gl.ActiveTexture(GL_TEXTURE0);
+        for(unsigned tier=0;tier<distant_forest::templateCount;tier++){
+            const auto& list=forestSelection.visible[tier];if(list.empty())continue;
+            attributes(63);
+            gl.BindBuffer(GL_ARRAY_BUFFER,forestTemplates[tier]);
+            gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(V),nullptr);
+            gl.VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(V),reinterpret_cast<void*>(offsetof(V,nx)));
+            gl.VertexAttribPointer(2,4,GL_UNSIGNED_BYTE,GL_TRUE,sizeof(V),reinterpret_cast<void*>(offsetof(V,r)));
+            gl.VertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,sizeof(V),reinterpret_cast<void*>(offsetof(V,u)));
+            gl.BindBuffer(GL_ARRAY_BUFFER,forestStreams[tier]);
+            auto& prior=forestUploaded[tier];
+            if(prior.size()!=list.size()||std::memcmp(prior.data(),list.data(),list.size()*sizeof(I))!=0){
+                gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(list.size()*sizeof(I)),list.data(),GL_STREAM_DRAW);
+                prior=list;forestBytes+=list.size()*sizeof(I);
+            }
+            gl.VertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,sizeof(I),nullptr);
+            gl.VertexAttribPointer(5,2,GL_FLOAT,GL_FALSE,sizeof(I),reinterpret_cast<void*>(offsetof(I,cosine)));
+            gl.Divisor(4,1);gl.Divisor(5,1);
+            gl.DrawInstanced(GL_TRIANGLES,0,forestCounts[tier],GLsizei(list.size()));
+            gl.Divisor(4,0);gl.Divisor(5,0);attributes(15);
+            forestInstances+=list.size();forestTriangles+=list.size()*std::size_t(forestCounts[tier])/3;++forestDraws;
+        }
+        gl.UseProgram(program);
     }
     void releaseAiry(){
         if(airyTreeMesh&&gl.DeleteBuffers)gl.DeleteBuffers(1,&airyTreeMesh);
@@ -635,7 +685,7 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        timer.release();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseStaticShadow();
+        timer.release();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseForest();releaseStaticShadow();
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
@@ -873,8 +923,37 @@ public:
         }
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
     }
+    void initForest(bool fullLod=false){
+        fullForestLod=fullLod;
+        if(!gl.DrawInstanced||!gl.Divisor)return;
+        try{
+            auto t=distant_forest::makeTemplates();
+            if(!distant_forest::validTemplates(t))throw std::runtime_error("Invalid forest templates");
+            forestPlacements=distant_forest::placements(t);
+            if(forestPlacements.empty())throw std::runtime_error("No forest placements");
+            forestSelection.reset(forestPlacements.size());
+            for(auto& v:forestUploaded)v.reserve(forestPlacements.size());
+            forestProgram=link(shaders::forestVertex(),shaders::forestFragment());gl.UseProgram(forestProgram);
+            const auto loc=[&](const char* name){return gl.GetUniformLocation(forestProgram,name);};
+            forestU={loc("uEye"),loc("uRight"),loc("uUp"),loc("uForward"),loc("uProjection"),loc("uAtmosphere")};
+            gl.Uniform1i(loc("uMaterials"),1);gl.Uniform1i(loc("uCanopy"),5);
+            gl.GenBuffers(distant_forest::templateCount,forestTemplates);gl.GenBuffers(distant_forest::templateCount,forestStreams);
+            for(unsigned i=0;i<distant_forest::templateCount;i++){
+                const auto& mesh=t.meshes[i];forestCounts[i]=GLsizei(mesh.size());
+                gl.BindBuffer(GL_ARRAY_BUFFER,forestTemplates[i]);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh.size()*sizeof(mesh[0])),mesh.data(),GL_STATIC_DRAW);
+                if(!forestTemplates[i]||!forestStreams[i])throw std::runtime_error("Forest GPU buffers failed");
+            }
+            if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Forest GPU allocation failed");
+            forestReady=true;
+            std::cout<<"Distant woodland "<<forestPlacements.size()<<" placements, six shared meshes\n";
+        }catch(const std::exception& e){
+            std::cerr<<"Optional distant forest fallback: "<<e.what()<<"\n";releaseForest();
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        }
+        gl.ActiveTexture(GL_TEXTURE0);gl.UseProgram(program);
+    }
     void begin(int w,int h){
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;forestInstances=forestTriangles=forestDraws=forestBytes=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -959,6 +1038,7 @@ public:
             vegetation.coverSubmitted=coverOnlySelection.coverSubmitted;vegetation.coverByTier=coverOnlySelection.coverByTier;
             bind(treeMesh);staticApiDraws+=drawSpans(visible,false,multi);
         }
+        if(detailed&&forestReady)drawForest(cam,frustum,sceneHeight,culling,lod,detailed,atmosphere);
         bind(stream);
         submittedActors=0;drawsActors=0;actorApiDraws=0;
         if(!indices.empty()&&!actorRanges.empty()&&completeRanges(actorRanges,indices.size())){
@@ -991,6 +1071,12 @@ public:
     bool photoLeafAvailable()const{return leafPhotoReady;}
     bool airyCanopyAvailable()const{return airyReady;}
     bool airyCanopyActive()const{return activeAiry;}
+    bool distantForestAvailable()const{return forestReady;}
+    bool fullDistantForestLod()const{return fullForestLod;}
+    std::size_t distantForestInstances()const{return forestInstances;}
+    std::size_t distantForestTriangles()const{return forestTriangles;}
+    std::size_t distantForestDraws()const{return forestDraws;}
+    std::size_t distantForestBytes()const{return forestBytes;}
     bool photoFernAvailable()const{return fernReady;}
     std::size_t photoFernInstances()const{return fernInstances;}
     std::size_t photoFernTriangles()const{return fernTriangles;}
@@ -1111,6 +1197,41 @@ public:
         const bool clean=check();
         std::cout<<"Scanned rock test left/right/relief="<<left<<"/"<<right<<"/"<<changed<<"; cached equal="<<(images[0]==images[1])<<"; reused bytes="<<reusedBytes<<"; clean="<<clean<<"\n";
         return left>60&&right>60&&changed>40&&images[0]==images[1]&&reusedBytes==0&&clean;
+    }
+    bool distantForestSmoke(){
+        if(!forestReady)return false;
+        begin(192,192);if(!scaledTarget(192,192))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,192,192);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        struct Camera{CullPoint eye{0,0,0},right{1,0,0},up{0,1,0},forward{0,0,1};};
+        const Camera cam;const Frustum frustum(cam,192,192);
+        auto saved=std::move(forestPlacements);
+        const auto t=distant_forest::makeTemplates();
+        forestPlacements={distant_forest::place(t,{-1.9f,-1.7f,8,.60f,1,0},0),
+                          distant_forest::place(t,{1.9f,-1.7f,8,.60f,0,1},1)};
+        forestSelection.reset(2);
+        const bool savedFull=fullForestLod;fullForestLod=false;
+        std::array<unsigned char,192*192*4> images[4]{};
+        std::size_t reused=0;
+        for(unsigned i=0;i<4;i++){
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            const auto before=forestBytes;
+            drawForest(cam,frustum,i==3?32:192,false,i==3,i!=2,false);
+            if(i==1)reused=forestBytes-before;
+            gl.ReadPixels(0,0,192,192,GL_RGBA,GL_UNSIGNED_BYTE,images[i].data());
+        }
+        unsigned left=0,right=0,low=0,ultra=0;
+        for(unsigned y=0;y<192;y++)for(unsigned x=0;x<192;x++){
+            const auto i=(y*192+x)*4;
+            if(images[0][i+1]>20&&images[0][i+1]>images[0][i]){if(x<96)++left;else ++right;}
+            if(images[2][i+1]>20&&images[2][i+1]>images[2][i])++low;
+            if(images[3][i+1]>20&&images[3][i+1]>images[3][i])++ultra;
+        }
+        forestPlacements=std::move(saved);forestSelection.reset(forestPlacements.size());fullForestLod=savedFull;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
+        const bool clean=check();
+        std::cout<<"Forest test left/right/mid/ultra="<<left<<"/"<<right<<"/"<<low<<"/"<<ultra<<"; cached equal="<<(images[0]==images[1])<<"; reused bytes="<<reused<<"; clean="<<clean<<"\n";
+        return left>80&&right>80&&low>160&&ultra>160&&images[0]==images[1]&&images[0]!=images[2]&&images[2]!=images[3]&&reused==0&&clean;
     }
     bool photoFernSmoke(){
         if(!fernReady)return false;

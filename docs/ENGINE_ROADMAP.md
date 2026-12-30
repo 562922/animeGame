@@ -1522,3 +1522,129 @@ faded medium-tier grass fragment and two at high detail, with
 equivalent output; the actual compiler/driver may choose how
 to schedule those branches. Keep the reference flag for device
 A/B. No hardware or 120 FPS claim.
+
+### Original instanced distant woodland
+
+The stitched landscape provides a deeper skyline, but the slopes
+behind the decorative field gate were sparse. The new noncanonical
+scenery layer plants 160 deterministic, clustered broadleaf and
+evergreen instances on the existing original backdrop, outside
+43 m from the field center in the square-distance metric, with
+a 6 m jittered grid, slope filter, biased near-slope coverage and
+hard cap. Exact triangular terrain height anchors every trunk;
+none intersects the playable square. No new collision, quest,
+lore, map location, actor state or shadow caster is introduced.
+
+Two original tree profiles share the same principal crown footprint
+between detail levels; tapered branch tubes and smoothed, uneven
+crown lobes form the broadleaf, while irregular layered tapered
+skirts form the evergreen. The first sparse 144-tree/76–152 face
+trial produced obvious diamond-like low crowns. The richer 160-tree trial used 136/192 broadleaf and 102/138 evergreen
+triangles in four templates. It visibly improved the skyline but
+incurred a substantial software GPU cost, so the final version has
+six templates: 74/136/192 broadleaf and 46/102/138 evergreen
+triangles. The 688 total template triangles use 36-byte packed vertices
+(74,304 bytes before driver alignment);
+color and bark/canopy selector occupy four normalized bytes.
+Each plant uses the existing 24-byte position/scale/rotation record,
+not a unique uploaded mesh. Projected extent with 84/62 and 42/32 px hysteresis chooses
+the high/mid/ultra silhouette. Shared union bounds cover all LODs,
+camera frustum rejection is conservative, and cached identical
+per-tier instance lists avoid uploads. There are no more than six GPU draw calls. To keep a scaled performance
+preset, the layer is now high-only; medium, low, SDL, absent instancing
+or optional GPU allocation failure retain the preceding sparse backdrop. `--no-distant-forest`
+or `--legacy-landscape` disables the layer. `--full-forest-lod`
+selects the earlier four-template 64/48 px high/mid threshold
+for a direct fidelity/performance comparison.
+
+The original compact opaque forest shader uses only the existing
+bark/material and canopy texture units (1 and 5), the existing camera
+projection and haze convention, and approximate diffuse lighting
+without specular or per-fragment shadow PCF for the distant ornaments.
+No extra sampler or branch is added to the main opaque shader, and
+no new textures are required. This is a distant appearance strategy,
+not a substitute for close hero-tree detail or physically complete
+forest lighting. The scene remains an early native test, not an
+AAA scene or a complete canon floor.
+
+The pure C++ test checks deterministic identical templates/placements,
+finite unit normals, nondegenerate faces, mesh ceilings, 117 broadleaf
+and 43 evergreens, pair spacing, exact height anchoring, transformed
+union bounds, frustum and quality/LOD behavior, and unchanged lists.
+In the GLES3 two-plant 192² framebuffer diagnostic the final left, right, mid- and ultra-detail green silhouettes cover 1,326 /
+1,011 / 2,252 / 2,067 pixels; repeat is byte-identical with zero instance uploads. The
+four-template reference high straight scene draws 43 distant trees,
+5,974 triangles, 4 draws, zero steady upload bytes and the same 35,112 baked static caster
+vertices as before. The adaptive version draws the same 43 trees,
+4,872 triangles (18.4% fewer), 5 draws, zero steady upload bytes.
+The final daytime screenshot shows wooded
+hills and a more filled skyline, not finished photorealism.
+
+The explicitly disabled straight frame is byte-identical to the
+previous renderer. Adaptive enabled versus disabled differs by RGB
+mean 0.810/255 with 14,660 pixels changing more than five levels
+(four-template reference 0.824/255, 15,020 pixels).
+The denser, smoother-crowned final trial differs from the first
+trial by 17,166 pixels above that threshold. The layer is modest
+screen coverage because it is intentionally distant scenery;
+foreground trees, actors, controls, terrain collision and gate
+geometry are unchanged.
+
+Actual forced Mesa GLES2 EXT instancing produces the same
+1,326 / 1,011 / 2,252 / 2,067-pixel synthetic silhouettes, equal cached
+redraw and zero repeat instance bytes. GLES3 high/orbit,
+GLES2 high/medium touch, SDL touch, and low GLES3 interaction
+smoke passed; medium/low submit no forest, and orbit culling on/off
+images are byte-identical. The legacy-landscape capture is
+also byte-identical to the original legacy backdrop.
+All 25 strict native regression cases (UBSan), eight Node unit
+tests and isolated legacy simulation passed.
+
+The initial four-template high-detail A/B repetitions (before the
+adaptive change) used the deterministic 960×600 route and showed
+a real software cost: reference off1 loop mean/p50/p95
+122.974/115.584/169.170 ms, forest on1 146.279/144.298/177.086;
+forest on2 152.928/150.103/190.837, off2
+133.553/131.459/163.443. GPU elapsed p50 112.528, 135.247,
+143.486, 125.738 ms respectively, 239 samples each.
+Peak 56 plants, 7,594 triangles, four draws, 44,016 instance
+bytes over the measured route. This motivated the additional
+ultra tier and high-only preset, rather than assuming the far
+forest was free. Adaptive-vs-full straight RGB mean difference
+is 0.032/255, 1,288 pixels changed more than five levels, with
+similar visible wooded skyline.
+
+The adaptive full-reference capture exactly reproduces the earlier
+four-template image. The final disabled capture exactly reproduces
+the preceding shader-optimized landscape; final orbit culling
+on/off is also exact. The actual medium (85%) and low (70%)
+profiled interaction smokes submit zero distant forest instances,
+triangles and bytes. All strict regression test binaries were run
+again after the adaptive change, including the recompiled six-template
+forest test.
+
+Final adaptive route, repeated off/adaptive/full/adaptive/off
+at 960×600, high, 60 warm-up + 240 measured frames, unlimited
+cap and vsync off:
+
+| Mode | Loop mean / p50 / p95 (ms) | GPU elapsed mean / p50 / p95 (ms) |
+| --- | --- | --- |
+| Off 1 | 122.485 / 118.156 / 153.679 | 115.289 / 111.726 / 149.320 |
+| Adaptive 1 | 134.859 / 133.822 / 166.818 | 128.771 / 127.932 / 165.924 |
+| Full reference | 124.962 / 124.440 / 149.838 | 118.289 / 118.986 / 144.531 |
+| Adaptive 2 | 135.739 / 134.480 / 163.534 | 129.454 / 127.949 / 165.273 |
+| Off 2 | 123.873 / 121.540 / 156.270 | 117.415 / 114.322 / 154.587 |
+
+Each replay ends in the same state and records 239/240 GPU samples.
+Peak visible plants remain 56. Adaptive peak triangle count 6,138
+is 19.2% lower than the full reference's 7,594, at five peak draws
+rather than four; adaptive measured instance uploads 36,600 bytes
+versus 45,936 for the full reference. The adaptive software mean
+loop costs about 10% over the absent-forest baseline. Full-reference
+timing varies greatly between the two experiments and is faster
+than adaptive in this particular run, so no reliable adaptive
+wall-clock speedup is claimed. The geometry reduction is verified
+and the high-only layer gives a deliberate quality tradeoff; further
+work should investigate far directional impostors or indexed shared
+templates and validate real hardware. No device-wide or AAA/120 FPS
+claim is made.
