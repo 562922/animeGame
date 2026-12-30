@@ -942,3 +942,61 @@ touch smoke passed after the label sizing change. The keyboard-only
 capture with the prior input-only revision was pixel-identical to the
 preceding foliage build. The label change only runs when the touch UI
 is visible.
+
+### Original natural rock and meadow dressing
+
+The bounded native test field has additional original decorative stone
+clusters, pebbles, ferns and wildflowers. Major boulders are outside
+the 48 m playable square (including their full geometry) and leave the
+sightline through the gate open. Small low-profile detail remains clear
+of the central road. None of this changes navigation, actor positions,
+collision, combat, data provenance or floor geography. Distant rocks
+use the same terrain height function as trees; their buried bases and
+irregular tapered/chipped facets break up the otherwise empty hillside.
+High detail adds 8,850 faces (2,646 boulder caster faces); low retains
+1,260 major-rock faces only. Spatial bounds include all triangle
+vertices, preserving the existing cell-level frustum culling and
+multi-draw. Static geometry uploads once, not every frame.
+`--no-scenery` restores the older empty-field art for benchmarking.
+
+A natural-rock surface descriptor uses the existing packed grayscale
+grain and relief textures, with two-scale tonal variation, lichen on
+upward surfaces, and matte lighting. It does not use the masonry brick
+pattern and consumes no additional sampler. Flowers and fern leaves
+remain original, non-casting geometry. Their tiny silhouettes are
+subtle in the actual camera view; these are still visibly stylized
+models, not scanned or photorealistic assets. Only the distant boulders
+cast; high defaults to the compact low rock caster silhouette, independent
+of camera selection, with `--full-rock-shadows` for comparison. This does
+not reduce the visible high mesh.
+
+The pure scenery regression covers deterministic placements, full
+boulder bounds outside the playable square, road clearance, finite
+normalized normals, nondegenerate faces, material/caster policy and
+fixed face budgets. Actual GLES readback isolates natural rock grain
+and relief from its untextured baseline. All 18 strict UBSan native
+tests, eight Node tests and isolated legacy smoke passed.
+
+The final straight full-caster view differs from the previous scene by
+mean RGB 0.273/255, with 7,490 pixels differing by more than five
+levels; the scenery-disabled capture is exactly the preceding foliage
+build. The compact caster approximation differs from full rock shadows
+by 0.0094/255 mean, 334 pixels over five levels. High static caster
+vertices are 35,490 with detailed rocks and 31,332 with the compact
+proxy (4,158 fewer, 11.7% of all high static casters; 52.4% reduction
+in the extra rock caster vertices). High straight visible static
+submission is 36,372 vertices versus 21,831 before scenery. The new
+small details add mesh work; these counts do not establish a frame
+rate improvement.
+
+Final proxy orbit culling on/off captures are pixel-identical, and
+the full-shadow capture matches the pre-proxy build. High, full,
+forced GLES2/touch (including rock material readback), and SDL touch
+smokes passed. Normal 960 × 600 presentation route, 60 warm-up and
+240 measured frames, uncapped/no-VSync on Mesa llvmpipe: scenery off
+mean/p50/p95 119.47/66.85/325.00 ms, proxy 134.29/136.88/241.42 ms,
+full 171.39/166.02/361.65 ms; elapsed-query p50 124.84/132.23/156.04
+ms (239/240 samples each). Same final route state. Proxy reduces
+geometry and was faster than full in this run; the scene dressing
+itself adds cost relative to off, and this software-only noisy
+comparison does not qualify any device for 120 fps.

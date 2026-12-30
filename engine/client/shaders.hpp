@@ -119,6 +119,7 @@ void main(){
     // rather than the procedural UV frequency of the legacy grayscale map.
     bool photo=uPhotoGround>0&&material>1.5&&material<2.5&&n.y>.95;
     bool grassSurface=material>.5&&material<1.5;
+    bool rock=material>11.5&&material<12.5;
     bool meadow=uPhotoMeadow>0&&grassSurface&&n.y>.15;
     vec2 meadowUv=vPosition.xz/2.1;
     float meadowWeight=1.0-smoothstep(14.0,36.0,max(vDepth,0.0));
@@ -142,6 +143,9 @@ void main(){
         vec3 T=normalize(vec3(1.0,0.0,0.0)-n*n.x),B=normalize(cross(T,n));
         n=normalize(T*xy.x+B*xy.y+n*sqrt(max(.02,1.0-dot(xy,xy))));
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
+    }else if(rock&&uDetail==2){
+        n=reliefNormal(n,2.0);
+        direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
     }else if(relief&&!photo&&!meadow&&!(uPhotoMeadow==2&&grassSurface)){
         n=reliefNormal(n,material);
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
@@ -160,7 +164,13 @@ void main(){
         // high-contrast photo pattern across every visible hillside.
         surface=mix(broadColor,closeColor,meadowWeight);
         if(uPhotoMeadow==2)occlusion=mix(1.0,mix(.66,1.0,ground.a),meadowWeight);
-    }else if(uPhotoMeadow>0&&material>10.5){
+    }else if(rock&&uDetail!=0){
+        vec4 noise=texture2D(uMaterials,vMaterial.xy);
+        float grain=texture2D(uMaterials,vMaterial.xy*3.4).g;
+        float lichen=smoothstep(.66,.84,noise.r)*smoothstep(.16,.75,n.y);
+        surface*=clamp(.77+.30*noise.g+.27*grain,.72,1.12);
+        surface=mix(surface,surface*vec3(.78,.98,.76),lichen*.45);
+    }else if(uPhotoMeadow>0&&material>10.5&&material<11.5){
         // Match the original geometry blades to the earthy mossy base.
         surface*=vec3(.83,.87,.80);
     }
@@ -192,7 +202,7 @@ void main(){
     vec3 base=surface*surface; // approximate linear conversion
     vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);
     vec3 lit=base*(ambient*occlusion+direct*vec3(0.94,0.85,0.64));
-    float spec=material>10.5?0.0:max(dot(n,normalize(L+viewDir)),0.0);
+    float spec=(material>10.5&&material<11.5)?0.0:max(dot(n,normalize(L+viewDir)),0.0);
     spec*=spec;spec*=spec;
     float wide=spec;spec*=spec;spec*=spec;
     spec=mix(spec,wide,roughness)*direct*mix(.23,.025,roughness);
