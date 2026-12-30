@@ -12,6 +12,7 @@
 #include "scanned_rock.hpp"
 #include "photo_fern.hpp"
 #include "distant_forest.hpp"
+#include "stone_facing.hpp"
 #include "shaders.hpp"
 #include "gpu_timer.hpp"
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
@@ -155,6 +156,12 @@ class Gpu {
     dense_grass::Selection grassSelection;
     bool grassReady{},activeDense{};
     std::size_t grassDraws{},grassInstances{},grassTriangles{},grassBytes{},grassUploads{},grassReuses{};
+    GLuint stoneProgram{},stoneTextures[2]{};
+    struct StoneUniforms{GLint eye,right,up,forward,projection,tier,shadow,shadowTexel,atmosphere;} stoneU{};
+    std::array<std::vector<DrawSpan>,4> stoneMarked;
+    std::vector<DrawSpan> stoneBase,stoneVisible;
+    bool stoneReady{};int activeStone{};
+    std::size_t stoneVertices{},stoneDraws{};
     bool photoReady{},meadowReady{},fullMeadowSampling{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
@@ -353,6 +360,31 @@ class Gpu {
             fernInstances+=list.size();fernTriangles+=list.size()*std::size_t(fernCounts[tier])/3;++fernDraws;
         }
         gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);gl.UseProgram(program);
+    }
+    void releaseStone(){
+        if(gl.DeleteTextures)gl.DeleteTextures(2,stoneTextures);
+        if(stoneProgram&&gl.DeleteProgram)gl.DeleteProgram(stoneProgram);
+        stoneProgram=stoneTextures[0]=stoneTextures[1]=0;stoneReady=false;activeStone=0;
+        for(auto& v:stoneMarked)v.clear();
+        stoneBase.clear();stoneVisible.clear();
+    }
+    template<class Camera>
+    std::size_t drawStone(const Camera& cam,const std::vector<DrawSpan>& spans,int tier,bool multi,bool atmosphere){
+        if(spans.empty())return 0;
+        gl.UseProgram(stoneProgram);
+        gl.Uniform3f(stoneU.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(stoneU.right,cam.right.x,cam.right.y,cam.right.z);
+        gl.Uniform3f(stoneU.up,cam.up.x,cam.up.y,cam.up.z);gl.Uniform3f(stoneU.forward,cam.forward.x,cam.forward.y,cam.forward.z);
+        gl.Uniform2f(stoneU.projection,1.72f*screenH/screenW,1.72f);
+        gl.Uniform1i(stoneU.tier,tier);gl.Uniform1i(stoneU.shadow,activeShadow);
+        gl.Uniform2f(stoneU.shadowTexel,1.f/std::max(1,shadowSize),1.f/std::max(1,shadowSize));
+        gl.Uniform1i(stoneU.atmosphere,atmosphere?1:0);
+        gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,stoneTextures[0]);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,stoneTextures[1]);
+        for(const auto s:spans)stoneVertices+=s.count;
+        const auto draws=drawSpans(spans,false,multi);stoneDraws+=draws;
+        gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);
+        gl.UseProgram(program);return draws;
     }
     void releaseForest(){
         if(gl.DeleteBuffers){gl.DeleteBuffers(distant_forest::templateCount,forestTemplates);gl.DeleteBuffers(distant_forest::templateCount,forestStreams);}
@@ -685,7 +717,7 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        timer.release();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseForest();releaseStaticShadow();
+        timer.release();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseForest();releaseStone();releaseStaticShadow();
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
@@ -923,6 +955,41 @@ public:
         }
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
     }
+    void initStone(const GroundAsset& asset,const std::array<std::vector<DrawSpan>,4>& marks){
+        if(asset.diffuse.size()!=photoGroundPixels*3||asset.detail.size()!=photoGroundPixels*4)return;
+        try{
+            if(!stone_facing::valid(marks[0],std::size_t(staticCounts[0]))||
+                !stone_facing::valid(marks[1],std::size_t(staticCounts[1]))||
+                (rockReady&&!stone_facing::valid(marks[2],std::size_t(rockStaticCount)))||
+                (fernReady&&!stone_facing::valid(marks[3],std::size_t(fernStaticCount))))
+                throw std::runtime_error("Invalid stone facing ranges");
+            stoneMarked=marks;stoneBase.reserve(256);stoneVisible.reserve(16);
+            stoneProgram=link(shaders::worldVertex(),shaders::stoneFragment());
+            gl.UseProgram(stoneProgram);
+            const auto loc=[&](const char* n){return gl.GetUniformLocation(stoneProgram,n);};
+            stoneU={loc("uEye"),loc("uRight"),loc("uUp"),loc("uForward"),loc("uProjection"),loc("uStoneTier"),
+                    loc("uShadowQuality"),loc("uShadowTexel"),loc("uAtmosphere")};
+            gl.Uniform1i(loc("uStoneColor"),7);gl.Uniform1i(loc("uStoneDetail"),0);gl.Uniform1i(loc("uShadowMap"),2);
+            gl.GenTextures(2,stoneTextures);
+            for(unsigned i=0;i<2;i++){
+                const auto& bytes=i?asset.detail:asset.diffuse;
+                const GLenum format=i?GL_RGBA:GL_RGB;
+                gl.ActiveTexture(i?GL_TEXTURE0:GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,stoneTextures[i]);
+                gl.TexImage2D(GL_TEXTURE_2D,0,format,photoGroundSize,photoGroundSize,0,format,GL_UNSIGNED_BYTE,bytes.data());
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+                gl.GenerateMipmap(GL_TEXTURE_2D);
+            }
+            if(!stoneTextures[0]||!stoneTextures[1]||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Photo masonry GPU allocation failed");
+            stoneReady=true;
+        }catch(const std::exception& e){
+            std::cerr<<"Optional photo masonry fallback: "<<e.what()<<"\n";releaseStone();
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        }
+        gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
+    }
     void initForest(bool fullLod=false){
         fullForestLod=fullLod;
         if(!gl.DrawInstanced||!gl.Divisor)return;
@@ -953,7 +1020,7 @@ public:
         gl.ActiveTexture(GL_TEXTURE0);gl.UseProgram(program);
     }
     void begin(int w,int h){
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;forestInstances=forestTriangles=forestDraws=forestBytes=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeStone=0;stoneVertices=stoneDraws=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;forestInstances=forestTriangles=forestDraws=forestBytes=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -1020,7 +1087,14 @@ public:
         totalStatic=std::size_t(activeFern?fernStaticCount:activeRock?rockStaticCount:staticCounts[i]);submittedStatic=0;drawsStatic=visible.size();
         bind(activeFern?fernStatic:activeRock?rockStatic:staticMeshes[i]);
         for(const auto& span:visible)submittedStatic+=span.count;
-        staticApiDraws=drawSpans(visible,false,multi);
+        activeStone=textured&&stoneReady?(detailed&&relief?2:1):0;
+        if(activeStone){
+            const unsigned variant=activeFern?3:activeRock?2:i;
+            stone_facing::split(visible,stoneMarked[variant],stoneBase,stoneVisible);
+            drawsStatic=stoneBase.size()+stoneVisible.size();
+            staticApiDraws=drawSpans(stoneBase,false,multi);
+            staticApiDraws+=drawStone(cam,stoneVisible,activeStone,multi,atmosphere);
+        }else staticApiDraws=drawSpans(visible,false,multi);
         if(activeRock)drawRocks(cam,frustum,scaleApplied?h:screenH,culling,lod,relief,atmosphere);
         activeDense=denseGrass&&cover&&lod&&detailed&&grassReady;
         activeAiry=detailed&&leafCards&&airyReady&&leafPhotoReady;
@@ -1098,6 +1172,10 @@ public:
     std::size_t denseGrassUploads()const{return grassUploads;}
     std::size_t denseGrassReuses()const{return grassReuses;}
     const std::array<std::size_t,2>& denseGrassPatches()const{return grassSelection.patches;}
+    bool stonePhotoAvailable()const{return stoneReady;}
+    int stonePhotoTier()const{return activeStone;}
+    std::size_t stoneFacingVertices()const{return stoneVertices;}
+    std::size_t stoneFacingDraws()const{return stoneDraws;}
     bool groundPhotoAvailable()const{return photoReady;}
     int groundPhotoTier()const{return activePhoto;}
     bool fullMeadowSamples()const{return fullMeadowSampling;}
@@ -1501,6 +1579,41 @@ public:
         gl.Uniform1i(photoMode,0);gl.Uniform1i(detail,0);
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.BindTexture(GL_TEXTURE_2D,0);
         return valid&&check();
+    }
+    bool stoneFacingSmoke(){
+        if(!stoneReady)return false;
+        begin(96,96);if(!scaledTarget(96,96))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        struct Camera{CullPoint eye,right,up,forward;};
+        bool valid=true;
+        const std::vector<DrawSpan> spans{{0,6}};
+        unsigned changedTotal=0;
+        for(unsigned axis=0;axis<2;axis++)for(float sign:{-1.f,1.f}){
+            const CullPoint n=axis?CullPoint{sign,0,0}:CullPoint{0,0,sign};
+            const Camera cam{scale(n,3),axis?CullPoint{0,0,sign}:CullPoint{-sign,0,0},{0,1,0},scale(n,-1)};
+            const auto vertex=[&](float u,float y){
+                return Vertex{axis?0.f:u,y,axis?u:0.f,n.x,n.y,n.z,.6f,.6f,.557f,1,u,y,float(Surface::Masonry),.82f};
+            };
+            const auto a=vertex(-2,-2),b=vertex(2,-2),c=vertex(2,2),d=vertex(-2,2);
+            upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
+            std::array<unsigned char,96*96*4> images[2]{};
+            for(unsigned i=0;i<2;i++){
+                gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+                drawStone(cam,spans,int(i+1),false,false);
+                gl.ReadPixels(0,0,96,96,GL_RGBA,GL_UNSIGNED_BYTE,images[i].data());
+            }
+            unsigned changed=0;int lo=255,hi=0;
+            for(std::size_t i=0;i<images[0].size();i+=4){
+                if(std::abs(int(images[0][i])-int(images[1][i]))>2)++changed;
+                lo=std::min(lo,int(images[0][i]));hi=std::max(hi,int(images[0][i]));
+            }
+            valid=valid&&changed>100&&hi-lo>20;changedTotal+=changed;
+        }
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
+        const bool clean=check();
+        std::cout<<"Stone wall four-axis detail changed pixels "<<changedTotal<<"; clean="<<clean<<"\n";
+        return valid&&clean;
     }
     bool meadowSmoke(){
         if(!meadowReady)return false;

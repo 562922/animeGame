@@ -300,3 +300,23 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME cardinal-distant-forest COMMAND cardinal-distant-forest-tests)
 endif()
+if(TARGET project-aincrad)
+  set_property(TARGET project-aincrad APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/stone_wall.ground")
+  add_custom_command(TARGET project-aincrad POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:project-aincrad>/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/stone_wall.ground"
+      "$<TARGET_FILE_DIR:project-aincrad>/assets/stone_wall.ground"
+    VERBATIM)
+endif()
+if(BUILD_TESTING)
+  add_executable(cardinal-stone-facing-tests tests/stone_facing_test.cpp)
+  if(MSVC)
+    target_compile_options(cardinal-stone-facing-tests PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(cardinal-stone-facing-tests PRIVATE -UNDEBUG)
+  endif()
+  add_test(NAME cardinal-stone-facing COMMAND cardinal-stone-facing-tests)
+  add_test(NAME cardinal-stone-wall-asset COMMAND cardinal-ground-asset-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/stone_wall.ground")
+endif()

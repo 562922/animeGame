@@ -49,20 +49,7 @@ varying mediump vec4 vMaterial;
     vDepth=z;
 }
 )GLSL";}
-inline std::string worldFragment(bool fullMeadowSampling=false){return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail,uMeadowDiffuse;
-uniform mediump int uDetail,uShadowQuality,uAtmosphere,uPhotoGround,uPhotoMeadow;
-uniform mediump vec2 uShadowTexel;
-uniform mediump vec3 uEye;
-varying mediump vec4 vColor;
-varying mediump vec3 vNormal,vPosition;
-varying mediump float vDepth;
-varying mediump vec4 vMaterial;
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-varying highp vec3 vShadow;
-#else
-varying mediump vec3 vShadow;
-#endif
-float shadowTap(vec2 uv,float receiver){
+inline constexpr const char* shadowSampling=R"GLSL(float shadowTap(vec2 uv,float receiver){
     vec2 encodedDepth=texture2D(uShadowMap,uv).rg;
     float depth=encodedDepth.r+encodedDepth.g/255.0;
     return step(receiver,depth);
@@ -88,7 +75,21 @@ float shadowVisibility(vec3 n,vec3 L,float slope){
     float edge=max(abs(vShadow.x-.5),abs(vShadow.y-.5));
     return mix(visibility,1.0,smoothstep(.45,.50,edge));
 }
-// World-planar UVs are authored from the dominant geometric normal axis.
+)GLSL";
+inline std::string worldFragment(bool fullMeadowSampling=false){return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail,uMeadowDiffuse;
+uniform mediump int uDetail,uShadowQuality,uAtmosphere,uPhotoGround,uPhotoMeadow;
+uniform mediump vec2 uShadowTexel;
+uniform mediump vec3 uEye;
+varying mediump vec4 vColor;
+varying mediump vec3 vNormal,vPosition;
+varying mediump float vDepth;
+varying mediump vec4 vMaterial;
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+varying highp vec3 vShadow;
+#else
+varying mediump vec3 vShadow;
+#endif
+)GLSL"+shadowSampling+R"GLSL(// World-planar UVs are authored from the dominant geometric normal axis.
 // Project the sampled height gradient onto the actual surface plane.
 // No derivative extension, extra vertex attributes or tangent seams required.
 vec3 reliefNormal(vec3 n,float material){
@@ -232,6 +233,52 @@ void main(){
         horizon=vec3(.65,.765,.82);
     }
     gl_FragColor=vec4(mix(srgb,horizon,haze),1.0);
+})GLSL";}
+// Photo facing on continuous vertical tower shafts. Uses the same
+// packed light visibility and scene projection as ordinary opaque world.
+inline std::string stoneFragment(){return std::string(precision)+R"GLSL(
+uniform sampler2D uStoneColor,uStoneDetail,uShadowMap;
+uniform mediump int uStoneTier,uShadowQuality,uAtmosphere;
+uniform mediump vec2 uShadowTexel;
+uniform mediump vec3 uEye;
+varying mediump vec4 vColor;
+varying mediump vec3 vNormal,vPosition;
+varying mediump float vDepth;
+)GLSL"+lightVarying+shadowSampling+R"GLSL(void main(){
+    vec3 n=normalize(vNormal),L=normalize(vec3(-.42,.82,-.27));
+    float sun=max(dot(n,L),0.0),visibility=shadowVisibility(n,L,sun);
+    float direct=sun*visibility,roughness=.82,occlusion=1.0;
+    // Wall normals are perpendicular to X or Z, with world-positive
+    // U and Y-up V matching the source GL normal-map convention.
+    bool xFace=abs(n.x)>abs(n.z);
+    vec2 uv=(xFace?vPosition.zy:vPosition.xy)*.5; // one 2 m tile
+    if(uStoneTier==2){
+        vec4 detail=texture2D(uStoneDetail,uv);
+        vec2 xy=(detail.rg*255.0-128.0)/127.0*.84;
+        vec3 T=xFace?vec3(0.0,0.0,1.0):vec3(1.0,0.0,0.0);
+        vec3 B=vec3(0.0,1.0,0.0);
+        n=normalize(T*xy.x+B*xy.y+n*sqrt(max(.02,1.0-dot(xy,xy))));
+        roughness=clamp(detail.b,.18,1.0);occlusion=mix(.62,1.0,detail.a);
+        direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
+    }
+    // Actual albedo, lightly cooled to pair with the original stone trim.
+    // Retain only a small amount of the existing authored face tint.
+    vec3 tint=mix(vec3(1.0),clamp(vColor.rgb/vec3(.60,.60,.557),vec3(.70),vec3(1.0)),.38);
+    vec3 surface=texture2D(uStoneColor,uv).rgb*vec3(.90,.94,1.00)*tint;
+    float hemi=.5+.5*n.y;
+    vec3 ambient=mix(vec3(.23,.25,.27),vec3(.42,.53,.65),hemi);
+    vec3 lit=surface*surface*(ambient*occlusion+direct*vec3(.94,.85,.64));
+    vec3 viewDir=normalize(uEye-vPosition);
+    float spec=max(dot(n,normalize(L+viewDir)),0.0);
+    spec*=spec;spec*=spec;
+    float wide=spec;spec*=spec;spec*=spec;
+    spec=mix(spec,wide,roughness)*direct*mix(.23,.025,roughness);
+    lit+=spec*vec3(1.0,.92,.78);
+    vec3 rgb=sqrt(max(lit,vec3(0.0)));
+    float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
+    vec3 horizon=vec3(.64,.76,.81);
+    if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
+    gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
 })GLSL";}
 // Compact instanced opaque foliage. Only the shared tuft geometry is
 // per-vertex; the four standard attributes carry local position, origin,

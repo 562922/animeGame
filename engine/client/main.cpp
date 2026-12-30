@@ -38,7 +38,7 @@ Vec3 norm(Vec3 v){float l=std::sqrt(dot(v,v));return {v.x/l,v.y/l,v.z/l};}
 using Color=SDL_Color;
 using aincrad_render::Surface;
 struct Triangle{Vec3 a,b,c;Color color;Surface surface{Surface::Flat};bool castsShadow{true};
-    std::array<Vec3,3> smoothNormals{};std::array<std::array<float,2>,3> localUv{};bool smooth{},fern{};std::array<Color,3> cornerColors{};bool blended{};};
+    std::array<Vec3,3> smoothNormals{};std::array<std::array<float,2>,3> localUv{};bool smooth{},fern{},stoneFacing{};std::array<Color,3> cornerColors{};bool blended{};};
 struct Projected{std::array<SDL_Vertex,3> v;float depth;};
 struct Camera {
     Vec3 eye,forward,right,up;float w,h;
@@ -155,7 +155,9 @@ std::vector<Triangle> makeStaticWorld(bool detailed,bool scenic=true,bool modern
     }
     for(float x:{-6.f,6.f}){
         box(world,x,0,23,2.9f,.55f,3.1f,shade(stone,.88f),Surface::Masonry);
+        const auto shaftStart=world.size();
         box(world,x,.55f,23,2.4f,7.9f,2.4f,stone,Surface::Masonry);
+        for(std::size_t i=shaftStart;i<shaftStart+8;i++)world[i].stoneFacing=true;
         box(world,x,8.45f,23,3.f,.55f,3.f,shade(stone,.86f),Surface::Masonry);
         if(detailed)for(float dx:{-.96f,.96f})for(float dz:{-.96f,.96f})
             box(world,x+dx,9.f,23+dz,.65f,.75f,.65f,stone,Surface::Masonry);
@@ -668,11 +670,14 @@ void toGpuVertices(const std::vector<Triangle>& mesh,std::vector<aincrad_render:
     vertices.clear();vertices.reserve(mesh.size()*3);
     for(const auto& t:mesh)if((!castersOnly||t.castsShadow)&&(!excludeRocks||t.surface!=Surface::Rock))appendGpuTriangle(t,vertices);
 }
-void toGpuSpatial(const SpatialWorld& world,std::vector<aincrad_render::Vertex>& vertices,std::vector<aincrad_render::SpatialRange>& ranges,bool excludeRocks=false,bool excludeFerns=false){
-    vertices.clear();vertices.reserve(world.triangles.size()*3);ranges.clear();ranges.reserve(world.ranges.size());
+void toGpuSpatial(const SpatialWorld& world,std::vector<aincrad_render::Vertex>& vertices,std::vector<aincrad_render::SpatialRange>& ranges,bool excludeRocks=false,bool excludeFerns=false,std::vector<aincrad_render::DrawSpan>* facing=nullptr){
+    vertices.clear();vertices.reserve(world.triangles.size()*3);ranges.clear();ranges.reserve(world.ranges.size());if(facing)facing->clear();
     for(const auto& r:world.ranges){
         aincrad_render::SpatialRange out{vertices.size(),0,r.bounds};
-        for(std::size_t i=r.first;i<r.first+r.count;i++)if((!excludeRocks||world.triangles[i].surface!=Surface::Rock)&&(!excludeFerns||!world.triangles[i].fern))appendGpuTriangle(world.triangles[i],vertices);
+        for(std::size_t i=r.first;i<r.first+r.count;i++)if((!excludeRocks||world.triangles[i].surface!=Surface::Rock)&&(!excludeFerns||!world.triangles[i].fern)){
+            const auto first=vertices.size();appendGpuTriangle(world.triangles[i],vertices);
+            if(facing&&world.triangles[i].stoneFacing)aincrad_render::stone_facing::append(*facing,first,vertices.size()-first);
+        }
         out.count=vertices.size()-out.first;
         if(out.count)ranges.push_back(out);
     }
@@ -1092,6 +1097,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     std::size_t maxTreeVertices=0,maxLeafVertices=0,maxLeafDraws=0,maxRockInstances=0,maxRockTriangles=0,maxRockDraws=0,sumRockBytes=0;
     std::size_t maxFernInstances=0,maxFernTriangles=0,maxFernDraws=0,sumFernBytes=0;
     std::size_t maxForestInstances=0,maxForestTriangles=0,maxForestDraws=0,sumForestBytes=0;
+    std::size_t maxStoneVertices=0,maxStoneDraws=0;
     std::size_t maxGrassInstances=0,maxGrassTriangles=0,maxGrassBytes=0,maxGrassDraws=0,sumGrassBytes=0,sumGrassUploads=0,sumGrassReuses=0;
     unsigned startStaticBakes=0,startStaticCopies=0,startStaticFullDraws=0,startShadowUpdates=0,startShadowReuses=0;
     std::uint64_t startStaticVertices=0;
@@ -1164,6 +1170,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
             maxFernInstances=std::max(maxFernInstances,gpu->photoFernInstances());
             maxFernTriangles=std::max(maxFernTriangles,gpu->photoFernTriangles());
             maxFernDraws=std::max(maxFernDraws,gpu->photoFernDraws());sumFernBytes+=gpu->photoFernBytes();
+            maxStoneVertices=std::max(maxStoneVertices,gpu->stoneFacingVertices());maxStoneDraws=std::max(maxStoneDraws,gpu->stoneFacingDraws());
             maxForestInstances=std::max(maxForestInstances,gpu->distantForestInstances());
             maxForestTriangles=std::max(maxForestTriangles,gpu->distantForestTriangles());
             maxForestDraws=std::max(maxForestDraws,gpu->distantForestDraws());sumForestBytes+=gpu->distantForestBytes();
@@ -1210,6 +1217,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
         <<"; cache="<<app.grassCache<<"; total uploaded bytes="<<sumGrassBytes<<"; upload/reuse draws="<<sumGrassUploads<<"/"<<sumGrassReuses<<"\n";
     std::cout<<"Scanned rock active="<<(maxRockDraws>0)<<"; peak instances="<<maxRockInstances<<"; peak triangles="<<maxRockTriangles<<"; peak draws="<<maxRockDraws<<"; total instance bytes="<<sumRockBytes<<"\n";
     std::cout<<"Photo fern active="<<(maxFernDraws>0)<<"; peak instances="<<maxFernInstances<<"; peak triangles="<<maxFernTriangles<<"; peak draws="<<maxFernDraws<<"; total instance bytes="<<sumFernBytes<<"\n";
+    std::cout<<"Photo tower facing active="<<(maxStoneDraws>0)<<"; peak vertices="<<maxStoneVertices<<"; peak draws="<<maxStoneDraws<<"\n";
     std::cout<<"Distant woodland active="<<(maxForestDraws>0)<<"; peak instances="<<maxForestInstances<<"; peak triangles="<<maxForestTriangles<<"; peak draws="<<maxForestDraws<<"; total instance bytes="<<sumForestBytes<<"; full LOD="<<(gpu&&gpu->fullDistantForestLod())<<"\n";
     std::cout<<"Airy canopy available="<<(gpu&&gpu->airyCanopyAvailable())<<"; peak opaque tree vertices="<<maxTreeVertices<<"; leaf cards requested="<<app.leafCards<<"; photo source="<<(gpu&&gpu->photoLeafAvailable())<<"; peak vertices="<<maxLeafVertices<<"; peak draws="<<maxLeafDraws<<"\n";
     std::cout<<"Cap requested="<<options.cap<<" (0 uncapped); VSync requested="<<options.vsync;
@@ -1247,9 +1255,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],60,3600);
         if(!v){std::cerr<<"--benchmark expects 60..3600 frames\n";return 2;}bench.frames=*v;
     }else if(a=="--benchmark-warmup"&&i+1<argc){
@@ -1300,7 +1308,8 @@ int main(int argc,char** argv){
                 std::vector<aincrad_render::Vertex> low,high,lowCast,highCast,trees;
                 std::vector<aincrad_render::VegetationObject> treeRanges;
                 std::vector<aincrad_render::SpatialRange> lowRanges,highRanges;
-                toGpuSpatial(app.renderScratch.lowTerrain,low,lowRanges);toGpuSpatial(app.renderScratch.highTerrain,high,highRanges);
+                std::array<std::vector<aincrad_render::DrawSpan>,4> stoneSpans;
+                toGpuSpatial(app.renderScratch.lowTerrain,low,lowRanges,false,false,&stoneSpans[0]);toGpuSpatial(app.renderScratch.highTerrain,high,highRanges,false,false,&stoneSpans[1]);
                 toGpuVertices(app.renderScratch.lowTerrain.triangles,lowCast,true);
                 toGpuVertices(app.renderScratch.highTerrain.triangles,highCast,true,!app.fullRockShadows);
                 if(!app.fullRockShadows)for(const auto& t:app.renderScratch.lowTerrain.triangles)
@@ -1309,7 +1318,7 @@ int main(int argc,char** argv){
                 appendVegetationCasters(app.renderScratch.vegetation,lowCast,false);
                 appendVegetationCasters(app.renderScratch.vegetation,highCast,true,app.organicTrees&&!app.fullTreeShadows);
                 std::cout<<"Static shadow caster vertices low/high="<<lowCast.size()<<"/"<<highCast.size()<<"\n";
-                std::optional<aincrad_render::GroundAsset> asset,meadowAsset;
+                std::optional<aincrad_render::GroundAsset> asset,meadowAsset,stoneAsset;
                 std::optional<aincrad_render::scanned_rock::Asset> rockAsset;
                 std::optional<aincrad_render::leaf_cards::Image> photoLeaves;
                 std::optional<aincrad_render::photo_fern::Asset> fernAsset;
@@ -1319,6 +1328,7 @@ int main(int argc,char** argv){
                     const std::string path=std::string(base)+"assets/";SDL_free(base);
                     asset=aincrad_render::loadGroundAsset(path+"rock_ground_02.ground");
                     meadowAsset=aincrad_render::loadGroundAsset(path+"ground037.ground");
+                    if(!noPhotoStone)stoneAsset=aincrad_render::loadGroundAsset(path+"stone_wall.ground");
                     if(!noScannedRock&&!noScenery)rockAsset=aincrad_render::scanned_rock::load(path+"boulder_01.rock");
                     if(!noPhotoFerns&&!noScenery)fernAsset=aincrad_render::photo_fern::load(path+"fern_02.fern");
                     if(!noPhotoLeaves&&!legacyTrees)photoLeaves=aincrad_render::leaf_cards::loadPhoto(path+"tree_small_02.spray");
@@ -1340,7 +1350,7 @@ int main(int argc,char** argv){
                     std::vector<aincrad_render::scanned_rock::Placement> rocks;
                     std::vector<aincrad_render::Vertex> filtered,scannedCast;
                     std::vector<aincrad_render::SpatialRange> filteredRanges;
-                    toGpuSpatial(app.renderScratch.highTerrain,filtered,filteredRanges,true);
+                    toGpuSpatial(app.renderScratch.highTerrain,filtered,filteredRanges,true,false,&stoneSpans[2]);
                     toGpuVertices(app.renderScratch.highTerrain.triangles,scannedCast,true,true);
                     appendVegetationCasters(app.renderScratch.vegetation,scannedCast,true,app.organicTrees&&!app.fullTreeShadows);
                     for(const auto& p:aincrad_render::scenery::placements())if(p.kind==aincrad_render::scenery::Kind::Boulder||p.kind==aincrad_render::scenery::Kind::Pebble){
@@ -1361,9 +1371,11 @@ int main(int argc,char** argv){
                         ferns.push_back(aincrad_render::photo_fern::placement(*fernAsset,p,visualGroundHeight(p.x,p.z,app.modernLandscape)));
                     std::vector<aincrad_render::Vertex> filtered;
                     std::vector<aincrad_render::SpatialRange> ranges;
-                    toGpuSpatial(app.renderScratch.highTerrain,filtered,ranges,gpu->scannedRockAvailable(),true);
+                    toGpuSpatial(app.renderScratch.highTerrain,filtered,ranges,gpu->scannedRockAvailable(),true,&stoneSpans[3]);
                     gpu->initFerns(*fernAsset,ferns,filtered,ranges);
                 }
+                if(stoneAsset)gpu->initStone(*stoneAsset,stoneSpans);
+                std::cout<<"CC0 tower facing: "<<(gpu->stonePhotoAvailable()?"photo masonry":"original procedural fallback")<<"\n";
                 if(app.modernLandscape&&!noScenery&&!noDistantForest)gpu->initForest(fullForestLod);
                 std::cout<<"Distant woodland: "<<(gpu->distantForestAvailable()?"instanced original trees":"sparse backdrop fallback")<<"\n";
                 std::cout<<"CC0 ferns: "<<(gpu->photoFernAvailable()?"instanced photo fronds":"original procedural fallback")<<"\n";
@@ -1414,6 +1426,10 @@ int main(int argc,char** argv){
                     if(smoke&&gpu->groundPhotoAvailable()){
                         if(!gpu->photoGroundSmoke())throw std::runtime_error("CC0 ground readback failed");
                         std::cout<<"CC0 ground isolated albedo/detail readback: PASS\n";
+                    }
+                    if(smoke&&gpu->stonePhotoAvailable()){
+                        if(!gpu->stoneFacingSmoke())throw std::runtime_error("Stone wall photo/relief readback failed");
+                        std::cout<<"Stone facing four-axis albedo/relief readback: PASS\n";
                     }
                     if(smoke&&gpu->meadowPhotoAvailable()){
                         if(!gpu->meadowSmoke())throw std::runtime_error("CC0 meadow readback failed");
@@ -1544,6 +1560,7 @@ int main(int argc,char** argv){
                     std::cout<<"Vegetation: "<<gpu->vegetationCounts()[0]<<" distant, "<<gpu->vegetationCounts()[1]<<" low, "<<gpu->vegetationCounts()[2]<<" high; vertices "<<gpu->vegetationSubmitted()-gpu->coverSubmitted()<<" / "<<gpu->vegetationBaseline()<<" (unculled previous preset)\n";
                     std::cout<<"Ground cover: "<<gpu->coverCounts()[1]<<" low, "<<gpu->coverCounts()[2]<<" high patches, "<<gpu->coverSubmitted()<<" vertices\n";
                     std::cout<<"Scanned rock active="<<gpu->scannedRockActive()<<"; instances/triangles/draws="<<gpu->scannedRockInstances()<<"/"<<gpu->scannedRockTriangles()<<"/"<<gpu->scannedRockDraws()<<"; bytes="<<gpu->scannedRockBytes()<<"\n";
+                    std::cout<<"Photo tower facing tier/vertices/draws="<<gpu->stonePhotoTier()<<"/"<<gpu->stoneFacingVertices()<<"/"<<gpu->stoneFacingDraws()<<"\n";
                     std::cout<<"Distant woodland instances/triangles/draws/bytes="<<gpu->distantForestInstances()<<"/"<<gpu->distantForestTriangles()<<"/"<<gpu->distantForestDraws()<<"/"<<gpu->distantForestBytes()<<"\n";
                     std::cout<<"Photo fern instances/triangles/draws/bytes="<<gpu->photoFernInstances()<<"/"<<gpu->photoFernTriangles()<<"/"<<gpu->photoFernDraws()<<"/"<<gpu->photoFernBytes()<<"\n";
                     std::cout<<"Leaf cards vertices/draws="<<gpu->leafCardVertices()<<"/"<<gpu->leafCardDraws()<<"\n";

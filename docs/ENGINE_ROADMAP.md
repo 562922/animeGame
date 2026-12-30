@@ -1648,3 +1648,89 @@ and the high-only layer gives a deliberate quality tradeoff; further
 work should investigate far directional impostors or indexed shared
 templates and validate real hardware. No device-wide or AAA/120 FPS
 claim is made.
+
+### Photo masonry on continuous tower facing
+
+The two original decorative towers have continuous shaft facings
+between their existing dressed-stone trim and arch. The new optional
+CC0 [Stone Wall material](../engine/assets/README.md) adds actual
+weathered rubble albedo and normal/AO/roughness at its documented
+2 m scale, with mild cool tint. Only the sixteen vertical shaft
+triangles (48 vertices) are marked; the separately modeled arch
+segments, trim/caps, window ornament, road and curb materials do
+not receive an artificial second mortar grid. No geometry, caster,
+collision, canon data or gameplay changed.
+
+Rather than duplicating an additional large static mesh, the
+existing CPU spatial ranges record marked facing spans during
+construction of the low, high, rock-filtered and fern-filtered
+buffers. If the photo material initialized successfully and
+textures are enabled, a bounded ordered partition of the visible
+spans renders the remaining opaque vertices with the existing
+program and the facing spans with the same bound VBO using a
+separate masonry shader. The shader uses the same vertex
+projection, shared packed-depth directional shadow comparison,
+sun/ambient/specular and atmospheric haze convention. UV axes
+are positive world Z/Y or X/Y according to the vertical face.
+Medium uses albedo only, high uses signed texture tangent normals
+with roughness and AO. The pass temporarily rebinds existing
+units 7/0 (and reads existing shadow unit 2), then restores them;
+there are no additional simultaneous fragment samplers, global
+opaque material branches, extra terrain meshes, or frame uploads.
+Low, SDL, missing/invalid/upload failure and `--no-photo-stone`
+use the unchanged original full draw spans. The pure partition
+test verifies exact coverage with overlapping/gapped visibility
+spans; invalid marked ranges are rejected.
+
+Actual GLES3 four-axis texture/relief framebuffer comparison
+identified 20,953 red-channel pixel changes above two levels across four
+orientations, all GL checks clean. In the normal straight scene
+tier 2 uses 48 vertices / one additional multi-draw API call; total
+static submitted vertices remain 19,653 and fixed caster vertices
+35,112. The disabled capture exactly matches the previous
+renderer. The enabled frame changes only the visible tower
+rectangle (x 318–641, y 53–229), RGB mean absolute difference
+0.363/255 and 13,825 pixels above five levels. The actual normal
+gameplay shot shows rougher rubble facing while retaining the
+original arch stones. It is a focal-point visual improvement,
+not a complete architectural or AAA quality pass.
+
+A second internal diagnostic renders the same real world from a
+close camera centered just inside the gate (no HUD and no changes to
+game state). The source-derived facing shows natural individual
+rough stones, weathering and uneven mortar; the former repeating
+rectangular procedural grid is absent from the shafts. The close
+on/off frames differ by RGB mean 4.054/255, 109,682 pixels above five
+levels; caps, arch rings, terrain and actors remain the original
+materials. The normal orbit images with culling enabled/disabled
+are byte-identical.
+
+The actual forced GLES2 smoke reports the identical four-axis
+20,953-pixel relief result. Medium GLES2 reports tier 1 / 48 vertices /
+one draw; low and SDL retain original rendering. Scanned-rock-only,
+fern-only, both optional effects initialized, and both disabled
+exercise all four static span layouts; high submits 48 facing
+vertices in each. The missing asset capture is exactly the disabled
+capture. Normal high/medium/orbit, GLES2 touch, SDL touch and low
+interaction smoke all passed. The 27 strict native regression
+cases (including the new partition and real asset checks), eight
+Node unit tests and isolated legacy simulation passed.
+
+Two off/on/on/off repetitions at 960×600 high detail, uncapped
+and no VSync, 60 warm-up + 240 measured frames:
+
+| Source | Loop mean / p50 / p95 (ms) | GPU elapsed mean / p50 / p95 (ms) |
+| --- | --- | --- |
+| Procedural 1 | 123.428 / 119.308 / 157.787 | 116.928 / 114.906 / 152.652 |
+| Photo 1 | 127.737 / 125.345 / 156.298 | 121.007 / 120.732 / 156.568 |
+| Photo 2 | 124.677 / 123.668 / 146.558 | 116.988 / 115.624 / 143.000 |
+| Procedural 2 | 130.663 / 128.359 / 163.743 | 123.657 / 122.188 / 161.449 |
+
+Same route endpoint, 239/240 GPU samples each, same geometry and
+240 warmed static-shadow copies. The source material adds at most
+48 marked vertices in a separate draw (not additional geometry)
+with comparable software-rendered timings, no reliable increase
+or throughput improvement in these noisy runs. The extra runtime
+textures nominally consume 458,752 bytes at base level plus mips;
+the file is 458,764 B. Actual hardware and physical cadence remain
+unverified.

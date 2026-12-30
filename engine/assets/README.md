@@ -210,3 +210,36 @@ bounded template meshes and one 256² RGBA atlas; SHA-256
 Base alpha coverage at threshold 0.5 is 15.51%. The client generates nine
 coverage-preserving mips with the same cutout pipeline as tree foliage.
 The original procedural ferns remain the fallback.
+
+## Photo stone tower facing — Stone Wall
+
+- [Poly Haven Stone Wall](https://polyhaven.com/a/stone_wall),
+  photography by Charlotte Baglioni, processing by Dario Barresi;
+  [CC0](https://polyhaven.com/license), documented 2 m tile width.
+  Provider [file listing](https://api.polyhaven.com/files/stone_wall)
+  retrieved December 30, 2026. Exact three inputs verified against
+  provider byte sizes and MD5; SHA-256 below.
+
+| Source file | Bytes | SHA-256 |
+| --- | ---: | --- |
+| stone_wall_diff_1k.jpg | 836,975 | `390969aead48d9a10ac731a5e0af8761cc4ed89faa02ba775b913930b4398d87` |
+| stone_wall_nor_gl_1k.jpg | 1,172,420 | `801d7ff8bc472e5ad95872546c19a4c63cc776060b4ced629fece2d08591964e` |
+| stone_wall_arm_1k.jpg | 586,703 | `649dda525fe8d683f17f69bdebe211d30013ee7232919a740bbd534f9c177a48` |
+
+Download each from the verified provider listing into a local directory
+and reproduce with Pillow and NumPy:
+
+```sh
+python3 engine/asset_tools/prepare_stone_wall.py /path/to/verified/source engine/assets/stone_wall.ground
+```
+
+The existing versioned checksummed surface payload contains 256²
+diffuse RGB (linear-light reduction, re-encoded sRGB) and RGBA detail
+(signed normal XY with neutral 128, roughness, AO). Exact 458,764 bytes,
+SHA-256 `538de1d590309e7ef7de9befa506896ba5d1448ef8ada7609f45d8d0223de78b`.
+No displacement, metallic or source preview art is copied. Runtime uses
+world-planar 2 m UV and the actual diffuse with a slight cool tint to
+fit original cut-stone trim. The photo includes mortar, so only
+continuous tower shaft vertical facings use it; individual existing
+arch stones, caps and curbs retain their original material. No SDK,
+game engine, live download, or source anime artwork is used.

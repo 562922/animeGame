@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Offline preparation of the verified CC0 Stone Wall asset, no runtime download."""
+import argparse
+import hashlib
+from pathlib import Path
+import struct
+import numpy as np
+from PIL import Image
+from prepare_rock_ground import SIZE, downsample, byte, fnv1a
+
+SOURCES = {
+    "diff": "390969aead48d9a10ac731a5e0af8761cc4ed89faa02ba775b913930b4398d87",
+    "nor_gl": "801d7ff8bc472e5ad95872546c19a4c63cc776060b4ced629fece2d08591964e",
+    "arm": "649dda525fe8d683f17f69bdebe211d30013ee7232919a740bbd534f9c177a48",
+}
+def source(folder,kind):
+    path=folder/f"stone_wall_{kind}_1k.jpg"
+    if hashlib.sha256(path.read_bytes()).hexdigest()!=SOURCES[kind]:
+        raise ValueError(f"Incorrect source hash: {path.name}")
+    with Image.open(path) as im:
+        if im.size!=(1024,1024) or im.mode!="RGB":
+            raise ValueError("Unexpected source image")
+        return np.asarray(im,dtype=np.float32)[::-1]/255.0
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source_dir",type=Path)
+    parser.add_argument("output",type=Path)
+    args=parser.parse_args()
+    diffuse=source(args.source_dir,"diff")
+    linear=np.where(diffuse<=.04045,diffuse/12.92,((diffuse+.055)/1.055)**2.4)
+    linear=downsample(linear)
+    rgb=byte(np.where(linear<=.0031308,12.92*linear,1.055*linear**(1/2.4)-.055))
+    normal=downsample(source(args.source_dir,"nor_gl")*2-1)
+    normal/=np.maximum(np.linalg.norm(normal,axis=2,keepdims=True),1e-6)
+    xy=np.rint(128+127*np.clip(normal[:,:,:2],-1,1)).astype(np.uint8)
+    arm=byte(downsample(source(args.source_dir,"arm")))
+    detail=np.concatenate((xy,arm[:,:,1:2],arm[:,:,0:1]),axis=2)
+    assert rgb.shape==(SIZE,SIZE,3) and detail.shape==(SIZE,SIZE,4)
+    data=rgb.tobytes()+detail.tobytes()
+    args.output.parent.mkdir(parents=True,exist_ok=True)
+    args.output.write_bytes(b"AINCGND1"+struct.pack("<I",fnv1a(data))+data)
+    print(args.output,args.output.stat().st_size,hashlib.sha256(args.output.read_bytes()).hexdigest())
+if __name__=="__main__":
+    main()
