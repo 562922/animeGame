@@ -49,7 +49,7 @@ varying mediump vec4 vMaterial;
     vDepth=z;
 }
 )GLSL";}
-inline std::string worldFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail,uMeadowDiffuse;
+inline std::string worldFragment(bool fullMeadowSampling=false){return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail,uMeadowDiffuse;
 uniform mediump int uDetail,uShadowQuality,uAtmosphere,uPhotoGround,uPhotoMeadow;
 uniform mediump vec2 uShadowTexel;
 uniform mediump vec3 uEye;
@@ -137,11 +137,21 @@ void main(){
     }else if(meadow&&uPhotoMeadow==2){
         // Grass normal XY shares the RG channels of the ground relief
         // sampler. Earth continues to read its original BA slopes.
+#ifndef AINCRAD_FULL_MEADOW
+        // At exactly zero weight the relief sample and tangent basis have
+        // no influence. Keep the same final normalization and sun gate.
+        // The fade is already C1-continuous, so the branch boundary has
+        // no hard material discontinuity.
+        if(meadowWeight<=0.0)n=normalize(n);
+        else
+#endif
+        {
         vec2 xy=(texture2D(uGroundRelief,meadowUv).rg*255.0-128.0)/127.0*.66*meadowWeight;
         // The meadow UVs are world X/Z. Construct a stable tangent frame
         // projected onto the geometric normal for gently sloped terrain.
         vec3 T=normalize(vec3(1.0,0.0,0.0)-n*n.x),B=normalize(cross(T,n));
         n=normalize(T*xy.x+B*xy.y+n*sqrt(max(.02,1.0-dot(xy,xy))));
+        }
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
     }else if(rock&&uDetail==2){
         n=reliefNormal(n,2.0);
@@ -154,16 +164,21 @@ void main(){
     vec3 surface=vColor.rgb;
     if(photo)surface=texture2D(uPhotoDiffuse,photoUv).rgb;
     else if(meadow){
-        vec4 ground=texture2D(uMeadowDiffuse,meadowUv);
-        // Original broad-scale variation breaks the obvious 2.1-metre
-        // repeat; no discontinuous fract-driven UV derivatives.
+        // Always retain the original broad-scale variation. A full
+        // meadow sample at a zero fade weight cannot contribute albedo
+        // or occlusion, and would waste a mip lookup on every hill pixel.
         float patch=smoothstep(.61,.82,texture2D(uMaterials,vPosition.xz*.018).r);
-        vec3 closeColor=ground.rgb*mix(vec3(.64,.72,.59),vec3(.83,.89,.76),patch);
         vec3 broadColor=vColor.rgb*mix(vec3(.82,.90,.83),vec3(1.02,1.02,.98),patch);
-        // Distant terrain uses broad original color instead of a repeating
-        // high-contrast photo pattern across every visible hillside.
-        surface=mix(broadColor,closeColor,meadowWeight);
-        if(uPhotoMeadow==2)occlusion=mix(1.0,mix(.66,1.0,ground.a),meadowWeight);
+#ifndef AINCRAD_FULL_MEADOW
+        if(meadowWeight<=0.0)surface=broadColor;
+        else
+#endif
+        {
+            vec4 ground=texture2D(uMeadowDiffuse,meadowUv);
+            vec3 closeColor=ground.rgb*mix(vec3(.64,.72,.59),vec3(.83,.89,.76),patch);
+            surface=mix(broadColor,closeColor,meadowWeight);
+            if(uPhotoMeadow==2)occlusion=mix(1.0,mix(.66,1.0,ground.a),meadowWeight);
+        }
     }else if(rock&&uDetail!=0){
         vec4 noise=texture2D(uMaterials,vMaterial.xy);
         float grain=texture2D(uMaterials,vMaterial.xy*3.4).g;

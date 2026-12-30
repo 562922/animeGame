@@ -1461,3 +1461,64 @@ p95. This is a tracked art/performance tradeoff, not a speedup or
 hardware performance guarantee. Next optimize the far meadow
 material where close-detail contribution fades to zero, before
 raising distant vegetation density.
+
+### Fade-complete meadow sampling
+
+The stitched terrain makes the old meadow material evaluate near-photo
+detail over many more distant pixels. The existing fade reaches zero
+at 36 m of view depth, yet the original shader still sampled the
+close diffuse/occlusion and high-quality normal map and constructed a
+tangent frame at that distance. The default shader now branches only
+at **zero** meadow fade weight: preserve the broad-scale patch color,
+unit normal, original sun/visibility gate and initial unit occlusion,
+but omit the unused close-detail samples and tangent reconstruction.
+For positive fade weight the original sample/mix math remains, including
+all near geometry and the smooth 14–36 m transition. All other materials,
+shadow rules, sampler bindings and scene geometry are unchanged.
+`--full-meadow-sampling` compiles the unconditional reference path,
+not a runtime branch or extra sampler. There are no added render passes
+during normal gameplay.
+
+A smoke-only alternate shader compares both actual GLSL variants at
+8, 14, 25, 35.9, 36, 36.1 and 60 m view depth at both meadow tiers,
+and on a tilted triangle pair spanning the fade boundary in one draw.
+A deliberately substituted detail/albedo texture must alter close
+pixels but have no effect at 60 m. The GLES3 readback compared
+589,824 color channels exactly, with 8,356 near pixels altered by the
+map substitution, all 9,216 far pixels colored, and the far frame
+independent of the close maps. The normal straight capture is
+byte-identical to the prior stitched landscape. Because implicit-differential
+texture LOD can be driver dependent at a divergent branch boundary,
+the fade-crossing readback and actual scene comparisons are retained;
+physical GPU/mobile/frame-cadence checks remain future work.
+
+Actual forced GLES2 produced the same 589,824-channel exact
+comparison and near/far substitution result. Actual straight and
+orbit captures were byte-identical in both shader modes and to
+the previous renderer. The no-photo-meadow procedural fallback
+captures also match exactly A/B. GLES3 high and orbit, GLES2 high
+and touch plus SDL touch interaction passed. All 24 strict native
+UBSan cases, eight Node unit tests and isolated legacy simulation
+passed. This demonstrates output equivalence on the available
+GLES implementations, not a guarantee across all GPU compilers.
+
+Two full/short/short/full repetitions on the same 960×600
+high-detail offscreen software route, 60 warm-up + 240 measured
+frames, no cap/no VSync:
+
+| Sampling | Loop mean / p50 / p95 (ms) | GPU elapsed mean / p50 / p95 (ms) |
+| --- | --- | --- |
+| Full 1 | 132.745 / 128.999 / 170.433 | 125.457 / 123.272 / 168.840 |
+| Short 1 | 125.304 / 125.318 / 146.961 | 118.920 / 118.338 / 146.798 |
+| Short 2 | 126.648 / 125.349 / 150.802 | 119.923 / 118.436 / 148.761 |
+| Full 2 | 124.504 / 122.283 / 151.670 | 117.429 / 116.912 / 145.862 |
+
+Each run used the same route endpoint, geometry, 240 dynamic
+shadow updates and 239/240 completed GPU queries. The reference
+run-to-run spread is larger than the average difference; the
+software timing does not establish a reliable speedup. The
+short variant removes one nominal close texture sample per fully
+faded medium-tier grass fragment and two at high detail, with
+equivalent output; the actual compiler/driver may choose how
+to schedule those branches. Keep the reference flag for device
+A/B. No hardware or 120 FPS claim.
