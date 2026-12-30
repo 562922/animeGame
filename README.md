@@ -115,7 +115,13 @@ to force instance uploads for an identical-geometry benchmark, and
 `--no-ground-cover` to disable both grass-detail paths. Trees use an original
 branched, nested-lobe tree kit with a fixed compact shadow representation;
 `--legacy-trees` restores the earlier kit, and `--full-tree-shadows` selects
-the detailed high-tier shadow casters for the new kit. The GPU path
+the detailed high-tier shadow casters for the new kit. Original boars now
+use a rough directional coat with continuous profile pigmentation, a
+curved ivory tusk mesh and staggered dorsal bristles at high detail.
+The coat reuses the existing packed texture without another sampler;
+medium and low retain the simpler silhouettes. `--legacy-boars`
+restores the earlier geometry and leather shading for reference.
+The GPU path
 is a foundation for richer materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target
 (8.33 ms total frame budget), not a verified universal minimum. The settings

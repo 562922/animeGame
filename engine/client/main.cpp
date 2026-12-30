@@ -413,13 +413,14 @@ public:
     // center offset in the perpendicular sagittal plane. Endpoint poles
     // are collapsed with one triangle per sector, seam UVs stay continuous.
     struct Ring{float y,rx,rz,z;};
-    void profile(Vec3 center,Basis basis,Color color,Surface material,std::initializer_list<Ring> rings){
+    void profile(Vec3 center,Basis basis,Color color,Surface material,std::initializer_list<Ring> rings,bool dorsal=false){
         const unsigned sectors=detailed?10u:6u,stride=sectors+1;
         const unsigned count=static_cast<unsigned>(rings.size());
         if(count<3||count*stride>256)return;
         const auto* rs=rings.begin();
         std::array<Vec3,256> positions{},normals{};
         std::array<std::array<float,2>,256> uvs{};
+        std::array<Color,256> colors{};
         constexpr float pi=3.14159265359f;
         for(unsigned i=0;i<count;i++){
             const auto& r=rs[i];const auto& lo=rs[i?i-1:i];const auto& hi=rs[std::min(i+1,count-1)];
@@ -436,6 +437,14 @@ public:
                 }
                 normals[k]=rotate(transform(basis,n));
                 uvs[k]={float(j)/sectors,(r.y-rs[0].y)/(rs[count-1].y-rs[0].y)};
+                if(dorsal){
+                    // The longitudinal basis has local +z pointing down.
+                    // Darker saddle and softer underside are intrinsic coat
+                    // pigmentation, not baked illumination. Match the seam.
+                    const float top=std::max(0.f,-si),bottom=std::max(0.f,si);
+                    const float factor=(r.rx==0)? .85f : 1.f-.30f*top*top-.12f*bottom*bottom;
+                    colors[k]=shade(color,factor);
+                }
             }
         }
         std::size_t base=0;
@@ -443,15 +452,19 @@ public:
             base=indexed->baseFor(count*stride);
             const auto desc=aincrad_render::mapping(material);
             for(unsigned k=0;k<count*stride;k++){
-                const auto p=positions[k],n=normals[k];const auto uv=uvs[k];
-                indexed->vertices.push_back({p.x,p.y,p.z,n.x,n.y,n.z,color.r/255.f,color.g/255.f,color.b/255.f,color.a/255.f,
+                const auto p=positions[k],n=normals[k];const auto uv=uvs[k];const auto paint=dorsal?colors[k]:color;
+                indexed->vertices.push_back({p.x,p.y,p.z,n.x,n.y,n.z,paint.r/255.f,paint.g/255.f,paint.b/255.f,paint.a/255.f,
                     uv[0]*desc.repeats,uv[1]*desc.repeats,float(material),desc.roughness});
             }
         }
         const auto face=[&](unsigned a,unsigned b,unsigned c){
             if(indexed)indexed->face(base,{a,b,c});
-            else mesh->push_back({positions[a],positions[b],positions[c],color,material,true,
-                {normals[a],normals[b],normals[c]},{uvs[a],uvs[b],uvs[c]},true});
+            else{
+                Triangle t{positions[a],positions[b],positions[c],color,material,true,
+                    {normals[a],normals[b],normals[c]},{uvs[a],uvs[b],uvs[c]},true};
+                if(dorsal){t.cornerColors={colors[a],colors[b],colors[c]};t.blended=true;}
+                mesh->push_back(t);
+            }
         };
         for(unsigned i=0;i+1<count;i++)for(unsigned j=0;j<sectors;j++){
             const unsigned a=i*stride+j,b=a+1,d=a+stride,c=d+1;
@@ -569,35 +582,77 @@ void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool de
     }
 }
 template<class Mesh>
-void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed){
+void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true){
     const auto& pose=enemy.pose;
     const float scale=enemy.maxHp>40?1.32f:1.f;
     const Color fur=enemy.maxHp>40?Color{111,72,59,255}:Color{85,72,57,255};
     const Color dark{45,39,33,255},snout{113,89,77,255},ivory{218,202,161,255};
+    const auto coat=natural?Surface::Fur:Surface::Leather;
     ModelBuilder m(mesh,enemy.position,pose.heading,scale,detailed);
     const float bob=.022f*std::abs(pose.step());
     // A continuous longitudinal body: narrow rump, high shoulder ridge,
     // wedge-shaped head, pronounced jowls, and broad flat snout.
     const Basis forward{{1,0,0},{0,0,1},{0,-1,0}};
-    m.profile({0,.60f+bob,0},forward,fur,Surface::Leather,{{-.83f,0,0,.05f},{-.74f,.24f,.26f,.04f},
+    m.profile({0,.60f+bob,0},forward,fur,coat,{{-.83f,0,0,.05f},{-.74f,.24f,.26f,.04f},
         {-.49f,.33f,.34f,.02f},{-.10f,.36f,.36f,-.01f},{.29f,.39f,.43f,-.065f},
-        {.52f,.32f,.39f,-.025f},{.64f,.24f,.28f,.055f},{.75f,0,0,.09f}});
-    m.profile({0,.62f+bob,0},forward,shade(fur,.91f),Surface::Leather,{{.33f,0,0,-.09f},{.48f,.27f,.30f,-.02f},
+        {.52f,.32f,.39f,-.025f},{.64f,.24f,.28f,.055f},{.75f,0,0,.09f}},natural);
+    m.profile({0,.62f+bob,0},forward,shade(fur,.91f),coat,{{.33f,0,0,-.09f},{.48f,.27f,.30f,-.02f},
         {.65f,.265f,.282f,.01f},{.82f,.185f,.212f,.08f},{1.02f,.128f,.133f,.14f},
-        {1.15f,.134f,.107f,.16f},{1.18f,0,0,.16f}});
+        {1.15f,.134f,.107f,.16f},{1.18f,0,0,.16f}},natural);
     m.oval({0,.46f+bob,1.15f},{.145f,.103f,.045f},snout,Surface::Leather);
     for(float side:{-1.f,1.f}){
         if(detailed){
-            m.oval({side*.063f,.485f+bob,1.186f},{.029f,.020f,.009f},dark,Surface::Flat);
-            m.oval({side*.238f,.757f+bob,.715f},{.026f,.022f,.029f},{31,24,18,255},Surface::Flat);
-            // Flattened pointed ears and two-segment curved tusks.
-            m.fittedLimb({side*.21f,.85f+bob,.49f},{side*.345f,1.08f+bob,.38f},.084f,.035f,dark,Surface::Leather,.36f);
-            const Vec3 root{side*.155f,.43f+bob,.91f},bend{side*.218f,.37f+bob,1.025f},tip{side*.234f,.53f+bob,1.12f};
-            m.fittedLimb(root,bend,.043f,.040f,ivory,Surface::Flat,.83f);
-            m.fittedLimb(bend,tip,.032f,.030f,ivory,Surface::Flat,.12f);
+            if(natural){
+                // Smaller eyes with a surrounding pigmented brow, a nostril
+                // sunk into the muzzle, and a soft ear with a darker inset.
+                m.oval({side*.063f,.485f+bob,1.188f},{.022f,.014f,.007f},dark,Surface::Flat);
+                m.oval({side*.234f,.758f+bob,.715f},{.035f,.028f,.032f},dark,coat);
+                m.oval({side*.260f,.759f+bob,.722f},{.013f,.014f,.017f},{22,17,12,255},Surface::Flat);
+                const Vec3 earRoot{side*.205f,.84f+bob,.50f},earTip{side*.34f,1.09f+bob,.37f};
+                m.fittedLimb(earRoot,earTip,.074f,.032f,dark,coat,.22f);
+                m.flat({side*.20f,.88f+bob,.52f},{side*.265f,.89f+bob,.49f},{side*.32f,1.045f+bob,.414f},{94,67,57,255},Surface::Leather);
+                // A single tapered curved profile. The sagittal offsets
+                // bend the ivory tip upward without two intersecting joints.
+                m.profile({side*.196f,.43f+bob,.88f},forward,ivory,Surface::Skin,
+                    {{0,0,0,0},{.04f,.041f,.038f,.015f},{.11f,.037f,.032f,.049f},
+                     {.17f,.027f,.024f,.051f},{.22f,.015f,.014f,-.009f},{.25f,0,0,-.104f}});
+            }else{
+                m.oval({side*.063f,.485f+bob,1.186f},{.029f,.020f,.009f},dark,Surface::Flat);
+                m.oval({side*.238f,.757f+bob,.715f},{.026f,.022f,.029f},{31,24,18,255},Surface::Flat);
+                // Flattened pointed ears and two-segment curved tusks.
+                m.fittedLimb({side*.21f,.85f+bob,.49f},{side*.345f,1.08f+bob,.38f},.084f,.035f,dark,Surface::Leather,.36f);
+                const Vec3 root{side*.155f,.43f+bob,.91f},bend{side*.218f,.37f+bob,1.025f},tip{side*.234f,.53f+bob,1.12f};
+                m.fittedLimb(root,bend,.043f,.040f,ivory,Surface::Flat,.83f);
+                m.fittedLimb(bend,tip,.032f,.030f,ivory,Surface::Flat,.12f);
+            }
         }
     }
-    if(detailed)for(int i=0;i<10;i++){
+    if(detailed&&natural){
+        // Stagger short tapered bristle clumps across the actual shoulder
+        // ridge. Layering and varied lengths avoid the old even comb.
+        for(int i=0;i<11;i++){
+            float t=float(i)/10.f,z=-.43f+.89f*t;
+            // Interpolate the existing longitudinal dorsal silhouette.
+            // Profile sectors have their uppermost vertices at sin(72°).
+            const auto top=[](float x){
+                constexpr std::array<float,4> pos{-.49f,-.10f,.29f,.52f};
+                constexpr std::array<float,4> y{.9034f,.9524f,1.074f,.996f};
+                for(unsigned k=1;k<pos.size();k++)if(x<=pos[k])
+                    return y[k-1]+(y[k]-y[k-1])*(x-pos[k-1])/(pos[k]-pos[k-1]);
+                return y.back();
+            };
+            const float ridge=top(z);
+            for(int strand=0;strand<3;strand++){
+                const float offset=(strand-1)*.042f;
+                const float baseY=ridge-.012f-std::abs(offset)*.16f+bob;
+                const float height=.038f+.055f*float((i*37+strand*17)%11)/10.f;
+                const float skew=.012f*float((i+strand)%3-1);
+                const Color bristle=shade(dark,.85f+.12f*strand);
+                m.flat({offset-.011f,baseY,z+.012f},{offset+.011f,baseY,z-.009f},
+                    {offset+skew,baseY+height,z-.056f-.02f*strand},bristle,Surface::Flat);
+            }
+        }
+    }else if(detailed)for(int i=0;i<10;i++){
         const float z=-.43f+.087f*i,y=.94f+bob+.16f*float(i)/10.f;
         const float height=.045f+.035f*float((i*37)%7)/6.f;
         const Vec3 a{-.033f,y,z},b{.033f,y,z},tip{.009f*float(i%3-1),y+height,z-.09f};
@@ -608,15 +663,15 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed){
         const float step=pose.step(i==0||i==3?0.f:3.14159265f);
         const Vec3 shoulder{side*.255f,.51f+bob,front*.39f},knee{side*.27f,.30f+bob,front*.38f+step*.09f-front*.055f};
         const Vec3 foot{side*.27f,.09f+std::max(0.f,step)*.055f,front*.39f+step*.21f};
-        m.fittedLimb(shoulder,knee,.109f,.133f,fur,Surface::Leather,.55f);
-        m.fittedLimb(knee,foot,.061f,.071f,shade(fur,.70f),Surface::Leather,.72f);
+        m.fittedLimb(shoulder,knee,.109f,.133f,fur,coat,.55f);
+        m.fittedLimb(knee,foot,.061f,.071f,shade(fur,.70f),coat,.72f);
         for(float toe:{-.028f,.028f})m.oval(foot+Vec3{toe,-.020f,.016f},{.034f,.068f,.090f},dark,Surface::Leather);
     }
-    m.fittedLimb({0,.67f+bob,-.75f},{0,.53f+bob,-.95f},.043f,.040f,dark,Surface::Leather,.34f);
+    m.fittedLimb({0,.67f+bob,-.75f},{0,.53f+bob,-.95f},.043f,.040f,dark,coat,.34f);
 }
 template<class Mesh>
 void makeDynamicWorld(const aincrad_render::DrawSnapshot& snapshot,Mesh& world,bool detailed,
-                      std::vector<aincrad_render::SpatialRange>& ranges){
+                      std::vector<aincrad_render::SpatialRange>& ranges,bool natural=true){
     world.clear();ranges.clear();
     const auto actor=[&](auto build){
         if constexpr(std::is_same_v<Mesh,aincrad_render::IndexedMesh>){
@@ -634,7 +689,7 @@ void makeDynamicWorld(const aincrad_render::DrawSnapshot& snapshot,Mesh& world,b
         }
     };
     for(const auto& enemy:snapshot.enemies)if(enemy.visible)
-        actor([&](){boarModel(world,enemy,detailed);});
+        actor([&](){boarModel(world,enemy,detailed,natural);});
     actor([&](){playerModel(world,snapshot,detailed);});
 }
 bool validModelMesh(const std::vector<Triangle>& mesh){
@@ -704,9 +759,9 @@ void appendVegetationCasters(const VegetationWorld& world,std::vector<aincrad_re
         }
     }
 }
-void renderWorld(SDL_Renderer* r,const aincrad_render::DrawSnapshot& snapshot,int w,int h,RenderScratch& scratch,bool detailed,bool culling,bool lod,bool cover){
+void renderWorld(SDL_Renderer* r,const aincrad_render::DrawSnapshot& snapshot,int w,int h,RenderScratch& scratch,bool detailed,bool culling,bool lod,bool cover,bool natural){
     const auto meshStart=std::chrono::steady_clock::now();
-    auto& world=scratch.dynamic;makeDynamicWorld(snapshot,world,detailed,scratch.actorRanges);
+    auto& world=scratch.dynamic;makeDynamicWorld(snapshot,world,detailed,scratch.actorRanges,natural);
     Camera cam(snapshot.position,snapshot.yaw,w,h);
     auto& tris=scratch.projected;tris.clear();
     const auto projectMesh=[&](const std::vector<Triangle>& mesh,std::size_t first,std::size_t count){
@@ -845,7 +900,7 @@ struct App{
     aincrad_render::Presentation presentation;
     aincrad_render::DrawSnapshot displayed{};
     std::optional<VerticalSlice> game;
-    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true,cover=true,multi=true,photoGround=true,photoMeadow=true,denseGrass=true,grassCache=true,leafCards=true;
+    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true,cover=true,multi=true,photoGround=true,photoMeadow=true,denseGrass=true,grassCache=true,leafCards=true,naturalBoars=true;
     bool mouseAttack=false,mouseOrbit=false;
     float mouseTurn{};
     int selection=0,width=960,height=600;
@@ -977,11 +1032,11 @@ struct App{
                 targetW=sw;targetH=sh;
             }
             if(sceneTarget&&SDL_SetRenderTarget(r,sceneTarget)==0){
-                renderWorld(r,snapshot,sw,sh,renderScratch,detailed(),culling,lod,cover);
+                renderWorld(r,snapshot,sw,sh,renderScratch,detailed(),culling,lod,cover,naturalBoars);
                 SDL_SetRenderTarget(r,nullptr);SDL_RenderCopy(r,sceneTarget,nullptr,nullptr);sceneScaled=true;return;
             }
         }
-        renderWorld(r,snapshot,w,h,renderScratch,detailed(),culling,lod,cover);
+        renderWorld(r,snapshot,w,h,renderScratch,detailed(),culling,lod,cover,naturalBoars);
     }
     void drawTouch(Ui& ui,int w,int h){
         const Color fill{10,32,50,102},line{97,212,225,210};
@@ -1039,7 +1094,7 @@ struct App{
             if(gpu){
                 const auto start=std::chrono::steady_clock::now();
                 const bool rich=detailed();
-                makeDynamicWorld(displayed,renderScratch.gpuDynamic,rich,renderScratch.actorRanges);
+                makeDynamicWorld(displayed,renderScratch.gpuDynamic,rich,renderScratch.actorRanges,naturalBoars);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
                 gpu->world(Camera(displayed.position,displayed.yaw,w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround,photoMeadow,denseGrass,displayed.windPhase,grassCache,leafCards);
             }else drawScene(r,w,h,displayed);
@@ -1255,9 +1310,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],60,3600);
         if(!v){std::cerr<<"--benchmark expects 60..3600 frames\n";return 2;}bench.frames=*v;
     }else if(a=="--benchmark-warmup"&&i+1<argc){
@@ -1288,7 +1343,7 @@ int main(int argc,char** argv){
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app(!legacyTrees,!noScenery,!legacyLandscape);app.fullTreeShadows=fullTreeShadows;app.fullRockShadows=fullRockShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;if(startupScale)app.quality(startupScale);
+    App app(!legacyTrees,!noScenery,!legacyLandscape);app.fullTreeShadows=fullTreeShadows;app.fullRockShadows=fullRockShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;app.naturalBoars=!legacyBoars;if(startupScale)app.quality(startupScale);
     SDL_Window* w=nullptr;
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
@@ -1420,6 +1475,7 @@ int main(int argc,char** argv){
                     if(smoke&&!gpu->canopySmoke())throw std::runtime_error("Canopy texture readback failed");
                     if(smoke)std::cout<<"Canopy texture readback: PASS\n";
                     if(smoke&&!gpu->rockSmoke())throw std::runtime_error("Natural rock material readback failed");
+                    if(smoke&&!gpu->furSmoke())throw std::runtime_error("Directional fur material readback failed");
                     if(smoke)std::cout<<"Natural rock texture and relief readback: PASS\n";
                     if(smoke&&!gpu->reliefSmoke())throw std::runtime_error("Material relief readback failed");
                     if(smoke)std::cout<<"Material relief readback: PASS\n";

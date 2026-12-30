@@ -1549,6 +1549,33 @@ public:
         gl.Uniform1i(detail,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         return textureChanged>500&&reliefChanged>100&&hi-lo>8&&check();
     }
+    bool furSmoke(){
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(program);
+        gl.Uniform1i(shadowQuality,0);
+        gl.Uniform3f(eye,0,2,0);gl.Uniform3f(right,1,0,0);gl.Uniform3f(up,0,0,1);
+        gl.Uniform3f(forward,0,-1,0);gl.Uniform2f(projection,1,1);
+        gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);gl.ActiveTexture(GL_TEXTURE0);
+        const float m=float(Surface::Fur);
+        const Vertex a{-2,0,-2,0,1,0,.55f,.54f,.48f,1,0,0,m,.93f},b{2,0,-2,0,1,0,.55f,.54f,.48f,1,2,0,m,.93f},
+            c{2,0,2,0,1,0,.55f,.54f,.48f,1,2,2,m,.93f},d{-2,0,2,0,1,0,.55f,.54f,.48f,1,0,2,m,.93f};
+        upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
+        std::array<unsigned char,64*64*4> images[3]{};
+        for(int tier=0;tier<3;tier++){
+            gl.Uniform1i(detail,tier);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            gl.DrawArrays(GL_TRIANGLES,0,6);gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,images[tier].data());
+        }
+        unsigned textureChanged=0,reliefChanged=0;int lo=255,hi=0;
+        for(std::size_t i=0;i<images[0].size();i+=4){
+            if(std::abs(int(images[0][i])-int(images[1][i]))>3)++textureChanged;
+            if(std::abs(int(images[1][i])-int(images[2][i]))>3)++reliefChanged;
+            lo=std::min(lo,int(images[1][i]));hi=std::max(hi,int(images[1][i]));
+        }
+        gl.Uniform1i(detail,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        std::cout<<"Fur readback changed="<<textureChanged<<" tier difference="<<reliefChanged<<" range="<<hi-lo<<"\n";
+        return textureChanged>500&&images[1]==images[2]&&hi-lo>8&&check();
+    }
     bool photoGroundSmoke(){
         if(!photoReady)return false;
         begin(64,64);if(!scaledTarget(64,64))return false;

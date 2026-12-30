@@ -186,6 +186,22 @@ void main(){
         float lichen=smoothstep(.66,.84,noise.r)*smoothstep(.16,.75,n.y);
         surface*=clamp(.77+.30*noise.g+.27*grain,.72,1.12);
         surface=mix(surface,surface*vec3(.78,.98,.76),lichen*.45);
+    }else if(material>12.5&&material<13.5){
+        // Directional hair grain: the shared periodic texture contains
+        // long narrow bark ridges and separate blade noise. Stretch these
+        // along the local profile axis, with fine variation in one lookup.
+        // Integer circumferential repeats keep the profile seam tileable.
+        if(uDetail!=0){
+            vec4 hair=texture2D(uMaterials,vMaterial.xy*vec2(2.0,1.0));
+            // Grass-channel blade noise contributes broken short fibers,
+            // with only a little of the longer ridge signal. This avoids
+            // long wood-like streaks on the muzzle and shoulder.
+            float strand=smoothstep(.62,.87,.78*hair.r+.22*hair.a);
+            surface*=mix(vec3(.76,.73,.70),vec3(1.30,1.23,1.14),strand);
+            surface*=.88+.17*hair.g;
+        }
+        // Soft, broad glancing response rather than a polished leather spot.
+        occlusion=.95;
     }else if(uPhotoMeadow>0&&material>10.5&&material<11.5){
         // Match the original geometry blades to the earthy mossy base.
         surface*=vec3(.83,.87,.80);
@@ -222,6 +238,11 @@ void main(){
     spec*=spec;spec*=spec;
     float wide=spec;spec*=spec;spec*=spec;
     spec=mix(spec,wide,roughness)*direct*mix(.23,.025,roughness);
+    if(material>12.5&&material<13.5){
+        float grazing=1.0-max(dot(n,viewDir),0.0);
+        spec*=.18;
+        lit+=base*vec3(.17,.13,.09)*(grazing*grazing)*direct;
+    }
     lit+=spec*vec3(1.0,0.92,0.78);
     vec3 srgb=sqrt(max(lit,vec3(0.0)));
     float haze=clamp(max(vDepth,0.0)*0.012,0.0,0.85);
