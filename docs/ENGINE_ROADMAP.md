@@ -847,3 +847,57 @@ software timing improvement in this noisy run; the new visible kit
 also costs more than legacy on this software renderer. Test real
 hardware and continue improving visual detail and pipeline efficiency
 rather than claim either a speedup or a 120 FPS milestone.
+
+### Original alpha-cutout canopy sprays
+
+The native high-quality preset now adds independently culled leaf sprays
+to the layered organic tree shells. Each original 128 × 128 RGBA texture
+is generated once from 35 pointed, irregular leaves, with color variation
+and vein shading. The eight explicit mip levels downsample alpha and
+alpha-weighted color, then adjust coverage independently against the
+base threshold (except the final 2 × 2 and 1 × 1 levels). No textures
+are fetched, and the previous opaque world fragment program does not
+contain a cutout or additional sampler. A dedicated depth-writing,
+non-blended alpha-test pass uses the same world projection, foliage
+lighting, fog and a conservative shadow receiver. The sprays do not
+cast shadows; the existing fixed opaque proxy remains the shadow
+approximation.
+
+Sprays follow the existing tree LOD decisions with independent bounds
+enclosing their actual vertices. High tree tiers have up to 102 sprays
+(204 triangles); low tree tiers use 24 sprays (48 triangles). Distant
+tiers, medium/low presets, and SDL fallback have no leaf cards. Optional
+program/texture creation failure leaves the previous opaque crowns
+intact. `--no-leaf-cards` disables the extra pass for direct comparisons,
+and `--legacy-trees` keeps the legacy tree kit. No new asset download or
+canonical geography is implied. Leaf draws use static buffers and the
+existing ordered multi-draw extension/fallback; no per-frame upload.
+A high straight screenshot submits 2,232 additional card vertices in
+one extension call. The base texture has 29.09% pixels above the alpha
+threshold. The extra leaf silhouettes visibly soften edges without
+replacing the opaque crown shells, still far from photorealism.
+
+The standalone native test covers deterministic mip generation and
+coverage, bounded non-casting geometry, valid normals/UVs, ordered
+ranges, invalid range rejection, tier selection and conservative
+frustum exclusion. Actual GLES readback renders an alpha-cutout green
+quad in front of a solid red background both orders: transparent
+texels expose red, and retained green leaves write depth identically
+regardless of submission order. The high straight screenshot with
+cards disabled matches the previous organic-tree screenshot exactly;
+enabled mean RGB delta is 0.582/255, 10,938 pixels differ by more
+than five levels. This improvement is additional visual detail,
+not a demonstrated speedup; physical-device performance remains
+unqualified.
+
+All 17 native strict UBSan tests, eight Node unit tests and isolated
+legacy smoke passed. High direct GLES smoke, forced GLES 2 touch
+smoke (including the cutout readback) and SDL touch smoke passed.
+High orbit culling on/off and sky first/last screenshots matched
+exactly. 960 × 600 normal-presentation uncapped/no-VSync synthetic
+route (60 warm-up, 240 measured): cards off mean/p50/p95
+133.49/45.69/457.98 ms, cards on 133.02/68.55/338.58 ms; elapsed
+query p50 142.53/141.21 ms with 239/236 ready samples respectively.
+Peak card submission 2,988 vertices in one API draw, same route
+end state. No reliable software speedup or slowdown established
+in this noisy paired run.

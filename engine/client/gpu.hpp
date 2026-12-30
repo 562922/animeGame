@@ -8,6 +8,7 @@
 #include "visibility.hpp"
 #include "vegetation_lod.hpp"
 #include "dense_grass.hpp"
+#include "leaf_cards.hpp"
 #include "shaders.hpp"
 #include "gpu_timer.hpp"
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
@@ -95,6 +96,11 @@ class Gpu {
     GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},treeMesh{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
     GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{},canopyTexture{},cloudTexture{},photoTextures[2]{},meadowTextures[2]{};
     int shadowSize{},activeShadow{},activePhoto{},activeMeadow{};
+    GLuint leafProgram{},leafMesh{},leafTexture{};
+    std::vector<leaf_cards::Object> leafRanges;
+    struct LeafUniforms{GLint eye,right,up,forward,projection,shadow,atmosphere;} leafU{};
+    std::size_t leafVertices{},leafDraws{};
+    bool leafReady{};
     GLuint grassProgram{},grassTufts[2]{},grassStream[2]{};
     std::array<GLsizei,2> grassVertices{};
     std::array<std::uint64_t,2> uploadedGrassRevision{UINT64_MAX,UINT64_MAX};
@@ -215,6 +221,56 @@ class Gpu {
         std::vector<std::array<float,3>> p;p.reserve(v.size());
         for(const auto& x:v)p.push_back({x.x,x.y,x.z});
         gl.BindBuffer(GL_ARRAY_BUFFER,b);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(p.size()*sizeof(p[0])),p.data(),GL_STATIC_DRAW);
+    }
+    void releaseLeaves(){
+        if(leafMesh&&gl.DeleteBuffers)gl.DeleteBuffers(1,&leafMesh);
+        if(leafTexture&&gl.DeleteTextures)gl.DeleteTextures(1,&leafTexture);
+        if(leafProgram&&gl.DeleteProgram)gl.DeleteProgram(leafProgram);
+        leafProgram=leafMesh=leafTexture=0;leafReady=false;leafRanges.clear();
+    }
+    void initLeaves(const std::vector<Vertex>& mesh,const std::vector<leaf_cards::Object>& ranges){
+        if(mesh.empty())return;
+        try{
+            if(ranges.size()>trees.size()||!leaf_cards::valid(ranges,mesh.size()))throw std::runtime_error("Invalid leaf card ranges");
+            leafRanges=ranges;leafProgram=link(shaders::worldVertex(),shaders::leafFragment());
+            gl.UseProgram(leafProgram);
+            const auto loc=[&](const char* name){return gl.GetUniformLocation(leafProgram,name);};
+            leafU={loc("uEye"),loc("uRight"),loc("uUp"),loc("uForward"),loc("uProjection"),loc("uShadowQuality"),loc("uAtmosphere")};
+            gl.Uniform1i(loc("uLeaves"),0);gl.Uniform1i(loc("uShadowMap"),2);
+            gl.GenTextures(1,&leafTexture);gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,leafTexture);
+            const auto mips=leaf_cards::mipChain();
+            for(std::size_t i=0;i<mips.size();i++){
+                const auto& image=mips[i];
+                gl.TexImage2D(GL_TEXTURE_2D,GLint(i),GL_RGBA,image.size,image.size,0,GL_RGBA,GL_UNSIGNED_BYTE,image.rgba.data());
+            }
+            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+            gl.GenBuffers(1,&leafMesh);upload(leafMesh,mesh,GL_STATIC_DRAW);
+            if(!leafMesh||!leafTexture||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Leaf cutout initialization failed");
+            leafReady=true;
+        }catch(const std::exception& e){
+            std::cerr<<"Optional leaf card fallback: "<<e.what()<<"\n";releaseLeaves();
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        }
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
+    }
+    template<class Camera>
+    void drawLeaves(const Camera& cam,const Frustum& frustum,bool culling,bool multi,bool atmosphere){
+        leaf_cards::spans(leafRanges,vegetation,frustum,culling,visible);
+        if(visible.empty())return;
+        gl.UseProgram(leafProgram);
+        gl.Uniform3f(leafU.eye,cam.eye.x,cam.eye.y,cam.eye.z);
+        gl.Uniform3f(leafU.right,cam.right.x,cam.right.y,cam.right.z);
+        gl.Uniform3f(leafU.up,cam.up.x,cam.up.y,cam.up.z);
+        gl.Uniform3f(leafU.forward,cam.forward.x,cam.forward.y,cam.forward.z);
+        gl.Uniform2f(leafU.projection,1.72f*screenH/screenW,1.72f);
+        gl.Uniform1i(leafU.shadow,activeShadow);gl.Uniform1i(leafU.atmosphere,atmosphere?1:0);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,leafTexture);
+        bind(leafMesh);for(const auto s:visible)leafVertices+=s.count;
+        leafDraws=drawSpans(visible,false,multi);
+        gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);gl.UseProgram(program);
     }
     void releaseDense(){
         if(gl.DeleteBuffers){gl.DeleteBuffers(2,grassTufts);gl.DeleteBuffers(2,grassStream);}
@@ -382,7 +438,7 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        timer.release();releaseDense();
+        timer.release();releaseDense();releaseLeaves();
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
@@ -394,7 +450,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={}){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -525,18 +581,18 @@ public:
         uploadCasters(shadowMeshes[1],highCast);shadowCounts[1]=GLsizei(highCast.size());
         overlay.reserve(16000);
         if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("GL buffer initialization failed");
-        initDense();
+        initDense();initLeaves(leafMeshVertices,leafObjects);
         std::cout<<"Depth renderer: "<<gl.GetString(GL_VERSION)<<" / "<<gl.GetString(GL_RENDERER)<<"\n";
         std::cout<<"Dense grass instancing: "<<(grassReady?gl.instancePath:"legacy geometry fallback")<<"\n";
     }
     void begin(int w,int h){
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeDense=false;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeDense=false;leafDraws=leafVertices=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true,bool denseGrass=true,float windPhase=0,bool grassCache=true){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true,bool denseGrass=true,float windPhase=0,bool grassCache=true,bool leafCards=true){
         const unsigned i=detailed?1:0;
         upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
         frameVertices=dynamic.size();frameIndices=indices.size();
@@ -607,6 +663,7 @@ public:
             drawsActors=visible.size();actorApiDraws=drawSpans(visible,true,multi);
         }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=actorApiDraws=1;}
         if(activeDense)drawDense(cam,frustum,scaleApplied?h:screenH,culling,windPhase,atmosphere,grassCache);
+        if(leafCards&&leafReady&&detailed)drawLeaves(cam,frustum,culling,multi,atmosphere);
         if(skyLast){
             gl.DepthMask(GL_FALSE);drawSky();gl.DepthMask(GL_TRUE);
         }
@@ -621,6 +678,9 @@ public:
     std::size_t staticSubmissions()const{return staticApiDraws;}
     std::size_t actorSubmissions()const{return actorApiDraws;}
     GpuTimer& benchmarkTimer(){return timer;}
+    std::size_t leafCardVertices()const{return leafVertices;}
+    std::size_t leafCardDraws()const{return leafDraws;}
+    bool leafCardAvailable()const{return leafReady;}
     bool denseGrassAvailable()const{return grassReady;}
     bool denseGrassActive()const{return activeDense;}
     const char* denseGrassPath()const{return grassReady?gl.instancePath:"legacy";}
@@ -689,6 +749,46 @@ public:
         for(std::size_t i=0;i<image.size();i+=4)if(image[i]!=windy[i]||image[i+1]!=windy[i+1]||image[i+2]!=windy[i+2])++changed;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
         return red>10&&green>10&&wrong==0&&image==reused&&changed>10&&check();
+    }
+    bool leafCardSmoke(){
+        if(!leafReady)return false;
+        begin(96,96);if(!scaledTarget(96,96))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        const auto quadSample=[](float z,float extent,float r,float g,float b){
+            const std::array<Vertex,4> v{{
+                {-extent,-extent,z,0,1,0,r,g,b,1,0,0},{extent,-extent,z,0,1,0,r,g,b,1,1,0},
+                {extent,extent,z,0,1,0,r,g,b,1,1,1},{-extent,extent,z,0,1,0,r,g,b,1,0,1}}};
+            return std::vector<Vertex>{v[0],v[1],v[2],v[0],v[2],v[3]};
+        };
+        const auto foreground=quadSample(2,1.7f,0,1,0),background=quadSample(4,5,1,0,0);
+        std::array<unsigned char,96*96*4> images[2]{};
+        for(unsigned i=0;i<2;i++){
+            gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            const auto near=[&](){
+                gl.UseProgram(leafProgram);
+                gl.Uniform3f(leafU.eye,0,0,0);gl.Uniform3f(leafU.right,1,0,0);gl.Uniform3f(leafU.up,0,1,0);gl.Uniform3f(leafU.forward,0,0,1);
+                gl.Uniform2f(leafU.projection,1,1);gl.Uniform1i(leafU.shadow,0);gl.Uniform1i(leafU.atmosphere,0);
+                gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,leafTexture);
+                upload(stream,foreground,GL_STREAM_DRAW);gl.DrawArrays(GL_TRIANGLES,0,6);
+            };
+            const auto far=[&](){
+                gl.UseProgram(program);gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);
+                gl.Uniform3f(eye,0,0,0);gl.Uniform3f(right,1,0,0);gl.Uniform3f(up,0,1,0);gl.Uniform3f(forward,0,0,1);gl.Uniform2f(projection,1,1);
+                upload(stream,background,GL_STREAM_DRAW);gl.DrawArrays(GL_TRIANGLES,0,6);
+            };
+            if(i){near();far();}else{far();near();}
+            gl.ReadPixels(0,0,96,96,GL_RGBA,GL_UNSIGNED_BYTE,images[i].data());
+        }
+        unsigned red=0,green=0;
+        for(unsigned y=12;y<84;y++)for(unsigned x=12;x<84;x++){
+            const auto at=(y*96+x)*4;
+            if(images[0][at]>images[0][at+1]+40)++red;
+            if(images[0][at+1]>images[0][at]+40)++green;
+        }
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);
+        return red>1200&&green>400&&images[0]==images[1]&&check();
     }
     bool depthSmoke(){
         begin(64,64);gl.Viewport(0,0,64,64);

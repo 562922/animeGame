@@ -1,5 +1,6 @@
 #pragma once
 #include "flora.hpp"
+#include "leaf_cards.hpp"
 
 namespace aincrad_render::flora {
 // A second original broadleaf kit with smoothly tapered wood, uneven
@@ -52,7 +53,7 @@ inline void organicLobe(std::vector<Face>& out,Point center,Point radius,Rgb bas
         else{face(a,b,c,color);face(a,c,d,color);}
     }
 }
-inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail){
+inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::vector<Face>* cards=nullptr){
     const bool high=detail==Detail::High,far=detail==Detail::Distant;
     std::vector<Face> out;out.reserve(high?organicHighBudget:far?organicFarBudget:organicLowBudget);
     const float height=.88f+.25f*random(seed+1),spread=.84f+.32f*random(seed+2);
@@ -76,11 +77,13 @@ inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail){
     const auto clusterMain=[&](Point p,Point r,Rgb c,std::uint32_t h){
         organicLobe(out,p,r,c,h,sides,rings);
         if(high)fringe(out,p,r,c,h+481,9);
+        if(cards&&!far)leaf_cards::cluster(*cards,p,r,c,h+991,high?leaf_cards::highSprays:leaf_cards::lowSprays);
     };
     const auto clusterSmall=[&](Point p,Point r,Rgb c,std::uint32_t h){
         if(far)return;
         organicLobe(out,p,r,c,h,high?7:6,high?4:3);
         if(high)fringe(out,p,r,c,h+781,5);
+        if(cards&&high)leaf_cards::cluster(*cards,p,r,c,h+971,leaf_cards::smallSprays);
     };
     // A principal elevated crown; small offset lobes create irregular
     // leaf edges rather than one geometric sphere.

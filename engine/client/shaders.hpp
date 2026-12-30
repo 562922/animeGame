@@ -272,6 +272,33 @@ void main(){
     if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
     gl_FragColor=vec4(mix(srgb,horizon,haze),1.0);
 })GLSL";}
+// Alpha testing is deliberately isolated from the opaque world and grass.
+inline std::string leafFragment(){return std::string(precision)+R"GLSL(
+uniform sampler2D uLeaves,uShadowMap;
+uniform mediump int uShadowQuality,uAtmosphere;
+varying mediump vec4 vColor,vMaterial;
+varying mediump vec3 vNormal;
+varying mediump float vDepth;
+)GLSL"+lightVarying+R"GLSL(void main(){
+    vec4 leaf=texture2D(uLeaves,vMaterial.xy);
+    if(leaf.a<.5)discard;
+    vec3 L=normalize(vec3(-.42,.82,-.27));
+    vec3 N=normalize(vNormal+vec3(0.0,.45,0.0));
+    float diffuse=max(dot(N,L),0.0);
+    float transmission=.20*max(-dot(N,L),0.0);
+    float shadow=1.0;
+    if(uShadowQuality!=0&&vShadow.z>0.0&&vShadow.z<1.0&&vShadow.x>0.0&&vShadow.x<1.0&&vShadow.y>0.0&&vShadow.y<1.0){
+        vec2 d=texture2D(uShadowMap,vShadow.xy).rg;
+        shadow=mix(.45,1.0,step(vShadow.z-.002,d.r+d.g/255.0));
+        shadow=mix(shadow,1.0,smoothstep(.45,.50,max(abs(vShadow.x-.5),abs(vShadow.y-.5))));
+    }
+    vec3 base=vColor.rgb*leaf.rgb;
+    vec3 rgb=base*sqrt(vec3(.54,.65,.67)+shadow*(diffuse+transmission)*vec3(.85,.83,.55));
+    float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
+    vec3 horizon=vec3(.64,.76,.81);
+    if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
+    gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
+})GLSL";}
 inline std::string shadowVertex(){return std::string(R"GLSL(attribute vec3 aPosition;
 )GLSL")+lightVarying+lightCoordinates+R"GLSL(void main(){vShadow=lightCoordinates(aPosition);gl_Position=vec4(vShadow*2.0-1.0,1.0);}
 )GLSL";}

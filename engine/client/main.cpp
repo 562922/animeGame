@@ -82,10 +82,15 @@ Color variation(Color c,int x,int y,unsigned seed){
         std::uint32_t(y)*19349663u^seed)&255u)/255.f;
     return {Uint8(std::min(255.f,c.r*f)),Uint8(std::min(255.f,c.g*f)),Uint8(std::min(255.f,c.b*f)),255};
 }
-void tree(std::vector<Triangle>& t,float x,float y,float z,float size,unsigned seed,aincrad_render::flora::Detail detail,bool organic){
-    const auto mesh=organic?aincrad_render::flora::organicBroadleaf(seed,detail):aincrad_render::flora::broadleaf(seed,detail);
+void tree(std::vector<Triangle>& t,float x,float y,float z,float size,unsigned seed,aincrad_render::flora::Detail detail,bool organic,std::vector<aincrad_render::Vertex>* cards=nullptr){
+    std::vector<aincrad_render::flora::Face> sprays;
+    const auto mesh=organic?aincrad_render::flora::organicBroadleaf(seed,detail,cards?&sprays:nullptr):aincrad_render::flora::broadleaf(seed,detail);
     const Vec3 origin{x,y,z};
     const auto point=[&](const auto& p){return origin+Vec3{p.x,p.y,p.z}*size;};
+    if(cards)for(const auto& f:sprays)for(unsigned i=0;i<3;i++){
+        const auto p=point(f.points[i]);const auto n=f.normals[i];
+        cards->push_back({p.x,p.y,p.z,n.x,n.y,n.z,f.color[0]/255.f,f.color[1]/255.f,f.color[2]/255.f,1,f.uv[i][0],f.uv[i][1]});
+    }
     for(const auto& f:mesh){
         Triangle tri{point(f.points[0]),point(f.points[1]),point(f.points[2]),
             {f.color[0],f.color[1],f.color[2],255},f.surface,f.castsShadow};
@@ -190,6 +195,8 @@ SpatialWorld spatialWorld(std::vector<Triangle> source){
 struct VegetationWorld{
     std::vector<Triangle> triangles;
     std::vector<aincrad_render::VegetationObject> objects;
+    std::vector<aincrad_render::Vertex> cards;
+    std::vector<aincrad_render::leaf_cards::Object> cardRanges;
 };
 VegetationWorld makeVegetation(bool organic){
     VegetationWorld result;
@@ -199,18 +206,24 @@ VegetationWorld makeVegetation(bool organic){
     result.triangles.reserve(treeBudget+144*(aincrad_render::ground_cover::maxHighFaces+aincrad_render::ground_cover::maxLowFaces));result.objects.reserve(173);
     const auto add=[&](float x,float y,float z,float scale,unsigned seed,bool backdrop){
         aincrad_render::VegetationObject obj;obj.backdrop=backdrop;
+        aincrad_render::leaf_cards::Object card;
         const std::array<aincrad_render::flora::Detail,3> tiers{
             aincrad_render::flora::Detail::Distant,aincrad_render::flora::Detail::Low,aincrad_render::flora::Detail::High};
         for(unsigned i=0;i<tiers.size();i++){
             const auto first=result.triangles.size();
-            if(!backdrop||i!=2)tree(result.triangles,x,y,z,scale,seed,tiers[i],organic);
+            const auto cf=result.cards.size();
+            if(!backdrop||i!=2)tree(result.triangles,x,y,z,scale,seed,tiers[i],organic,organic?&result.cards:nullptr);
+            card.levels[i]={cf,result.cards.size()-cf};
+            for(std::size_t k=cf;k<result.cards.size();k++){
+                const auto& p=result.cards[k];card.bounds.include({p.x,p.y,p.z});
+            }
             obj.levels[i]={first,result.triangles.size()-first};
             for(std::size_t q=first;q<result.triangles.size();q++){
                 const auto& t=result.triangles[q];
                 for(auto p:{t.a,t.b,t.c})obj.bounds.include(aincrad_render::cullPoint(p));
             }
         }
-        result.objects.push_back(obj);
+        result.objects.push_back(obj);result.cardRanges.push_back(card);
     };
     for(int i=0;i<11;i++){
         const float x=(i%2?-1.f:1.f)*(13.f+float(i%3)*2.f),z=float(i*4%36)-18.f;
@@ -781,7 +794,7 @@ struct App{
     RenderScratch renderScratch;
     aincrad_render::ScenePose pose;
     std::optional<VerticalSlice> game;
-    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true,cover=true,multi=true,photoGround=true,photoMeadow=true,denseGrass=true,grassCache=true;
+    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true,cover=true,multi=true,photoGround=true,photoMeadow=true,denseGrass=true,grassCache=true,leafCards=true;
     bool mouseAttack=false,mouseOrbit=false;
     float mouseTurn{};
     int selection=0,width=960,height=600;
@@ -970,7 +983,7 @@ struct App{
                 const bool rich=detailed();
                 makeDynamicWorld(*game,pose,renderScratch.gpuDynamic,rich,renderScratch.actorRanges);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround,photoMeadow,denseGrass,pose.windPhase,grassCache);
+                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround,photoMeadow,denseGrass,pose.windPhase,grassCache,leafCards);
             }else drawScene(r,w,h);
             ui.blend(true);
             panel(ui,{14,14,330,109},{9,20,34,225});
@@ -1023,6 +1036,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     for(auto* v:{&cadence,&submit,&mesh,&present,&simulation})v->reserve(options.frames);
     int expectedW=0,expectedH=0,sceneW=0,sceneH=0,activeShadow=-1,activePhoto=-1,activeMeadow=-1;
     bool measuredScale=false,measuredDense=false;
+    std::size_t maxLeafVertices=0,maxLeafDraws=0;
     std::size_t maxGrassInstances=0,maxGrassTriangles=0,maxGrassBytes=0,maxGrassDraws=0,sumGrassBytes=0,sumGrassUploads=0,sumGrassReuses=0;
     BenchClock::time_point previousStart{};
     const auto size=[&](int& w,int& h){if(gpu)SDL_GL_GetDrawableSize(window,&w,&h);else SDL_GetRendererOutputSize(renderer,&w,&h);};
@@ -1083,6 +1097,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
             maxGrassTriangles=std::max(maxGrassTriangles,gpu->denseGrassTriangles());
             maxGrassBytes=std::max(maxGrassBytes,gpu->denseGrassBytes());
             maxGrassDraws=std::max(maxGrassDraws,gpu->denseGrassDraws());
+            maxLeafVertices=std::max(maxLeafVertices,gpu->leafCardVertices());maxLeafDraws=std::max(maxLeafDraws,gpu->leafCardDraws());
             sumGrassBytes+=gpu->denseGrassBytes();sumGrassUploads+=gpu->denseGrassUploads();sumGrassReuses+=gpu->denseGrassReuses();
         }
         const auto presentStart=BenchClock::now();
@@ -1119,6 +1134,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
         <<"; path="<<(gpu?gpu->denseGrassPath():"SDL legacy")<<"; peak instances="<<maxGrassInstances
         <<"; peak triangles="<<maxGrassTriangles<<"; peak instance upload bytes="<<maxGrassBytes<<"; peak draws="<<maxGrassDraws
         <<"; cache="<<app.grassCache<<"; total uploaded bytes="<<sumGrassBytes<<"; upload/reuse draws="<<sumGrassUploads<<"/"<<sumGrassReuses<<"\n";
+    std::cout<<"Leaf cards requested="<<app.leafCards<<"; peak vertices="<<maxLeafVertices<<"; peak draws="<<maxLeafDraws<<"\n";
     std::cout<<"Cap requested="<<options.cap<<" (0 uncapped); VSync requested="<<options.vsync;
     if(gpu)std::cout<<" actual swap interval="<<SDL_GL_GetSwapInterval()<<" set result="<<swapSetResult;
     else{
@@ -1154,9 +1170,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],60,3600);
         if(!v){std::cerr<<"--benchmark expects 60..3600 frames\n";return 2;}bench.frames=*v;
     }else if(a=="--benchmark-warmup"&&i+1<argc){
@@ -1184,7 +1200,7 @@ int main(int argc,char** argv){
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app(!legacyTrees);app.fullTreeShadows=fullTreeShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;if(startupScale)app.quality(startupScale);
+    App app(!legacyTrees);app.fullTreeShadows=fullTreeShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;if(startupScale)app.quality(startupScale);
     SDL_Window* w=nullptr;
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
@@ -1218,7 +1234,7 @@ int main(int argc,char** argv){
                     asset=aincrad_render::loadGroundAsset(path+"rock_ground_02.ground");
                     meadowAsset=aincrad_render::loadGroundAsset(path+"ground037.ground");
                 }
-                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast,lowRanges,highRanges,trees,treeRanges,asset?&*asset:nullptr,meadowAsset?&*meadowAsset:nullptr);
+                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast,lowRanges,highRanges,trees,treeRanges,asset?&*asset:nullptr,meadowAsset?&*meadowAsset:nullptr,app.renderScratch.vegetation.cards,app.renderScratch.vegetation.cardRanges);
                 std::cout<<"CC0 ground texture: "<<(gpu->groundPhotoAvailable()?"loaded":"missing or invalid; procedural fallback")<<"\n";
                 std::cout<<"CC0 meadow texture: "<<(gpu->meadowPhotoAvailable()?"loaded":"unavailable; procedural fallback")<<"\n";
                 if(gpu->isSoftware()&&!requireGpu){
@@ -1228,6 +1244,10 @@ int main(int argc,char** argv){
                     if(smoke&&gpu->denseGrassAvailable()){
                         if(!gpu->denseGrassSmoke())throw std::runtime_error("Dense grass instancing readback failed");
                         std::cout<<"Dense grass instance placement, color, cached redraw and wind readback: PASS\n";
+                    }
+                    if(smoke&&gpu->leafCardAvailable()){
+                        if(!gpu->leafCardSmoke())throw std::runtime_error("Leaf cutout depth readback failed");
+                        std::cout<<"Leaf cutout depth holes and order readback: PASS\n";
                     }
                     if(smoke&&!gpu->depthSmoke())throw std::runtime_error("Depth occlusion test failed");
                     if(smoke)std::cout<<"Depth occlusion order test: PASS\n";
@@ -1343,6 +1363,7 @@ int main(int argc,char** argv){
                         <<" index uploads="<<gpu->uploadedTopologies()<<" reused="<<gpu->reusedTopologies()<<"\n";
                     std::cout<<"Vegetation: "<<gpu->vegetationCounts()[0]<<" distant, "<<gpu->vegetationCounts()[1]<<" low, "<<gpu->vegetationCounts()[2]<<" high; vertices "<<gpu->vegetationSubmitted()-gpu->coverSubmitted()<<" / "<<gpu->vegetationBaseline()<<" (unculled previous preset)\n";
                     std::cout<<"Ground cover: "<<gpu->coverCounts()[1]<<" low, "<<gpu->coverCounts()[2]<<" high patches, "<<gpu->coverSubmitted()<<" vertices\n";
+                    std::cout<<"Leaf cards vertices/draws="<<gpu->leafCardVertices()<<"/"<<gpu->leafCardDraws()<<"\n";
                     std::cout<<"Dense grass active="<<gpu->denseGrassActive()<<"; low/high patches="<<gpu->denseGrassPatches()[0]<<"/"<<gpu->denseGrassPatches()[1]<<"; instances="<<gpu->denseGrassInstances()
                         <<"; triangles="<<gpu->denseGrassTriangles()<<"; instance upload bytes="<<gpu->denseGrassBytes()
                         <<"; draws="<<gpu->denseGrassDraws()<<"\n";
