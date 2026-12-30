@@ -1,0 +1,1753 @@
+{
+  "schemaVersion": 1,
+  "setting": "Aincrad reference index",
+  "scope": "Anime and light-novel continuity references only; film references separately labeled. No inferred maps, dialogue, exact stats or assets. Candidate-only facts are not verified. Registry completeness never implies canon content completeness.",
+  "sources": {
+    "anime-chronology": {
+      "title": "Aniplex of America: official SAO chronology",
+      "url": "https://www.swordart-onlineusa.com/chronology/",
+      "tier": "primary_summary"
+    },
+    "progressive-1": {
+      "title": "Yen Press: Progressive volume 1 publisher summary",
+      "url": "https://yenpress.com/news/enter-on-goodreads-for-the-chance-to-win-sword-art-online-progressive-vol-1",
+      "tier": "primary_summary"
+    },
+    "progressive-2": {
+      "title": "Yen Press: Progressive volume 2",
+      "url": "https://yenpress.com/titles/9780316474597-sword-art-online-progressive-2-light-novel",
+      "tier": "primary_summary"
+    },
+    "progressive-3": {
+      "title": "Official SAO: Progressive volume 3",
+      "url": "https://www.swordart-online.net/sp/book/saop03.html",
+      "tier": "primary_summary"
+    },
+    "progressive-4": {
+      "title": "Official SAO: Progressive volume 4",
+      "url": "https://www.swordart-online.net/sp/book/saop04.html",
+      "tier": "primary_summary"
+    },
+    "progressive-5": {
+      "title": "Yen Press: Progressive volume 5",
+      "url": "https://yenpress.com/titles/9781975328146-sword-art-online-progressive-5-light-novel",
+      "tier": "primary_summary"
+    },
+    "progressive-8": {
+      "title": "Yen Press: Progressive volume 8",
+      "url": "https://yenpress.com/titles/9781975343392-sword-art-online-progressive-8-light-novel",
+      "tier": "primary_summary"
+    },
+    "progressive-9": {
+      "title": "Dengeki Bunko: March 2025 catalogue, Progressive volume 9",
+      "url": "https://dengekibunko.jp/shinbungei/product/2025/03/",
+      "tier": "primary_summary"
+    },
+    "main-8": {
+      "title": "Yen Press: Sword Art Online volume 8",
+      "url": "https://yenpress.com/titles/9780316560979-sword-art-online-8-light-novel",
+      "tier": "primary_summary"
+    },
+    "creator-interview": {
+      "title": "Dengeki Online: creator interview about film boss development",
+      "url": "https://dengekionline.com/articles/153210/",
+      "tier": "primary_summary"
+    },
+    "f5-publisher": {
+      "title": "Dengeki Online: Progressive boss feature",
+      "url": "https://dengekionline.com/article/202605/73842",
+      "tier": "primary_summary"
+    },
+    "academic-thesis": {
+      "title": "Universidade Federal de Goiás thesis (secondary reference, appendix)",
+      "url": "https://files.cercomp.ufg.br/weby/up/971/o/TCC_-_Os_desdobramentos_do_personagem_Kirito_e_os_aspectos_simb%C3%B3licos_da_narrativa_-_Estev%C3%A3o_Santos.pdf#page=85",
+      "tier": "secondary_candidate"
+    },
+    "film-secondary": {
+      "title": "Discussion of final boss continuity (secondary; verify film directly)",
+      "url": "https://anime.stackexchange.com/questions/48784/change-of-final-bosses-in-sao-season-1-and-ordinal-scale",
+      "tier": "secondary_candidate"
+    }
+  },
+  "floors": [
+    {
+      "id": "floor-001",
+      "number": 1,
+      "next": "floor-002",
+      "lore": [
+        {
+          "category": "location",
+          "value": "Town of Beginnings",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "location",
+          "value": "Black Iron Castle underground dungeon",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "boss",
+          "value": "Illfang the Kobold Lord",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-002",
+      "number": 2,
+      "next": "floor-003",
+      "lore": [
+        {
+          "category": "campaign",
+          "value": "Second-floor blacksmithing story and boss challenge",
+          "continuity": "novel_progressive",
+          "sourceId": "progressive-1",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "boss",
+          "value": "Asterius the Taurus King",
+          "continuity": "novel_progressive",
+          "sourceId": "academic-thesis",
+          "verification": "secondary_candidate",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-003",
+      "number": 3,
+      "next": "floor-004",
+      "lore": [
+        {
+          "category": "environment",
+          "value": "Forest",
+          "continuity": "novel_progressive",
+          "sourceId": "progressive-2",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "boss",
+          "value": "Nerius",
+          "continuity": "novel_progressive",
+          "sourceId": "academic-thesis",
+          "verification": "secondary_candidate",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-004",
+      "number": 4,
+      "next": "floor-005",
+      "lore": [
+        {
+          "category": "environment",
+          "value": "Waterways and gondolas",
+          "continuity": "novel_progressive",
+          "sourceId": "progressive-3",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "boss",
+          "value": "Wythege",
+          "continuity": "novel_progressive",
+          "sourceId": "academic-thesis",
+          "verification": "secondary_candidate",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-005",
+      "number": 5,
+      "next": "floor-006",
+      "lore": [
+        {
+          "category": "environment",
+          "value": "Maze-like ruins and underground crypt",
+          "continuity": "novel_progressive",
+          "sourceId": "progressive-4",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "boss",
+          "value": "Fuscus",
+          "continuity": "novel_progressive",
+          "sourceId": "f5-publisher",
+          "verification": "primary_summary",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-006",
+      "number": 6,
+      "next": "floor-007",
+      "lore": [
+        {
+          "category": "environment",
+          "value": "Puzzle-based challenges",
+          "continuity": "novel_progressive",
+          "sourceId": "progressive-5",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "boss",
+          "value": "Irrational Cube",
+          "continuity": "novel_progressive",
+          "sourceId": "academic-thesis",
+          "verification": "secondary_candidate",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-007",
+      "number": 7,
+      "next": "floor-008",
+      "lore": [
+        {
+          "category": "location",
+          "value": "Volupta Grand Casino",
+          "continuity": "novel_progressive",
+          "sourceId": "progressive-8",
+          "verification": "primary_summary"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-008",
+      "number": 8,
+      "next": "floor-009",
+      "lore": [
+        {
+          "category": "campaign",
+          "value": "Eighth-floor campaign begins",
+          "continuity": "novel_progressive",
+          "sourceId": "progressive-9",
+          "verification": "primary_summary"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-009",
+      "number": 9,
+      "next": "floor-010",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-010",
+      "number": 10,
+      "next": "floor-011",
+      "lore": [
+        {
+          "category": "boss",
+          "value": "Kagachi the Samurai Lord",
+          "continuity": "ordinal_scale_reference",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-011",
+      "number": 11,
+      "next": "floor-012",
+      "lore": [
+        {
+          "category": "boss",
+          "value": "The Storm Griffin",
+          "continuity": "ordinal_scale_reference",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-012",
+      "number": 12,
+      "next": "floor-013",
+      "lore": [
+        {
+          "category": "boss",
+          "value": "The Strict Hermit",
+          "continuity": "ordinal_scale_reference",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-013",
+      "number": 13,
+      "next": "floor-014",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-014",
+      "number": 14,
+      "next": "floor-015",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-015",
+      "number": 15,
+      "next": "floor-016",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-016",
+      "number": 16,
+      "next": "floor-017",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-017",
+      "number": 17,
+      "next": "floor-018",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-018",
+      "number": 18,
+      "next": "floor-019",
+      "lore": [
+        {
+          "category": "boss",
+          "value": "The Dire Tusk",
+          "continuity": "ordinal_scale_reference",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-019",
+      "number": 19,
+      "next": "floor-020",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-020",
+      "number": 20,
+      "next": "floor-021",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-021",
+      "number": 21,
+      "next": "floor-022",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-022",
+      "number": 22,
+      "next": "floor-023",
+      "lore": [
+        {
+          "category": "location",
+          "value": "Coral City",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "environment",
+          "value": "Lake and forest",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "encounter",
+          "value": "Lake guardian",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary",
+          "encounterRole": "field"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-023",
+      "number": 23,
+      "next": "floor-024",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-024",
+      "number": 24,
+      "next": "floor-025",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-025",
+      "number": 25,
+      "next": "floor-026",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-026",
+      "number": 26,
+      "next": "floor-027",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-027",
+      "number": 27,
+      "next": "floor-028",
+      "lore": [
+        {
+          "category": "environment",
+          "value": "Labyrinth trap",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-028",
+      "number": 28,
+      "next": "floor-029",
+      "lore": [
+        {
+          "category": "boss",
+          "value": "Waheela",
+          "continuity": "original_sao",
+          "sourceId": "academic-thesis",
+          "verification": "secondary_candidate",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "candidate_only"
+    },
+    {
+      "id": "floor-029",
+      "number": 29,
+      "next": "floor-030",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-030",
+      "number": 30,
+      "next": "floor-031",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-031",
+      "number": 31,
+      "next": "floor-032",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-032",
+      "number": 32,
+      "next": "floor-033",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-033",
+      "number": 33,
+      "next": "floor-034",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-034",
+      "number": 34,
+      "next": "floor-035",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-035",
+      "number": 35,
+      "next": "floor-036",
+      "lore": [
+        {
+          "category": "environment",
+          "value": "Forest",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "boss",
+          "value": "Nicholas the Renegade",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary",
+          "encounterRole": "event"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-036",
+      "number": 36,
+      "next": "floor-037",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-037",
+      "number": 37,
+      "next": "floor-038",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-038",
+      "number": 38,
+      "next": "floor-039",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-039",
+      "number": 39,
+      "next": "floor-040",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-040",
+      "number": 40,
+      "next": "floor-041",
+      "lore": [
+        {
+          "category": "boss",
+          "value": "Bracken",
+          "continuity": "original_sao",
+          "sourceId": "academic-thesis",
+          "verification": "secondary_candidate",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "candidate_only"
+    },
+    {
+      "id": "floor-041",
+      "number": 41,
+      "next": "floor-042",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-042",
+      "number": 42,
+      "next": "floor-043",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-043",
+      "number": 43,
+      "next": "floor-044",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-044",
+      "number": 44,
+      "next": "floor-045",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-045",
+      "number": 45,
+      "next": "floor-046",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-046",
+      "number": 46,
+      "next": "floor-047",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-047",
+      "number": 47,
+      "next": "floor-048",
+      "lore": [
+        {
+          "category": "location",
+          "value": "Floria",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "encounter",
+          "value": "Revival flower",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary",
+          "encounterRole": "quest"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-048",
+      "number": 48,
+      "next": "floor-049",
+      "lore": [
+        {
+          "category": "location",
+          "value": "Lindas",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "feature",
+          "value": "Blacksmith",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-049",
+      "number": 49,
+      "next": "floor-050",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-050",
+      "number": 50,
+      "next": "floor-051",
+      "lore": [
+        {
+          "category": "location",
+          "value": "Algade",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "boss",
+          "value": "Unnamed six-armed statue",
+          "continuity": "original_sao",
+          "sourceId": "academic-thesis",
+          "verification": "secondary_candidate",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-051",
+      "number": 51,
+      "next": "floor-052",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-052",
+      "number": 52,
+      "next": "floor-053",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-053",
+      "number": 53,
+      "next": "floor-054",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-054",
+      "number": 54,
+      "next": "floor-055",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-055",
+      "number": 55,
+      "next": "floor-056",
+      "lore": [
+        {
+          "category": "location",
+          "value": "Grandzam",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "location",
+          "value": "Western Mountain and dragon's nest",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-056",
+      "number": 56,
+      "next": "floor-057",
+      "lore": [
+        {
+          "category": "location",
+          "value": "Pani village",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "encounter",
+          "value": "Field boss",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary",
+          "encounterRole": "field"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-057",
+      "number": 57,
+      "next": "floor-058",
+      "lore": [
+        {
+          "category": "location",
+          "value": "Martin",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "event",
+          "value": "Safe-zone murder incident",
+          "continuity": "original_sao",
+          "sourceId": "main-8",
+          "verification": "primary_summary"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-058",
+      "number": 58,
+      "next": "floor-059",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-059",
+      "number": 59,
+      "next": "floor-060",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-060",
+      "number": 60,
+      "next": "floor-061",
+      "lore": [
+        {
+          "category": "boss",
+          "value": "Armored stone warrior",
+          "continuity": "original_sao",
+          "sourceId": "academic-thesis",
+          "verification": "secondary_candidate",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "candidate_only"
+    },
+    {
+      "id": "floor-061",
+      "number": 61,
+      "next": "floor-062",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-062",
+      "number": 62,
+      "next": "floor-063",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-063",
+      "number": 63,
+      "next": "floor-064",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-064",
+      "number": 64,
+      "next": "floor-065",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-065",
+      "number": 65,
+      "next": "floor-066",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-066",
+      "number": 66,
+      "next": "floor-067",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-067",
+      "number": 67,
+      "next": "floor-068",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-068",
+      "number": 68,
+      "next": "floor-069",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-069",
+      "number": 69,
+      "next": "floor-070",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-070",
+      "number": 70,
+      "next": "floor-071",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-071",
+      "number": 71,
+      "next": "floor-072",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-072",
+      "number": 72,
+      "next": "floor-073",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-073",
+      "number": 73,
+      "next": "floor-074",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-074",
+      "number": 74,
+      "next": "floor-075",
+      "lore": [
+        {
+          "category": "boss",
+          "value": "The Gleam Eyes",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-075",
+      "number": 75,
+      "next": "floor-076",
+      "lore": [
+        {
+          "category": "location",
+          "value": "Collinia",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        },
+        {
+          "category": "boss",
+          "value": "The Skull Reaper",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary",
+          "encounterRole": "floor"
+        },
+        {
+          "category": "event",
+          "value": "Original game ends on this floor",
+          "continuity": "original_sao",
+          "sourceId": "anime-chronology",
+          "verification": "primary_summary"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-076",
+      "number": 76,
+      "next": "floor-077",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-077",
+      "number": 77,
+      "next": "floor-078",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-078",
+      "number": 78,
+      "next": "floor-079",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-079",
+      "number": 79,
+      "next": "floor-080",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-080",
+      "number": 80,
+      "next": "floor-081",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-081",
+      "number": 81,
+      "next": "floor-082",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-082",
+      "number": 82,
+      "next": "floor-083",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-083",
+      "number": 83,
+      "next": "floor-084",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-084",
+      "number": 84,
+      "next": "floor-085",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-085",
+      "number": 85,
+      "next": "floor-086",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-086",
+      "number": 86,
+      "next": "floor-087",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-087",
+      "number": 87,
+      "next": "floor-088",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-088",
+      "number": 88,
+      "next": "floor-089",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-089",
+      "number": 89,
+      "next": "floor-090",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-090",
+      "number": 90,
+      "next": "floor-091",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-091",
+      "number": 91,
+      "next": "floor-092",
+      "lore": [
+        {
+          "category": "boss",
+          "value": "Chaos Drake",
+          "continuity": "ordinal_scale_reference",
+          "sourceId": "creator-interview",
+          "verification": "primary_summary",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "documented_partial"
+    },
+    {
+      "id": "floor-092",
+      "number": 92,
+      "next": "floor-093",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-093",
+      "number": 93,
+      "next": "floor-094",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-094",
+      "number": 94,
+      "next": "floor-095",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-095",
+      "number": 95,
+      "next": "floor-096",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-096",
+      "number": 96,
+      "next": "floor-097",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-097",
+      "number": 97,
+      "next": "floor-098",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-098",
+      "number": 98,
+      "next": "floor-099",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-099",
+      "number": 99,
+      "next": "floor-100",
+      "lore": [],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "undocumented"
+    },
+    {
+      "id": "floor-100",
+      "number": 100,
+      "next": null,
+      "lore": [
+        {
+          "category": "location",
+          "value": "Ruby Palace",
+          "continuity": "ordinal_scale_reference",
+          "sourceId": "film-secondary",
+          "verification": "secondary_candidate"
+        },
+        {
+          "category": "boss",
+          "value": "An Incarnate of the Radius",
+          "continuity": "ordinal_scale_reference",
+          "sourceId": "film-secondary",
+          "verification": "secondary_candidate",
+          "encounterRole": "floor"
+        }
+      ],
+      "design": {
+        "status": "unimplemented",
+        "origin": null,
+        "regionIds": [],
+        "floorBossId": null
+      },
+      "loreStatus": "candidate_only"
+    }
+  ]
+}

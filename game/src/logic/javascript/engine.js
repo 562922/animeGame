@@ -10,8 +10,7 @@ async function runSimulation() {
 
   const player = spawnPlayer(0);
   if (!player) {
-    console.error('No player found to spawn');
-    return;
+    throw new Error('No player found to spawn');
   }
   console.log('Spawned player:', player.displayName || player.username);
 
@@ -65,4 +64,4 @@ async function runSimulation() {
   console.log('Simulation finished. ticks:', tick);
 }
 
-runSimulation().catch((e) => console.error(e));
+runSimulation().catch((e) => { console.error(e); process.exitCode = 1; });

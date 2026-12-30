@@ -1,0 +1,92 @@
+# Native RPG development roadmap
+
+## Goal and constraints
+
+Build an engine-free cross-platform RPG with a source-informed Cardinal-style
+system design, a robust solo campaign and eventually authoritative public and
+private servers. The 100-floor registry is a boundary, not a completed world.
+"AAA" is a long-term target; quality is measured by playable testable milestones.
+Do not promise maximum performance on literally every device: establish
+minimum specifications, profile real workloads and scale fidelity.
+
+## Milestone 0: foundation (implemented)
+
+- Standalone native C++17 core, no commercial engine or graphical dependencies.
+- Stable floor IDs 1–100 and sequential boss-clear gating. A field/event/quest
+  boss is not a floor-clear event. An encounter authority layer is still needed.
+- Immutable session rules: solo/private choose permadeath; public always on.
+  Character retirement is an irreversible logical state for that character,
+  not filesystem deletion. Server-side persistence and reconnection must enforce
+  this in future; the current simulator is not a networked game.
+- Skill proficiency independent of level, capped at 1,000; skill slots at player
+  levels 1 (2), 6 (3), 12 (4), 20 (5), then each ten levels. Storage-item
+  preservation is represented as a policy flag, not implemented inventory.
+  Original provisional experience curve; precise canonical formulas remain
+  unknown unless supported by the source.
+- Fixed-step tick clock with capped catch-up; validated video and audio settings
+  data (resolution, scaling, quality, frame cap, VSync, window mode, field of
+  view, sensitivity, inversion, subtitles, channel volume). These settings are
+  not wired to a renderer/UI yet.
+- Source-tagged lore catalog and data validation, no fabricated canon.
+- Test isolation with synthetic sentinel saves and failure cleanup.
+
+## Milestone 1: playable native vertical slice
+
+Implement a platform window/input abstraction (small OS/platform libraries are
+acceptable, not a game engine), renderer backends (evaluate Vulkan, D3D12 and
+Metal according to target), scalable scene representation and camera; a small
+original first-floor zone with movement, collisions, combat events, target
+selection, enemy navigation, items, equipment, NPC interaction, save/load,
+menu and remappable controls. Add music/audio system using original or licensed
+sounds only. Build debug and optimized Linux/Windows first, test with a real GPU;
+track macOS and mobile backends separately. Console ports require dev kits/SDKs
+and platform access; VR requires an additional tested rendering/input layer.
+No existing engine is required to launch the new core.
+
+## Milestone 2: data-driven game systems
+
+Use stable versioned IDs and validated content manifests for items, crafting,
+skills, sword skills, weapon proficiencies, elemental/status effects, quests,
+encounters, NPCs, locations and floor traversal. Store numeric tuning separately
+from canon observations. Add reproducible combat math tests, deterministic
+simulation where practical, inventory/quest transactions and atomic local saves.
+Build the first major boss as a full vertical slice, then scale floor production
+with designer tooling, streaming, authored encounter patterns and unique original
+assets instead of duplicating a template. For unknown floor details, document
+the original interpretation. Never pretend a procedural map is official canon.
+
+## Milestone 3: multiplayer
+
+Separate headless authoritative simulation from client presentation. Design
+validated commands and versioned snapshots, fixed tick simulation, entity IDs,
+prediction/interpolation and bounded queues. The public server enforces
+permadeath independently of client settings. Private hosts can choose the rule
+at world creation; no changing policy to resurrect a retired character.
+Persist retirement tombstones and death transactions durably, handle disconnects
+and duplicate packets idempotently, isolate worlds/accounts. Authenticate and
+authorize actions, use established audited transport/protocol libraries rather
+than custom cryptography, and implement moderation, abuse prevention, rate
+limits, observability, backups, recovery and load testing. No real server,
+billing, public exposure or deployment is included until explicitly configured.
+
+## Milestone 4: scaling and quality gates
+
+Content streaming, asset budgets, asynchronous loading, LOD, culling, batched
+rendering, SIMD only where profiled, pooled long-lived allocations, compact
+entity component storage where useful, measured network replication and
+frame-time percentiles. Define device tiers with video presets and memory/
+battery budgets. Test Windows/Linux/macOS and actual target GPUs before
+claims; test mobile separately. Build reproducible CI, sanitizers, unit/
+integration and replay tests, dedicated server stress tests, release artifacts
+and migration tests. Measure rather than assert "most optimized."
+
+## Lore provenance
+
+The catalog indexes every Aincrad floor but the source does not fully document
+100 playable levels in the anime or novels. It stores concise factual metadata
+and source URLs; separate continuity tags distinguish original SAO, Progressive
+novels and Ordinal Scale references. Secondary candidates need direct
+verification; unknown facts stay absent. Do not distribute copyrighted
+illustrations, recordings, distinctive music, copied writing or maps from
+protected editions. Keep the public GitHub repo source-focused with original
+assets and licensed content only.
