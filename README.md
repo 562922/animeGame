@@ -80,7 +80,8 @@ The current native Linux build was tested using SDL offscreen rendering and
 injected title/movement/attack events plus a separate deterministic clear-path
 test. It is not a validated Windows/macOS/mobile binary or an MMO server. The
 default renderer uses an SDL-created OpenGL ES 2-compatible context, hardware
-depth testing, static vertex buffers, dynamic mesh streaming, directional and
+depth testing, static vertex buffers, dynamic mesh streaming, separate shader
+programs for scene/shadow/sky/blit/UI, directional and
 hemisphere lighting, fog, and a depth-backed offscreen target at reduced render
 scale. HUD and touch controls are batched at native resolution. If GL setup is
 unavailable or its driver is known to be a software implementation, the client
@@ -100,8 +101,8 @@ Use the native executable's `--smoke --profile` or `--touch-smoke --profile`
 for reproducible offscreen test-path metrics, not representative device benchmarks.
 GL smoke tests include a real color/depth framebuffer readback with near/far
 triangles submitted in both orders, a material-on/off readback and lit versus
-shadowed receiver samples for both shadow quality levels, plus actual cache
-reuse and invalidation. For example, on Linux with SDL's offscreen driver:
+shadowed receiver samples for both shadow quality levels, actual cache
+reuse and invalidation, and compact HUD blend readback. For example, on Linux with SDL's offscreen driver:
 ```sh
 SDL_VIDEODRIVER=offscreen ./build/cardinal/project-aincrad --gpu --smoke --profile --screenshot field.bmp
 SDL_VIDEODRIVER=offscreen ./build/cardinal/project-aincrad --gpu --touch-smoke --profile

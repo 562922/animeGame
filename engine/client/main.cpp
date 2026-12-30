@@ -800,6 +800,8 @@ int main(int argc,char** argv){
                     if(smoke)std::cout<<"Material texture readback: PASS\n";
                     if(smoke&&!gpu->shadowSmoke())throw std::runtime_error("Directional shadow readback failed");
                     if(smoke)std::cout<<"Directional shadow readback: PASS\n";
+                    if(smoke&&!gpu->uiSmoke())throw std::runtime_error("Compact overlay blend readback failed");
+                    if(smoke)std::cout<<"Compact overlay blend readback: PASS\n";
                     SDL_GL_SetSwapInterval(smoke?0:1);
                 }
             }catch(const std::exception& error){std::cerr<<"GPU initialization: "<<error.what()<<"\n";gpu.reset();}

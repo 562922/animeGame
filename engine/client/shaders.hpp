@@ -1,0 +1,163 @@
+#pragma once
+#include <string>
+
+namespace aincrad_render::shaders {
+// A single source for the light-space projection used in both the depth and
+// lit world programs; their coordinate precision must match.
+inline constexpr const char* precision=R"GLSL(
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+)GLSL";
+inline constexpr const char* lightVarying=R"GLSL(#ifdef GL_FRAGMENT_PRECISION_HIGH
+varying highp vec3 vShadow;
+#else
+varying mediump vec3 vShadow;
+#endif
+)GLSL";
+inline constexpr const char* lightCoordinates=R"GLSL(vec3 lightCoordinates(vec3 p){
+    vec3 L=normalize(vec3(-.42,.82,-.27));
+    vec3 R=normalize(cross(vec3(0.0,1.0,0.0),L));
+    vec3 U=cross(L,R);
+    // Fixed orthographic 68 m footprint around this bounded test field.
+    return vec3(.5+dot(p,R)/68.0,.5+dot(p,U)/68.0,.5-dot(p,L)/120.0);
+}
+)GLSL";
+inline std::string worldVertex(){return std::string(R"GLSL(
+attribute vec3 aPosition;
+attribute vec3 aNormal;
+attribute vec4 aColor;
+attribute vec4 aMaterial;
+uniform mediump vec3 uEye;
+uniform mediump vec3 uRight,uUp,uForward;
+uniform mediump vec2 uProjection;
+varying mediump vec4 vColor;
+varying mediump vec3 vNormal,vPosition;
+varying mediump float vDepth;
+varying mediump vec4 vMaterial;
+)GLSL")+lightVarying+lightCoordinates+R"GLSL(void main(){
+    vShadow=lightCoordinates(aPosition);
+    vColor=aColor;vNormal=aNormal;vPosition=aPosition;vMaterial=aMaterial;
+    vec3 d=aPosition-uEye;
+    float z=dot(d,uForward);
+    const float n=0.42,f=180.0;
+    gl_Position=vec4(dot(d,uRight)*uProjection.x,
+       dot(d,uUp)*uProjection.y-z*0.04,
+       (f+n)/(f-n)*z-2.0*f*n/(f-n),z);
+    vDepth=z;
+}
+)GLSL";}
+inline std::string worldFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
+uniform mediump int uDetail,uShadowQuality;
+uniform mediump vec2 uShadowTexel;
+uniform mediump vec3 uEye;
+varying mediump vec4 vColor;
+varying mediump vec3 vNormal,vPosition;
+varying mediump float vDepth;
+varying mediump vec4 vMaterial;
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+varying highp vec3 vShadow;
+#else
+varying mediump vec3 vShadow;
+#endif
+float shadowTap(vec2 uv,float receiver){
+    vec2 encodedDepth=texture2D(uShadowMap,uv).rg;
+    float depth=encodedDepth.r+encodedDepth.g/255.0;
+    return step(receiver,depth);
+}
+float shadowVisibility(vec3 n,vec3 L,float slope){
+    if(uShadowQuality==0||slope<.045)return 1.0;
+    if(vShadow.z<=0.0||vShadow.z>=1.0||vShadow.x<=0.0||vShadow.x>=1.0||vShadow.y<=0.0||vShadow.y>=1.0)return 1.0;
+    // Receiver-plane depth gradient corrects comparisons at neighboring
+    // light texels on sloped walls and terrain, reducing self-shadow acne.
+    vec3 R=normalize(cross(vec3(0.0,1.0,0.0),L));
+    vec3 U=cross(L,R);
+    vec2 grad=(68.0/120.0)*vec2(dot(n,R),dot(n,U))/max(slope,.10);
+    float receiver=vShadow.z-(.00115+.00085*(1.0-slope));
+    vec2 o=uShadowTexel*.75;
+    float visibility;
+    if(uShadowQuality==2){
+        vec2 a=vec2(-o.x,-o.y),b=vec2(o.x,-o.y),c=vec2(-o.x,o.y),d=o;
+        visibility=.25*(shadowTap(vShadow.xy+a,receiver+dot(grad,a))
+                       +shadowTap(vShadow.xy+b,receiver+dot(grad,b))
+                       +shadowTap(vShadow.xy+c,receiver+dot(grad,c))
+                       +shadowTap(vShadow.xy+d,receiver+dot(grad,d)));
+    }else visibility=shadowTap(vShadow.xy,receiver);
+    float edge=max(abs(vShadow.x-.5),abs(vShadow.y-.5));
+    return mix(visibility,1.0,smoothstep(.45,.50,edge));
+}
+void main(){
+    vec3 n=normalize(vNormal),L=normalize(vec3(-0.42,0.82,-0.27));
+    vec3 viewDir=normalize(uEye-vPosition);
+    float sun=max(dot(n,L),0.0);
+    float direct=sun*shadowVisibility(n,L,sun);
+    float hemi=0.5+0.5*n.y;
+    float material=vMaterial.z;
+    float roughness=clamp(vMaterial.w,0.18,1.0);
+    vec3 surface=vColor.rgb;
+    if(uDetail!=0&&material>0.5){
+        vec4 tiles=texture2D(uMaterials,vMaterial.xy);
+        float value=tiles.r;float strength=1.15;
+        if(material<1.5){value=tiles.r;strength=1.50;}
+        else if(material<2.5){value=tiles.g;strength=1.30;}
+        else if(material<3.5){value=tiles.b;strength=1.50;}
+        else if(material<4.5){value=tiles.a;strength=1.3;}
+        else if(material<5.5){value=tiles.r;strength=1.15;}
+        else if(material<6.5){value=tiles.a;strength=.45;}
+        else if(material<7.5){value=tiles.g;strength=.65;}
+        else if(material<8.5){value=tiles.g;strength=.25;}
+        else{value=tiles.r;strength=.12;}
+        surface*=clamp(1.0+(value-.68)*strength,.45,1.30);
+    }
+    vec3 base=surface*surface; // approximate linear conversion
+    vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);
+    vec3 lit=base*(ambient+direct*vec3(0.94,0.85,0.64));
+    float spec=max(dot(n,normalize(L+viewDir)),0.0);
+    spec*=spec;spec*=spec;
+    float wide=spec;spec*=spec;spec*=spec;
+    spec=mix(spec,wide,roughness)*direct*mix(.23,.025,roughness);
+    lit+=spec*vec3(1.0,0.92,0.78);
+    vec3 srgb=sqrt(max(lit,vec3(0.0)));
+    float haze=clamp(max(vDepth,0.0)*0.012,0.0,0.85);
+    gl_FragColor=vec4(mix(srgb,vec3(0.64,0.76,0.81),haze),1.0);
+})GLSL";}
+inline std::string shadowVertex(){return std::string(R"GLSL(attribute vec3 aPosition;
+)GLSL")+lightVarying+lightCoordinates+R"GLSL(void main(){vShadow=lightCoordinates(aPosition);gl_Position=vec4(vShadow*2.0-1.0,1.0);}
+)GLSL";}
+inline std::string shadowFragment(){return std::string(precision)+lightVarying+R"GLSL(void main(){
+    float d=clamp(vShadow.z,0.0,.99998)*255.0;
+    gl_FragColor=vec4(floor(d)/255.0,fract(d),0.0,1.0);
+}
+)GLSL";}
+inline constexpr const char* fullscreenVertex=R"GLSL(attribute vec2 aPosition;
+varying mediump vec2 vUv;
+void main(){vUv=aPosition*.5+.5;gl_Position=vec4(aPosition,0.0,1.0);}
+)GLSL";
+inline std::string skyFragment(){return std::string(precision)+R"GLSL(uniform mediump vec3 uRight,uUp,uForward;
+uniform mediump vec2 uProjection;
+varying mediump vec2 vUv;
+void main(){
+       vec2 q=(vUv*2.0-1.0+vec2(0.0,.04))/uProjection;
+       vec3 ray=normalize(uForward+q.x*uRight+q.y*uUp);
+       vec3 sky=mix(vec3(.69,.78,.82),vec3(.18,.39,.66),smoothstep(0.0,.75,max(ray.y,0.0)));
+       float glow=max(dot(ray,normalize(vec3(-.42,.82,-.27))),0.0);
+       glow*=glow;glow*=glow;glow*=glow;
+       sky+=glow*vec3(.17,.12,.06);
+       gl_FragColor=vec4(sky,1.0);
+}
+)GLSL";}
+inline std::string blitFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uScene;
+varying mediump vec2 vUv;
+void main(){gl_FragColor=texture2D(uScene,vUv);}
+)GLSL";}
+inline constexpr const char* uiVertex=R"GLSL(attribute vec2 aPosition;
+attribute vec4 aColor;
+varying mediump vec4 vColor;
+void main(){vColor=aColor;gl_Position=vec4(aPosition,0.0,1.0);}
+)GLSL";
+inline std::string uiFragment(){return std::string(precision)+R"GLSL(varying mediump vec4 vColor;
+void main(){gl_FragColor=vColor;}
+)GLSL";}
+} // namespace aincrad_render::shaders

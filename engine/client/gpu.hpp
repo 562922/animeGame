@@ -1,6 +1,7 @@
 #pragma once
 #include <SDL.h>
 #include "material.hpp"
+#include "shaders.hpp"
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
 #define SDL_USE_BUILTIN_OPENGL_DEFINITIONS
 #endif
@@ -34,7 +35,7 @@ struct Vertex {
  X(PFNGLDELETEPROGRAMPROC,DeleteProgram) X(PFNGLUSEPROGRAMPROC,UseProgram) X(PFNGLGETUNIFORMLOCATIONPROC,GetUniformLocation) \
  X(PFNGLUNIFORM1IPROC,Uniform1i) X(PFNGLUNIFORM2FPROC,Uniform2f) X(PFNGLUNIFORM3FPROC,Uniform3f) \
  X(PFNGLGENBUFFERSPROC,GenBuffers) X(PFNGLDELETEBUFFERSPROC,DeleteBuffers) X(PFNGLBINDBUFFERPROC,BindBuffer) \
- X(PFNGLBUFFERDATAPROC,BufferData) X(PFNGLENABLEVERTEXATTRIBARRAYPROC,EnableVertexAttribArray) \
+ X(PFNGLBUFFERDATAPROC,BufferData) X(PFNGLENABLEVERTEXATTRIBARRAYPROC,EnableVertexAttribArray) X(PFNGLDISABLEVERTEXATTRIBARRAYPROC,DisableVertexAttribArray) \
  X(PFNGLVERTEXATTRIBPOINTERPROC,VertexAttribPointer) X(PFNGLDRAWARRAYSPROC,DrawArrays) \
  X(PFNGLGENTEXTURESPROC,GenTextures) X(PFNGLDELETETEXTURESPROC,DeleteTextures) X(PFNGLBINDTEXTUREPROC,BindTexture) \
  X(PFNGLGENERATEMIPMAPPROC,GenerateMipmap) X(PFNGLTEXIMAGE2DPROC,TexImage2D) X(PFNGLTEXPARAMETERIPROC,TexParameteri) X(PFNGLACTIVETEXTUREPROC,ActiveTexture) \
@@ -58,159 +59,22 @@ struct Gl {
 
 class Gpu {
     Gl gl;
-    GLuint program{},staticMeshes[2]{},shadowMeshes[2]{},stream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
+    GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},staticMeshes[2]{},shadowMeshes[2]{},stream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
     GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{};
     int shadowSize{},activeShadow{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
-    GLint mode{},eye{},right{},up{},forward{},projection{},sampler{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{};
+    GLint eye{},right{},up{},forward{},projection{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{};
+    GLint skyRight{},skyUp{},skyForward{},skyProjection{};
+    unsigned activeAttributes{};
     int screenW{},screenH{},targetW{},targetH{};
     bool scaleApplied{};
-    std::vector<Vertex> overlay;
+    struct UiVertex{float x,y;Uint8 r,g,b,a;};
+    static_assert(sizeof(UiVertex)==12,"Expected compact 12-byte overlay vertex");
+    std::vector<UiVertex> overlay;
     std::vector<std::array<float,3>> cachedCasterPositions;
     bool cacheValid{};
     unsigned cachedTier{},shadowUpdates{},shadowReuses{};
-    static constexpr const char* vertexSource=R"(
-attribute vec3 aPosition;
-attribute vec3 aNormal;
-attribute vec4 aColor;
-attribute vec4 aMaterial;
-uniform mediump int uMode;
-uniform mediump vec3 uEye;
-uniform mediump vec3 uRight,uUp,uForward;
-uniform mediump vec2 uProjection;
-varying mediump vec4 vColor;
-varying mediump vec3 vNormal,vPosition;
-varying mediump float vDepth;
-varying mediump vec2 vUv;
-varying mediump vec4 vMaterial;
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-varying highp vec3 vShadow;
-#else
-varying mediump vec3 vShadow;
-#endif
-vec3 lightCoordinates(vec3 p){
-    vec3 L=normalize(vec3(-.42,.82,-.27));
-    vec3 R=normalize(cross(vec3(0.0,1.0,0.0),L));
-    vec3 U=cross(L,R);
-    // Fixed orthographic 68 m footprint around this bounded test field.
-    return vec3(.5+dot(p,R)/68.0,.5+dot(p,U)/68.0,.5-dot(p,L)/120.0);
-}
-void main(){
-    vShadow=lightCoordinates(aPosition);
-    vColor=aColor;vNormal=aNormal;vPosition=aPosition;vMaterial=aMaterial;
-    vUv=aPosition.xy*0.5+0.5;
-    vDepth=0.0;
-    if(uMode==0){
-        vec3 d=aPosition-uEye;
-        float z=dot(d,uForward);
-        const float n=0.42,f=180.0;
-        gl_Position=vec4(dot(d,uRight)*uProjection.x,
-           dot(d,uUp)*uProjection.y-z*0.04,
-           (f+n)/(f-n)*z-2.0*f*n/(f-n),z);
-        vDepth=z;
-    }else if(uMode==4)gl_Position=vec4(vShadow*2.0-1.0,1.0);
-    else gl_Position=vec4(aPosition.xy,0.0,1.0);
-})";
-    static constexpr const char* fragmentSource=R"(
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
-precision mediump float;
-#endif
-uniform mediump int uMode;
-uniform sampler2D uScene,uMaterials,uShadowMap;
-uniform mediump int uDetail,uShadowQuality;
-uniform mediump vec2 uShadowTexel;
-uniform mediump vec3 uEye,uRight,uUp,uForward;
-uniform mediump vec2 uProjection;
-varying mediump vec4 vColor;
-varying mediump vec3 vNormal,vPosition;
-varying mediump float vDepth;
-varying mediump vec2 vUv;
-varying mediump vec4 vMaterial;
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-varying highp vec3 vShadow;
-#else
-varying mediump vec3 vShadow;
-#endif
-float shadowTap(vec2 uv,float receiver){
-    vec2 encodedDepth=texture2D(uShadowMap,uv).rg;
-    float depth=encodedDepth.r+encodedDepth.g/255.0;
-    return step(receiver,depth);
-}
-float shadowVisibility(vec3 n,vec3 L,float slope){
-    if(uShadowQuality==0||slope<.045)return 1.0;
-    if(vShadow.z<=0.0||vShadow.z>=1.0||vShadow.x<=0.0||vShadow.x>=1.0||vShadow.y<=0.0||vShadow.y>=1.0)return 1.0;
-    // Receiver-plane depth gradient corrects comparisons at neighboring
-    // light texels on sloped walls and terrain, reducing self-shadow acne.
-    vec3 R=normalize(cross(vec3(0.0,1.0,0.0),L));
-    vec3 U=cross(L,R);
-    vec2 grad=(68.0/120.0)*vec2(dot(n,R),dot(n,U))/max(slope,.10);
-    float receiver=vShadow.z-(.00115+.00085*(1.0-slope));
-    vec2 o=uShadowTexel*.75;
-    float visibility;
-    if(uShadowQuality==2){
-        vec2 a=vec2(-o.x,-o.y),b=vec2(o.x,-o.y),c=vec2(-o.x,o.y),d=o;
-        visibility=.25*(shadowTap(vShadow.xy+a,receiver+dot(grad,a))
-                       +shadowTap(vShadow.xy+b,receiver+dot(grad,b))
-                       +shadowTap(vShadow.xy+c,receiver+dot(grad,c))
-                       +shadowTap(vShadow.xy+d,receiver+dot(grad,d)));
-    }else visibility=shadowTap(vShadow.xy,receiver);
-    float edge=max(abs(vShadow.x-.5),abs(vShadow.y-.5));
-    return mix(visibility,1.0,smoothstep(.45,.50,edge));
-}
-void main(){
-    if(uMode==4){
-        // Two 8-bit channels retain much more precision than an R8 depth.
-        float d=clamp(vShadow.z,0.0,.99998)*255.0;
-        gl_FragColor=vec4(floor(d)/255.0,fract(d),0.0,1.0);return;
-    }
-    if(uMode==1){gl_FragColor=vColor;return;}
-    if(uMode==2){gl_FragColor=texture2D(uScene,vUv);return;}
-    if(uMode==3){
-       vec2 q=(vUv*2.0-1.0+vec2(0.0,.04))/uProjection;
-       vec3 ray=normalize(uForward+q.x*uRight+q.y*uUp);
-       vec3 sky=mix(vec3(.69,.78,.82),vec3(.18,.39,.66),smoothstep(0.0,.75,max(ray.y,0.0)));
-       float glow=max(dot(ray,normalize(vec3(-.42,.82,-.27))),0.0);
-       glow*=glow;glow*=glow;glow*=glow;
-       sky+=glow*vec3(.17,.12,.06);
-       gl_FragColor=vec4(sky,1.0);return;
-    }
-    vec3 n=normalize(vNormal),L=normalize(vec3(-0.42,0.82,-0.27));
-    vec3 viewDir=normalize(uEye-vPosition);
-    float sun=max(dot(n,L),0.0);
-    float direct=sun*shadowVisibility(n,L,sun);
-    float hemi=0.5+0.5*n.y;
-    float material=vMaterial.z;
-    float roughness=clamp(vMaterial.w,0.18,1.0);
-    vec3 surface=vColor.rgb;
-    if(uDetail!=0&&material>0.5){
-        vec4 tiles=texture2D(uMaterials,vMaterial.xy);
-        float value=tiles.r;float strength=1.15;
-        if(material<1.5){value=tiles.r;strength=1.50;}
-        else if(material<2.5){value=tiles.g;strength=1.30;}
-        else if(material<3.5){value=tiles.b;strength=1.50;}
-        else if(material<4.5){value=tiles.a;strength=1.3;}
-        else if(material<5.5){value=tiles.r;strength=1.15;}
-        else if(material<6.5){value=tiles.a;strength=.45;}
-        else if(material<7.5){value=tiles.g;strength=.65;}
-        else if(material<8.5){value=tiles.g;strength=.25;}
-        else{value=tiles.r;strength=.12;}
-        surface*=clamp(1.0+(value-.68)*strength,.45,1.30);
-    }
-    vec3 base=surface*surface; // approximate linear conversion
-    vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);
-    vec3 lit=base*(ambient+direct*vec3(0.94,0.85,0.64));
-    float spec=max(dot(n,normalize(L+viewDir)),0.0);
-    spec*=spec;spec*=spec;
-    float wide=spec;spec*=spec;spec*=spec;
-    spec=mix(spec,wide,roughness)*direct*mix(.23,.025,roughness);
-    lit+=spec*vec3(1.0,0.92,0.78);
-    vec3 srgb=sqrt(max(lit,vec3(0.0)));
-    float haze=clamp(max(vDepth,0.0)*0.012,0.0,0.85);
-    gl_FragColor=vec4(mix(srgb,vec3(0.64,0.76,0.81),haze),1.0);
-})";
     GLuint shader(GLenum type,const char* source){
         GLuint s=gl.CreateShader(type);
         gl.ShaderSource(s,1,&source,nullptr);gl.CompileShader(s);
@@ -218,21 +82,47 @@ void main(){
         if(!ok){char log[2048]{};gl.GetShaderInfoLog(s,sizeof log,nullptr,log);gl.DeleteShader(s);throw std::runtime_error(log);}
         return s;
     }
+    GLuint link(const std::string& vertex,const std::string& fragment){
+        GLuint vs=shader(GL_VERTEX_SHADER,vertex.c_str()),fs{};
+        try{fs=shader(GL_FRAGMENT_SHADER,fragment.c_str());}catch(...){gl.DeleteShader(vs);throw;}
+        GLuint p=gl.CreateProgram();gl.AttachShader(p,vs);gl.AttachShader(p,fs);
+        gl.BindAttribLocation(p,0,"aPosition");gl.BindAttribLocation(p,1,"aNormal");
+        gl.BindAttribLocation(p,2,"aColor");gl.BindAttribLocation(p,3,"aMaterial");
+        gl.LinkProgram(p);gl.DeleteShader(vs);gl.DeleteShader(fs);
+        GLint ok{};gl.GetProgramiv(p,GL_LINK_STATUS,&ok);
+        if(!ok){char log[2048]{};gl.GetProgramInfoLog(p,sizeof log,nullptr,log);gl.DeleteProgram(p);throw std::runtime_error(log);}
+        return p;
+    }
+    void attributes(unsigned mask){
+        for(unsigned i=0;i<4;i++){
+            const unsigned bit=1u<<i;
+            if((activeAttributes&bit)!=(mask&bit)){
+                if(mask&bit)gl.EnableVertexAttribArray(i);else gl.DisableVertexAttribArray(i);
+            }
+        }
+        activeAttributes=mask;
+    }
     void bind(GLuint b){
-        gl.BindBuffer(GL_ARRAY_BUFFER,b);
+        attributes(15);gl.BindBuffer(GL_ARRAY_BUFFER,b);
         gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),nullptr);
         gl.VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,nx)));
         gl.VertexAttribPointer(2,4,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,r)));
         gl.VertexAttribPointer(3,4,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,u)));
     }
+    void bindPosition(GLuint b,int dimensions,GLsizei stride){
+        attributes(1);gl.BindBuffer(GL_ARRAY_BUFFER,b);
+        gl.VertexAttribPointer(0,dimensions,GL_FLOAT,GL_FALSE,stride,nullptr);
+    }
     void upload(GLuint b,const std::vector<Vertex>& v,GLenum usage){
         bind(b);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(v.size()*sizeof(Vertex)),v.data(),usage);
     }
-    void fullscreen(int m){
-        static const std::vector<Vertex> quad{
-            {-1,-1,0,0,0,0,1,1,1,1},{1,-1,0,0,0,0,1,1,1,1},{1,1,0,0,0,0,1,1,1,1},
-            {-1,-1,0,0,0,0,1,1,1,1},{1,1,0,0,0,0,1,1,1,1},{-1,1,0,0,0,0,1,1,1,1}};
-        gl.Uniform1i(mode,m);upload(ui,quad,GL_STREAM_DRAW);gl.DrawArrays(GL_TRIANGLES,0,6);
+    void uploadCasters(GLuint b,const std::vector<Vertex>& v){
+        std::vector<std::array<float,3>> p;p.reserve(v.size());
+        for(const auto& x:v)p.push_back({x.x,x.y,x.z});
+        gl.BindBuffer(GL_ARRAY_BUFFER,b);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(p.size()*sizeof(p[0])),p.data(),GL_STATIC_DRAW);
+    }
+    void fullscreen(GLuint p){
+        gl.UseProgram(p);bindPosition(quad,2,2*sizeof(float));gl.DrawArrays(GL_TRIANGLES,0,6);
     }
     bool scaledTarget(int w,int h){
         if(w==targetW&&h==targetH&&framebuffer)return true;
@@ -304,17 +194,17 @@ void main(){
         gl.BindFramebuffer(GL_FRAMEBUFFER,shadowFramebuffer);gl.Viewport(0,0,shadowSize,shadowSize);
         gl.Disable(GL_BLEND);gl.Disable(GL_DITHER);gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
         gl.ClearColor(1,1,1,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-        gl.Uniform1i(mode,4);
+        gl.UseProgram(shadowProgram);
     }
     void endShadow(){
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
         gl.Enable(GL_DITHER);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);
         gl.ActiveTexture(GL_TEXTURE2);gl.BindTexture(GL_TEXTURE_2D,shadowTexture);gl.ActiveTexture(GL_TEXTURE0);
-        gl.Uniform2f(shadowTexel,1.f/shadowSize,1.f/shadowSize);
+        gl.UseProgram(program);gl.Uniform2f(shadowTexel,1.f/shadowSize,1.f/shadowSize);
     }
-    Vertex screenVertex(SDL_FPoint p,SDL_Color c)const{
-        return {2*p.x/screenW-1,1-2*p.y/screenH,0,0,0,0,c.r/255.f,c.g/255.f,c.b/255.f,c.a/255.f};
+    UiVertex screenVertex(SDL_FPoint p,SDL_Color c)const{
+        return {2*p.x/screenW-1,1-2*p.y/screenH,c.r,c.g,c.b,c.a};
     }
     void triangle(SDL_FPoint a,SDL_FPoint b,SDL_FPoint c,SDL_Color colorValue){
         overlay.push_back(screenVertex(a,colorValue));overlay.push_back(screenVertex(b,colorValue));overlay.push_back(screenVertex(c,colorValue));
@@ -324,12 +214,12 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        if(gl.DeleteBuffers){gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&ui);}
+        if(gl.DeleteBuffers){gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);}
         if(gl.DeleteRenderbuffers){gl.DeleteRenderbuffers(1,&depth);gl.DeleteRenderbuffers(1,&shadowDepth);}
-        if(program&&gl.DeleteProgram)gl.DeleteProgram(program);
-        program=stream=ui=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
+        if(gl.DeleteProgram)for(GLuint p:{program,shadowProgram,skyProgram,blitProgram,uiProgram})if(p)gl.DeleteProgram(p);
+        program=shadowProgram=skyProgram=blitProgram=uiProgram=stream=ui=quad=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
         shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=0;shadowSize=0;cacheValid=false;
     }
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
@@ -341,20 +231,21 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        GLuint vs=shader(GL_VERTEX_SHADER,vertexSource),fs{};
-        try{fs=shader(GL_FRAGMENT_SHADER,fragmentSource);}catch(...){gl.DeleteShader(vs);throw;}
-        program=gl.CreateProgram();gl.AttachShader(program,vs);gl.AttachShader(program,fs);
-        gl.BindAttribLocation(program,0,"aPosition");gl.BindAttribLocation(program,1,"aNormal");gl.BindAttribLocation(program,2,"aColor");gl.BindAttribLocation(program,3,"aMaterial");
-        gl.LinkProgram(program);gl.DeleteShader(vs);gl.DeleteShader(fs);
-        GLint ok{};gl.GetProgramiv(program,GL_LINK_STATUS,&ok);
-        if(!ok){char log[2048]{};gl.GetProgramInfoLog(program,sizeof log,nullptr,log);throw std::runtime_error(log);}
-        gl.UseProgram(program);mode=gl.GetUniformLocation(program,"uMode");eye=gl.GetUniformLocation(program,"uEye");
+        program=link(shaders::worldVertex(),shaders::worldFragment());
+        shadowProgram=link(shaders::shadowVertex(),shaders::shadowFragment());
+        skyProgram=link(shaders::fullscreenVertex,shaders::skyFragment());
+        blitProgram=link(shaders::fullscreenVertex,shaders::blitFragment());
+        uiProgram=link(shaders::uiVertex,shaders::uiFragment());
+        gl.UseProgram(program);eye=gl.GetUniformLocation(program,"uEye");
         right=gl.GetUniformLocation(program,"uRight");up=gl.GetUniformLocation(program,"uUp");forward=gl.GetUniformLocation(program,"uForward");
-        projection=gl.GetUniformLocation(program,"uProjection");sampler=gl.GetUniformLocation(program,"uScene");
+        projection=gl.GetUniformLocation(program,"uProjection");
         detail=gl.GetUniformLocation(program,"uDetail");materials=gl.GetUniformLocation(program,"uMaterials");
         shadowSampler=gl.GetUniformLocation(program,"uShadowMap");shadowQuality=gl.GetUniformLocation(program,"uShadowQuality");
         shadowTexel=gl.GetUniformLocation(program,"uShadowTexel");
-        gl.Uniform1i(sampler,0);gl.Uniform1i(materials,1);gl.Uniform1i(shadowSampler,2);gl.Uniform1i(shadowQuality,0);
+        gl.Uniform1i(materials,1);gl.Uniform1i(shadowSampler,2);gl.Uniform1i(shadowQuality,0);
+        skyRight=gl.GetUniformLocation(skyProgram,"uRight");skyUp=gl.GetUniformLocation(skyProgram,"uUp");
+        skyForward=gl.GetUniformLocation(skyProgram,"uForward");skyProjection=gl.GetUniformLocation(skyProgram,"uProjection");
+        gl.UseProgram(blitProgram);gl.Uniform1i(gl.GetUniformLocation(blitProgram,"uScene"),0);gl.UseProgram(program);
         gl.ActiveTexture(GL_TEXTURE1);gl.GenTextures(1,&materialTexture);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
         const auto tile=makeMaterialTexture();
         gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,materialTextureSize,materialTextureSize,0,GL_RGBA,GL_UNSIGNED_BYTE,tile.data());
@@ -365,11 +256,13 @@ public:
         gl.GenerateMipmap(GL_TEXTURE_2D);
         gl.ActiveTexture(GL_TEXTURE0);
         gl.GenBuffers(2,staticMeshes);gl.GenBuffers(2,shadowMeshes);gl.GenBuffers(1,&stream);gl.GenBuffers(1,&ui);
-        for(unsigned i=0;i<4;i++)gl.EnableVertexAttribArray(i);
+        gl.GenBuffers(1,&quad);
+        constexpr float quadVertices[]{-1,-1,1,-1,1,1,-1,-1,1,1,-1,1};
+        gl.BindBuffer(GL_ARRAY_BUFFER,quad);gl.BufferData(GL_ARRAY_BUFFER,sizeof(quadVertices),quadVertices,GL_STATIC_DRAW);
         upload(staticMeshes[0],low,GL_STATIC_DRAW);staticCounts[0]=GLsizei(low.size());
         upload(staticMeshes[1],high,GL_STATIC_DRAW);staticCounts[1]=GLsizei(high.size());
-        upload(shadowMeshes[0],lowCast,GL_STATIC_DRAW);shadowCounts[0]=GLsizei(lowCast.size());
-        upload(shadowMeshes[1],highCast,GL_STATIC_DRAW);shadowCounts[1]=GLsizei(highCast.size());
+        uploadCasters(shadowMeshes[0],lowCast);shadowCounts[0]=GLsizei(lowCast.size());
+        uploadCasters(shadowMeshes[1],highCast);shadowCounts[1]=GLsizei(highCast.size());
         overlay.reserve(16000);
         if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("GL buffer initialization failed");
         std::cout<<"Depth renderer: "<<gl.GetString(GL_VERSION)<<" / "<<gl.GetString(GL_RENDERER)<<"\n";
@@ -391,12 +284,12 @@ public:
                 ++shadowReuses;
             }else{
                 beginShadow();
-                bind(shadowMeshes[i]);gl.DrawArrays(GL_TRIANGLES,0,shadowCounts[i]);
-                bind(stream);gl.DrawArrays(GL_TRIANGLES,0,GLsizei(dynamic.size()));
+                bindPosition(shadowMeshes[i],3,sizeof(std::array<float,3>));gl.DrawArrays(GL_TRIANGLES,0,shadowCounts[i]);
+                bindPosition(stream,3,sizeof(Vertex));gl.DrawArrays(GL_TRIANGLES,0,GLsizei(dynamic.size()));
                 endShadow();cacheCasters(i,dynamic);++shadowUpdates;
             }
         }
-        activeShadow=shadowLevel;gl.Uniform1i(shadowQuality,shadowLevel);
+        gl.UseProgram(program);activeShadow=shadowLevel;gl.Uniform1i(shadowQuality,shadowLevel);
         const int w=std::max(1,screenW*int(scale)/100),h=std::max(1,screenH*int(scale)/100);
         scaleApplied=scale<100&&scaledTarget(w,h);
         if(scaleApplied){gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,w,h);}
@@ -407,15 +300,20 @@ public:
         gl.Uniform3f(up,cam.up.x,cam.up.y,cam.up.z);
         gl.Uniform3f(forward,cam.forward.x,cam.forward.y,cam.forward.z);
         gl.Uniform2f(projection,1.72f*screenH/screenW,1.72f);
-        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);fullscreen(3);
-        gl.Enable(GL_DEPTH_TEST);gl.DepthFunc(GL_LEQUAL);
-        gl.Uniform1i(mode,0);gl.Uniform1i(detail,textured?1:0);
+        gl.UseProgram(skyProgram);
+        gl.Uniform3f(skyRight,cam.right.x,cam.right.y,cam.right.z);
+        gl.Uniform3f(skyUp,cam.up.x,cam.up.y,cam.up.z);
+        gl.Uniform3f(skyForward,cam.forward.x,cam.forward.y,cam.forward.z);
+        gl.Uniform2f(skyProjection,1.72f*screenH/screenW,1.72f);
+        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);fullscreen(skyProgram);
+        gl.UseProgram(program);gl.Enable(GL_DEPTH_TEST);gl.DepthFunc(GL_LEQUAL);
+        gl.Uniform1i(detail,textured?1:0);
         bind(staticMeshes[i]);gl.DrawArrays(GL_TRIANGLES,0,staticCounts[i]);
         bind(stream);gl.DrawArrays(GL_TRIANGLES,0,GLsizei(dynamic.size()));
         gl.Disable(GL_DEPTH_TEST);
         if(scaleApplied){
             gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
-            gl.BindTexture(GL_TEXTURE_2D,color);fullscreen(2);gl.BindTexture(GL_TEXTURE_2D,0);
+            gl.BindTexture(GL_TEXTURE_2D,color);fullscreen(blitProgram);gl.BindTexture(GL_TEXTURE_2D,0);
         }
     }
     bool didScale()const{return scaleApplied;}
@@ -430,7 +328,7 @@ public:
         begin(64,64);gl.Viewport(0,0,64,64);
         if(!scaledTarget(64,64))return false;
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);
-        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.Uniform1i(mode,0);gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(program);gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);
         gl.Uniform3f(eye,0,0,0);gl.Uniform3f(right,1,0,0);
         gl.Uniform3f(up,0,1,0);gl.Uniform3f(forward,0,0,1);gl.Uniform2f(projection,1,1);
         const std::array<Vertex,3> near{{{-1,-1,2,0,1,0,1,0,0,1},{1,-1,2,0,1,0,1,0,0,1},{0,1,2,0,1,0,1,0,0,1}}};
@@ -451,7 +349,7 @@ public:
         begin(64,64);gl.Viewport(0,0,64,64);
         if(!scaledTarget(64,64))return false;
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);
-        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.Uniform1i(mode,0);gl.Uniform1i(shadowQuality,0);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(program);gl.Uniform1i(shadowQuality,0);
         gl.Uniform3f(eye,0,0,0);gl.Uniform3f(right,1,0,0);
         gl.Uniform3f(up,0,1,0);gl.Uniform3f(forward,0,0,1);gl.Uniform2f(projection,1,1);
         const float m=float(Surface::Masonry);
@@ -477,11 +375,11 @@ public:
             return std::vector<Vertex>{a,b,c,a,c,d};
         };
         upload(stream,square(2.f,1.2f),GL_STREAM_DRAW);
-        beginShadow();bind(stream);gl.DrawArrays(GL_TRIANGLES,0,6);endShadow();
+        beginShadow();bindPosition(stream,3,sizeof(Vertex));gl.DrawArrays(GL_TRIANGLES,0,6);endShadow();
         if(!scaledTarget(64,64))return false;
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
-        gl.Uniform1i(mode,0);gl.Uniform1i(detail,0);
+        gl.UseProgram(program);gl.Uniform1i(detail,0);
         gl.Uniform3f(eye,0,8,0);gl.Uniform3f(right,1,0,0);
         gl.Uniform3f(up,0,0,1);gl.Uniform3f(forward,0,-1,0);gl.Uniform2f(projection,1,1);
         upload(stream,square(0.f,7.f),GL_STREAM_DRAW);
@@ -518,6 +416,19 @@ public:
         shadowUpdates=beforeUpdates;shadowReuses=beforeReuses;cacheValid=false;
         return cached;
     }
+    bool uiSmoke(){
+        begin(64,64);
+        if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.ClearColor(0,0,1,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        rect({16,16,32,32},{255,0,0,128});flush();
+        std::array<unsigned char,4> center{},corner{};
+        gl.ReadPixels(32,32,1,1,GL_RGBA,GL_UNSIGNED_BYTE,center.data());
+        gl.ReadPixels(3,3,1,1,GL_RGBA,GL_UNSIGNED_BYTE,corner.data());
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
+        return std::abs(int(center[0])-128)<=1&&center[1]==0&&std::abs(int(center[2])-127)<=1&&
+            corner[0]==0&&corner[1]==0&&corner[2]==255&&check();
+    }
     void rect(SDL_Rect r,SDL_Color c){
         const float x=float(r.x),y=float(r.y),w=float(r.w),h=float(r.h);
         triangle({x,y},{x+w,y},{x+w,y+h},c);triangle({x,y},{x+w,y+h},{x,y+h},c);
@@ -534,7 +445,11 @@ public:
     }
     void flush(){
         gl.Disable(GL_DEPTH_TEST);gl.Enable(GL_BLEND);gl.BlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
-        gl.Uniform1i(mode,1);upload(ui,overlay,GL_STREAM_DRAW);gl.DrawArrays(GL_TRIANGLES,0,GLsizei(overlay.size()));
+        gl.UseProgram(uiProgram);attributes(5);gl.BindBuffer(GL_ARRAY_BUFFER,ui);
+        gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(overlay.size()*sizeof(UiVertex)),overlay.data(),GL_STREAM_DRAW);
+        gl.VertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,sizeof(UiVertex),nullptr);
+        gl.VertexAttribPointer(2,4,GL_UNSIGNED_BYTE,GL_TRUE,sizeof(UiVertex),reinterpret_cast<void*>(offsetof(UiVertex,r)));
+        gl.DrawArrays(GL_TRIANGLES,0,GLsizei(overlay.size()));
         gl.Disable(GL_BLEND);
     }
     bool screenshot(const std::string& path){

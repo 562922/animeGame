@@ -115,7 +115,8 @@ geometry is still bounded and flat; surrounding hills are visual only. Original
 procedurally assembled character and creature meshes have smooth analytic
 normals, object-local surface coordinates, reusable indexed sphere samples,
 and independent presentation-only fixed-tick movement and damage-triggered
-poses. These are still not final authored art. The directional shadow
+poses. These are still not final authored art. The dedicated world, sky, blit, shadow and UI shader programs avoid
+processing irrelevant vertex attributes and shader modes. The directional shadow
 pass uses a fixed test-field light projection, explicit static caster meshes,
 a shared streamed dynamic mesh, portable RGBA8-packed depth and 16-bit depth
 renderbuffer, low/medium/high quality, slope-corrected PCF and edge fade.
@@ -202,3 +203,26 @@ GLES2 touch path, and 25.34 / 40.47 ms on automatic SDL software fallback.
 The new models increase geometry cost. Keep performance presets, seek actual
 GPU measurements, and move static part topology to reusable GPU buffers or
 a hardware-supported instancing path before scaling character complexity.
+
+### Dedicated render-program performance pass
+
+The world, depth-only position, sky, scene blit and overlay have separate
+GLSL programs. They share light projection code, while UI and shadow draws
+enable only required attributes. Static shadow casters and UI vertices are
+12 bytes each instead of the 56-byte scene vertex; the fullscreen quad is
+a static 48-byte VBO rather than an uploaded scene-vertex array every pass.
+Actual framebuffer tests exercise material, depth, shadow, cache and alpha
+blending behavior.
+
+Paired Linux llvmpipe software-GL runs with the same 960×600 high-quality
+scripted scene: original combined program median 103.72 ms / p95 137.89 ms;
+dedicated programs 85.22 ms / p95 117.32 ms (about 18% lower median in this
+pair). A separate run measured 78.70 ms median / 115.33 ms p95. The same
+captured scene differed by mean absolute 0.022/255 RGB intensity; only
+8 of 576,000 pixels differed by more than one color level. No-shadow
+high preset measured median 48.25 / p95 78.22 ms; GLES2 medium/low touch
+49.70 / 82.40 ms; automatic SDL fallback 20.80 / 34.46 ms. Software
+rendering and scheduling variation limit inference; these are not
+physical-GPU results or a verified 120 FPS minimum. Next measure and
+reduce dynamic mesh upload and draw work, then assess more detailed
+materials and assets.
