@@ -8,7 +8,7 @@
 namespace aincrad_render {
 // Original procedural surface descriptors, independent of the graphics API.
 enum class Surface : std::uint8_t {
-    Flat, Grass, Earth, Masonry, Bark, Foliage, Cloth, Leather, Steel, Skin, Canopy, GrassBlade, Rock, Fur, CutStone
+    Flat, Grass, Earth, Masonry, Bark, Foliage, Cloth, Leather, Steel, Skin, Canopy, GrassBlade, Rock, Fur, CutStone, WovenCloth, ForgedSteel, TannedLeather
 };
 struct SurfaceMapping {float repeats,roughness;};
 constexpr SurfaceMapping mapping(Surface s) noexcept {
@@ -27,6 +27,9 @@ constexpr SurfaceMapping mapping(Surface s) noexcept {
     case Surface::Rock:return {.83f,.94f};
     case Surface::Fur:return {2.f,.93f};
     case Surface::CutStone:return {1.2f,.87f};
+    case Surface::WovenCloth:return {3.f,.94f};
+    case Surface::ForgedSteel:return {2.f,.40f};
+    case Surface::TannedLeather:return {2.f,.81f};
     default:return {1.0f,0.85f};
     }
 }

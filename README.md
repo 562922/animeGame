@@ -137,6 +137,12 @@ material noise rather than a second set of painted brick joints. Exposed
 shaft panels retain the CC0 photo facing; the low and medium presets
 retain their existing simpler gate. `--legacy-gate` restores the earlier
 high-detail mesh for direct visual and timing comparison.
+The original adventurer now uses separate woven fabric, tanned leather
+and weathered forged-steel materials from the existing mipmapped noise,
+with a raised breastplate ridge, layered pose-following pauldrons and
+curved hip lames with local UVs, plus an open bronze buckle at high detail. Lower presets retain the simpler
+silhouettes and material grain where texturing is enabled. `--legacy-player`
+restores the previous geometry and material assignments for comparison.
 The GPU path
 is a foundation for richer materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target

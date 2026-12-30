@@ -122,6 +122,9 @@ void main(){
     bool grassSurface=material>.5&&material<1.5;
     bool rock=material>11.5&&material<12.5;
     bool cutStone=material>13.5&&material<14.5;
+    bool woven=material>14.5&&material<15.5;
+    bool forged=material>15.5&&material<16.5;
+    bool tanned=material>16.5&&material<17.5;
     bool meadow=uPhotoMeadow>0&&grassSurface&&n.y>.15;
     vec2 meadowUv=vPosition.xz/2.1;
     float meadowWeight=1.0-smoothstep(14.0,36.0,max(vDepth,0.0));
@@ -192,6 +195,27 @@ void main(){
         float lichen=smoothstep(.66,.84,noise.r)*smoothstep(.16,.75,n.y);
         surface*=clamp(.77+.30*noise.g+.27*grain,.72,1.12);
         surface=mix(surface,surface*vec3(.78,.98,.76),lichen*.45);
+    }else if(woven&&uDetail!=0){
+        // Orthogonal short yarns sampled from the existing mipmapped
+        // directional channel. Integer profile repeats avoid a hard seam.
+        vec4 warp=texture2D(uMaterials,vMaterial.xy*vec2(2.0,1.0));
+        vec4 weft=texture2D(uMaterials,vMaterial.yx*vec2(2.0,1.0));
+        float yarn=smoothstep(.46,.81,.5*(warp.a+weft.a));
+        surface*=mix(vec3(.72,.74,.76),vec3(1.22,1.18,1.13),yarn);
+        surface*=.90+.13*warp.g;
+    }else if(forged&&uDetail!=0){
+        // Irregular forging/oxidation and fine scratches. The actual
+        // plate silhouettes carry the edge highlights, not painted seams.
+        vec4 grain=texture2D(uMaterials,vMaterial.xy*vec2(2.0,.5));
+        float patina=smoothstep(.56,.83,grain.g);
+        surface*=mix(vec3(.84,.86,.87),vec3(1.10,1.09,1.06),patina);
+        surface*=.95+.08*grain.a;
+        roughness=mix(.32,.51,1.0-patina);
+    }else if(tanned&&uDetail!=0){
+        vec4 grain=texture2D(uMaterials,vMaterial.xy*vec2(1.5,1.0));
+        float crease=smoothstep(.44,.85,.64*grain.g+.36*grain.a);
+        surface*=mix(vec3(.65,.68,.71),vec3(1.22,1.17,1.10),crease);
+        roughness=mix(.71,.88,1.0-crease);
     }else if(cutStone&&uDetail!=0){
         // Individual dressed blocks already have real joints and bevels.
         // Granular packed noise adds color without another brick course.
@@ -251,6 +275,13 @@ void main(){
     spec*=spec;spec*=spec;
     float wide=spec;spec*=spec;spec*=spec;
     spec=mix(spec,wide,roughness)*direct*mix(.23,.025,roughness);
+    if(forged){
+        // Restrained broad sky reflection on the worn metal; no chrome-like
+        // white blobs. Keep the ordinary light/shadow visibility intact.
+        float grazing=1.0-max(dot(n,viewDir),0.0);
+        lit+=base*vec3(.08,.11,.14)*grazing*grazing*hemi;
+        spec*=.78;
+    }
     if(material>12.5&&material<13.5){
         float grazing=1.0-max(dot(n,viewDir),0.0);
         spec*=.18;

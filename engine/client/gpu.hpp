@@ -1696,6 +1696,39 @@ public:
         std::cout<<"Fur readback changed="<<textureChanged<<" tier difference="<<reliefChanged<<" range="<<hi-lo<<"\n";
         return textureChanged>500&&images[1]==images[2]&&hi-lo>8&&check();
     }
+    bool playerMaterialSmoke(){
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(program);
+        gl.Uniform1i(shadowQuality,0);
+        gl.Uniform3f(eye,0,2,0);gl.Uniform3f(right,1,0,0);gl.Uniform3f(up,0,0,1);
+        gl.Uniform3f(forward,0,-1,0);gl.Uniform2f(projection,1,1);
+        std::array<unsigned char,64*64*4> flat{},medium{},high{};
+        bool pass=true;
+        for(const auto material:{Surface::WovenCloth,Surface::ForgedSteel,Surface::TannedLeather}){
+            const float m=float(material),r=mapping(material).roughness;
+            const Vertex a{-2,0,-2,0,1,0,.55f,.54f,.48f,1,0,0,m,r},
+                b{2,0,-2,0,1,0,.55f,.54f,.48f,1,1,0,m,r},
+                c{2,0,2,0,1,0,.55f,.54f,.48f,1,1,1,m,r},
+                d{-2,0,2,0,1,0,.55f,.54f,.48f,1,0,1,m,r};
+            upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
+            const auto read=[&](int tier,auto& out){
+                gl.Uniform1i(detail,tier);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+                gl.DrawArrays(GL_TRIANGLES,0,6);gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,out.data());
+            };
+            read(0,flat);read(1,medium);read(2,high);
+            unsigned changed=0;int lo=255,hi=0;
+            for(unsigned y=8;y<56;y++)for(unsigned x=8;x<56;x++){
+                const auto i=(y*64+x)*4;
+                if(std::abs(int(flat[i])-int(medium[i]))>3)++changed;
+                lo=std::min(lo,int(medium[i]));hi=std::max(hi,int(medium[i]));
+            }
+            std::cout<<"Player material "<<int(material)<<" readback changed="<<changed<<"; center range="<<hi-lo<<"\n";
+            pass=pass&&changed>300&&hi-lo>5&&medium==high;
+        }
+        gl.Uniform1i(detail,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        return pass&&check();
+    }
     bool photoGroundSmoke(){
         if(!photoReady)return false;
         begin(64,64);if(!scaledTarget(64,64))return false;
