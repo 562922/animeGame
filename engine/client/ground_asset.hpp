@@ -15,6 +15,24 @@ inline constexpr std::array<std::uint8_t,8> photoGroundMagic{'A','I','N','C','G'
 struct GroundAsset{
     std::vector<std::uint8_t> diffuse,detail;
 };
+// Meadow uses RGB+AO in one texture, and shares the existing ground
+// relief sampler for its signed normal XY. Retain the procedural earth
+// slopes in BA verbatim so the gravel and procedural fallback remain independent.
+struct MeadowTextures{
+    std::vector<std::uint8_t> colorAO,groundRelief;
+};
+inline std::optional<MeadowTextures> packMeadow(const GroundAsset& source,const std::vector<std::uint8_t>& originalGroundRelief){
+    if(source.diffuse.size()!=photoGroundPixels*3||source.detail.size()!=photoGroundPixels*4||
+        originalGroundRelief.size()!=photoGroundPixels*4)return std::nullopt;
+    MeadowTextures out{std::vector<std::uint8_t>(photoGroundPixels*4),originalGroundRelief};
+    for(std::size_t i=0;i<photoGroundPixels;i++){
+        std::copy_n(source.diffuse.begin()+i*3,3,out.colorAO.begin()+i*4);
+        out.colorAO[i*4+3]=source.detail[i*4+3];
+        out.groundRelief[i*4]=source.detail[i*4];
+        out.groundRelief[i*4+1]=source.detail[i*4+1];
+    }
+    return out;
+}
 inline std::uint32_t groundChecksum(const std::uint8_t* data,std::size_t count)noexcept{
     std::uint32_t h=2166136261u;
     for(std::size_t i=0;i<count;i++)h=(h^data[i])*16777619u;

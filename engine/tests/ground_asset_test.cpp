@@ -12,6 +12,17 @@ int main(int argc,char** argv){
     auto asset=decodeGroundAsset(raw);
     assert(asset&&asset->diffuse.size()==photoGroundPixels*3&&asset->detail.size()==photoGroundPixels*4);
     assert(asset->diffuse.front()==raw[12]&&asset->detail.front()==raw[12+photoGroundPixels*3]);
+    std::vector<std::uint8_t> original(photoGroundPixels*4);
+    for(std::size_t i=0;i<original.size();i++)original[i]=std::uint8_t((i*17)%253);
+    auto meadow=packMeadow(*asset,original);
+    assert(meadow&&meadow->colorAO.size()==original.size()&&meadow->groundRelief.size()==original.size());
+    for(std::size_t i=0;i<photoGroundPixels;i++){
+        for(unsigned c=0;c<3;c++)assert(meadow->colorAO[4*i+c]==asset->diffuse[3*i+c]);
+        assert(meadow->colorAO[4*i+3]==asset->detail[4*i+3]);
+        assert(meadow->groundRelief[4*i]==asset->detail[4*i]&&meadow->groundRelief[4*i+1]==asset->detail[4*i+1]);
+        assert(meadow->groundRelief[4*i+2]==original[4*i+2]&&meadow->groundRelief[4*i+3]==original[4*i+3]);
+    }
+    original.pop_back();assert(!packMeadow(*asset,original));
     raw[0]^=1;assert(!decodeGroundAsset(raw));raw[0]^=1;
     raw.back()^=1;assert(!decodeGroundAsset(raw));raw.back()^=1;
     raw.pop_back();assert(!decodeGroundAsset(raw));

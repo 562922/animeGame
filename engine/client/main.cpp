@@ -773,7 +773,7 @@ struct App{
     RenderScratch renderScratch;
     aincrad_render::ScenePose pose;
     std::optional<VerticalSlice> game;
-    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true,cover=true,multi=true,photoGround=true;
+    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true,cover=true,multi=true,photoGround=true,photoMeadow=true;
     bool mouseAttack=false,mouseOrbit=false;
     float mouseTurn{};
     int selection=0,width=960,height=600;
@@ -961,7 +961,7 @@ struct App{
                 const bool rich=detailed();
                 makeDynamicWorld(*game,pose,renderScratch.gpuDynamic,rich,renderScratch.actorRanges);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround);
+                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround,photoMeadow);
             }else drawScene(r,w,h);
             ui.blend(true);
             panel(ui,{14,14,330,109},{9,20,34,225});
@@ -1012,7 +1012,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     if(timer&&options.gpuTimer)timer->initialize(options.frames);
     std::vector<double> cadence,submit,mesh,present,simulation;
     for(auto* v:{&cadence,&submit,&mesh,&present,&simulation})v->reserve(options.frames);
-    int expectedW=0,expectedH=0,sceneW=0,sceneH=0,activeShadow=-1,activePhoto=-1;
+    int expectedW=0,expectedH=0,sceneW=0,sceneH=0,activeShadow=-1,activePhoto=-1,activeMeadow=-1;
     bool measuredScale=false;
     BenchClock::time_point previousStart{};
     const auto size=[&](int& w,int& h){if(gpu)SDL_GL_GetDrawableSize(window,&w,&h);else SDL_GetRendererOutputSize(renderer,&w,&h);};
@@ -1060,13 +1060,13 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
         const auto drawEnd=BenchClock::now();
         if(measured&&timer&&options.gpuTimer)timer->end();
         const bool scaled=gpu?gpu->didScale():app.sceneScaled;
-        const int shadow=gpu?gpu->activeShadowQuality():0,photo=gpu?gpu->groundPhotoTier():0;
+        const int shadow=gpu?gpu->activeShadowQuality():0,photo=gpu?gpu->groundPhotoTier():0,meadow=gpu?gpu->meadowPhotoTier():0;
         if(measured){
             if(route==0){
-                measuredScale=scaled;activeShadow=shadow;activePhoto=photo;
+                measuredScale=scaled;activeShadow=shadow;activePhoto=photo;activeMeadow=meadow;
                 sceneW=scaled?std::max(1,width*int(app.settings.renderScale)/100):width;
                 sceneH=scaled?std::max(1,height*int(app.settings.renderScale)/100):height;
-            }else if(measuredScale!=scaled||activeShadow!=shadow||activePhoto!=photo){std::cerr<<"Benchmark scene tier changed; no completed result\n";return 1;}
+            }else if(measuredScale!=scaled||activeShadow!=shadow||activePhoto!=photo||activeMeadow!=meadow){std::cerr<<"Benchmark scene tier changed; no completed result\n";return 1;}
         }
         const auto presentStart=BenchClock::now();
         if(gpu)SDL_GL_SwapWindow(window);else SDL_RenderPresent(renderer);
@@ -1097,7 +1097,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     std::cout<<"Shadows requested="<<app.shadows<<" actual tier="<<activeShadow<<"; culling="<<app.culling
         <<"; relief="<<app.relief<<"; vegetation LOD="<<app.lod<<"; atmosphere="<<app.atmosphere
         <<"; sky last="<<app.skyLast<<"; ground cover="<<app.cover<<"; multi-draw="<<app.multi
-        <<"; CC0 ground requested="<<app.photoGround<<" actual tier="<<activePhoto<<"\n";
+        <<"; CC0 ground requested="<<app.photoGround<<" actual tier="<<activePhoto<<"; meadow requested="<<app.photoMeadow<<" actual tier="<<activeMeadow<<"\n";
     std::cout<<"Cap requested="<<options.cap<<" (0 uncapped); VSync requested="<<options.vsync;
     if(gpu)std::cout<<" actual swap interval="<<SDL_GL_GetSwapInterval()<<" set result="<<swapSetResult;
     else{
@@ -1133,9 +1133,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],60,3600);
         if(!v){std::cerr<<"--benchmark expects 60..3600 frames\n";return 2;}bench.frames=*v;
     }else if(a=="--benchmark-warmup"&&i+1<argc){
@@ -1163,7 +1163,7 @@ int main(int argc,char** argv){
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;if(startupScale)app.quality(startupScale);
+    App app;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;if(startupScale)app.quality(startupScale);
     SDL_Window* w=nullptr;
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
@@ -1188,15 +1188,17 @@ int main(int argc,char** argv){
                 toGpuVegetation(app.renderScratch.vegetation,trees,treeRanges);
                 appendVegetationCasters(app.renderScratch.vegetation,lowCast,false);
                 appendVegetationCasters(app.renderScratch.vegetation,highCast,true);
-                std::optional<aincrad_render::GroundAsset> asset;
+                std::optional<aincrad_render::GroundAsset> asset,meadowAsset;
                 // The asset is installed beside the binary, independent of its
                 // working directory and never fetched during game execution.
                 if(char* base=SDL_GetBasePath()){
-                    const std::string path=std::string(base)+"assets/rock_ground_02.ground";SDL_free(base);
-                    asset=aincrad_render::loadGroundAsset(path);
+                    const std::string path=std::string(base)+"assets/";SDL_free(base);
+                    asset=aincrad_render::loadGroundAsset(path+"rock_ground_02.ground");
+                    meadowAsset=aincrad_render::loadGroundAsset(path+"ground037.ground");
                 }
-                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast,lowRanges,highRanges,trees,treeRanges,asset?&*asset:nullptr);
+                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast,lowRanges,highRanges,trees,treeRanges,asset?&*asset:nullptr,meadowAsset?&*meadowAsset:nullptr);
                 std::cout<<"CC0 ground texture: "<<(gpu->groundPhotoAvailable()?"loaded":"missing or invalid; procedural fallback")<<"\n";
+                std::cout<<"CC0 meadow texture: "<<(gpu->meadowPhotoAvailable()?"loaded":"unavailable; procedural fallback")<<"\n";
                 if(gpu->isSoftware()&&!requireGpu){
                     std::cout<<"Software GL detected; using SDL fallback (override with --gpu)\n";
                     gpu.reset();forceSoftware=true;if(!startupScale&&!bench.frames)app.quality(85);
@@ -1218,6 +1220,10 @@ int main(int argc,char** argv){
                     if(smoke&&gpu->groundPhotoAvailable()){
                         if(!gpu->photoGroundSmoke())throw std::runtime_error("CC0 ground readback failed");
                         std::cout<<"CC0 ground isolated albedo/detail readback: PASS\n";
+                    }
+                    if(smoke&&gpu->meadowPhotoAvailable()){
+                        if(!gpu->meadowSmoke())throw std::runtime_error("CC0 meadow readback failed");
+                        std::cout<<"CC0 meadow albedo/detail and independent Earth readback: PASS\n";
                     }
                     if(smoke&&!gpu->shadowSmoke())throw std::runtime_error("Directional shadow readback failed");
                     if(smoke)std::cout<<"Directional shadow readback: PASS\n";

@@ -74,9 +74,9 @@ class Gpu {
     Gl gl;
     GpuTimer timer;
     GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},treeMesh{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
-    GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{},canopyTexture{},cloudTexture{},photoTextures[2]{};
-    int shadowSize{},activeShadow{},activePhoto{};
-    bool photoReady{};
+    GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{},canopyTexture{},cloudTexture{},photoTextures[2]{},meadowTextures[2]{};
+    int shadowSize{},activeShadow{},activePhoto{},activeMeadow{};
+    bool photoReady{},meadowReady{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
     std::vector<SpatialRange> spatialRanges[2];std::vector<DrawSpan> visible;
@@ -87,7 +87,7 @@ class Gpu {
     std::array<GLint,maxBatch> batchFirst{};
     std::array<GLsizei,maxBatch> batchCount{};
     std::array<const void*,maxBatch> batchOffsets{};
-    GLint eye{},right{},up{},forward{},projection{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{},atmosphereEnabled{},photoMode{};
+    GLint eye{},right{},up{},forward{},projection{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{},atmosphereEnabled{},photoMode{},meadowMode{};
     GLint skyRight{},skyUp{},skyForward{},skyProjection{},skyQuality{};
     unsigned activeAttributes{};
     int screenW{},screenH{},targetW{},targetH{};
@@ -285,16 +285,16 @@ public:
         timer.release();
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
-        if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(2,photoTextures);}
+        if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
         if(gl.DeleteRenderbuffers){gl.DeleteRenderbuffers(1,&depth);gl.DeleteRenderbuffers(1,&shadowDepth);}
         if(gl.DeleteProgram)for(GLuint p:{program,shadowProgram,skyProgram,blitProgram,uiProgram})if(p)gl.DeleteProgram(p);
         program=shadowProgram=skyProgram=blitProgram=uiProgram=stream=indexStream=ui=quad=treeMesh=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
-        shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=reliefTextures[0]=reliefTextures[1]=canopyTexture=cloudTexture=0;shadowSize=0;cacheValid=false;photoTextures[0]=photoTextures[1]=0;photoReady=false;activePhoto=0;
+        shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=reliefTextures[0]=reliefTextures[1]=canopyTexture=cloudTexture=0;shadowSize=0;cacheValid=false;photoTextures[0]=photoTextures[1]=0;photoReady=false;activePhoto=0;meadowTextures[0]=meadowTextures[1]=0;meadowReady=false;activeMeadow=0;
     }
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -325,6 +325,8 @@ public:
         photoMode=gl.GetUniformLocation(program,"uPhotoGround");gl.Uniform1i(photoMode,0);
         gl.Uniform1i(gl.GetUniformLocation(program,"uPhotoDiffuse"),7);
         gl.Uniform1i(gl.GetUniformLocation(program,"uPhotoDetail"),0);
+        meadowMode=gl.GetUniformLocation(program,"uPhotoMeadow");gl.Uniform1i(meadowMode,0);
+        gl.Uniform1i(gl.GetUniformLocation(program,"uMeadowDiffuse"),6);
         skyRight=gl.GetUniformLocation(skyProgram,"uRight");skyUp=gl.GetUniformLocation(skyProgram,"uUp");
         skyForward=gl.GetUniformLocation(skyProgram,"uForward");skyProjection=gl.GetUniformLocation(skyProgram,"uProjection");
         skyQuality=gl.GetUniformLocation(skyProgram,"uSkyQuality");
@@ -386,6 +388,31 @@ public:
                 for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
             }
         }
+        if(meadowAsset){
+            const auto packed=packMeadow(*meadowAsset,relief[0]);
+            if(packed){
+                gl.GenTextures(2,meadowTextures);
+                for(unsigned i=0;i<2;i++){
+                    gl.ActiveTexture(i?GL_TEXTURE3:GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,meadowTextures[i]);
+                    const auto& data=i?packed->groundRelief:packed->colorAO;
+                    gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,photoGroundSize,photoGroundSize,0,GL_RGBA,GL_UNSIGNED_BYTE,data.data());
+                    gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+                    gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+                    gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+                    gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+                    gl.GenerateMipmap(GL_TEXTURE_2D);
+                }
+                meadowReady=meadowTextures[0]!=0&&meadowTextures[1]!=0&&gl.GetError()==GL_NO_ERROR;
+                if(!meadowReady){
+                    gl.DeleteTextures(2,meadowTextures);meadowTextures[0]=meadowTextures[1]=0;
+                    for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+                }
+            }
+        }
+        // These two units are multiplexed between programs or variants;
+        // restore the original textures for initialization/readback smoke.
+        gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);
+        gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,cloudTexture);
         gl.ActiveTexture(GL_TEXTURE0);
         gl.GenBuffers(1,&treeMesh);gl.GenBuffers(2,staticMeshes);gl.GenBuffers(2,shadowMeshes);gl.GenBuffers(1,&stream);gl.GenBuffers(1,&indexStream);gl.GenBuffers(1,&ui);
         gl.GenBuffers(1,&quad);
@@ -401,13 +428,13 @@ public:
         std::cout<<"Depth renderer: "<<gl.GetString(GL_VERSION)<<" / "<<gl.GetString(GL_RENDERER)<<"\n";
     }
     void begin(int w,int h){
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
-        gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
+        gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true){
         const unsigned i=detailed?1:0;
         upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
         frameVertices=dynamic.size();frameIndices=indices.size();
@@ -441,11 +468,19 @@ public:
         gl.Uniform2f(skyProjection,1.72f*screenH/screenW,1.72f);
         gl.Uniform1i(skyQuality,atmosphere?(detailed?3:textured?2:1):0);
         gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-        if(!skyLast)fullscreen(skyProgram);
+        const auto drawSky=[&](){
+            gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,cloudTexture);gl.ActiveTexture(GL_TEXTURE0);
+            fullscreen(skyProgram);
+        };
+        if(!skyLast)drawSky();
         gl.UseProgram(program);gl.Enable(GL_DEPTH_TEST);gl.DepthFunc(GL_LEQUAL);
         gl.Uniform1i(detail,textured?(detailed&&relief?2:1):0);
         activePhoto=photoGround&&photoReady&&textured?(detailed&&relief?2:1):0;
         gl.Uniform1i(photoMode,activePhoto);
+        activeMeadow=photoMeadow&&meadowReady&&textured?(detailed&&relief?2:1):0;
+        gl.Uniform1i(meadowMode,activeMeadow);
+        gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,activeMeadow==2?meadowTextures[1]:reliefTextures[0]);
+        gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,activeMeadow?meadowTextures[0]:cloudTexture);
         // Unit 0 is shared only between different programs (normal/ARM
         // detail during world, scene color during the final blit). Rebind
         // after the scaled target and shadow setup have finished.
@@ -469,7 +504,7 @@ public:
             drawsActors=visible.size();actorApiDraws=drawSpans(visible,true,multi);
         }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=actorApiDraws=1;}
         if(skyLast){
-            gl.DepthMask(GL_FALSE);fullscreen(skyProgram);gl.DepthMask(GL_TRUE);
+            gl.DepthMask(GL_FALSE);drawSky();gl.DepthMask(GL_TRUE);
         }
         gl.Disable(GL_DEPTH_TEST);
         if(scaleApplied){
@@ -484,6 +519,8 @@ public:
     GpuTimer& benchmarkTimer(){return timer;}
     bool groundPhotoAvailable()const{return photoReady;}
     int groundPhotoTier()const{return activePhoto;}
+    bool meadowPhotoAvailable()const{return meadowReady;}
+    int meadowPhotoTier()const{return activeMeadow;}
     bool didScale()const{return scaleApplied;}
     bool isSoftware()const{return softwareDriver;}
     bool supportsShadows()const{return !shadowUnavailable;}
@@ -675,6 +712,47 @@ public:
         }
         gl.Uniform1i(photoMode,0);gl.Uniform1i(detail,0);
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.BindTexture(GL_TEXTURE_2D,0);
+        return valid&&check();
+    }
+    bool meadowSmoke(){
+        if(!meadowReady)return false;
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(program);
+        gl.Uniform1i(shadowQuality,0);gl.Uniform1i(detail,2);gl.Uniform1i(photoMode,0);
+        gl.Uniform3f(eye,0,2,0);gl.Uniform3f(right,1,0,0);gl.Uniform3f(up,0,0,1);
+        gl.Uniform3f(forward,0,-1,0);gl.Uniform2f(projection,1,1);
+        gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,meadowTextures[0]);gl.ActiveTexture(GL_TEXTURE0);
+        std::array<unsigned char,64*64*4> images[3]{};
+        bool valid=true;
+        for(const Surface surface:{Surface::Grass,Surface::Earth,Surface::Masonry}){
+            const float m=float(surface);
+            const Vertex a{-2,0,-2,0,1,0,.7f,.7f,.7f,1,0,0,m,.93f},b{2,0,-2,0,1,0,.7f,.7f,.7f,1,1,0,m,.93f},
+                c{2,0,2,0,1,0,.7f,.7f,.7f,1,1,1,m,.93f},d{-2,0,2,0,1,0,.7f,.7f,.7f,1,0,1,m,.93f};
+            upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
+            for(int tier=0;tier<3;tier++){
+                gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,tier==2?meadowTextures[1]:reliefTextures[0]);
+                gl.ActiveTexture(GL_TEXTURE0);
+                gl.Uniform1i(meadowMode,tier);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+                gl.DrawArrays(GL_TRIANGLES,0,6);gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,images[tier].data());
+            }
+            unsigned albedoChanged=0,detailChanged=0,detailDelta=0;
+            for(std::size_t i=0;i<images[0].size();i+=4){
+                if(std::abs(int(images[0][i])-int(images[1][i]))>4)++albedoChanged;
+                unsigned delta=0;
+                for(unsigned c=0;c<3;c++)delta+=unsigned(std::abs(int(images[1][i+c])-int(images[2][i+c])));
+                detailChanged+=delta>0;detailDelta+=delta;
+            }
+            const bool pass=surface==Surface::Grass?albedoChanged>500&&detailChanged>100&&detailDelta>200:
+                images[0]==images[1]&&images[1]==images[2];
+            if(!pass)std::cerr<<"Meadow readback material "<<int(surface)<<" changed "<<albedoChanged<<"/"<<detailChanged
+                <<" pixels, detail RGB delta "<<detailDelta<<"\n";
+            valid=valid&&pass;
+        }
+        gl.Uniform1i(meadowMode,0);gl.Uniform1i(detail,0);
+        gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);
+        gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,cloudTexture);gl.ActiveTexture(GL_TEXTURE0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         return valid&&check();
     }
     // Read back the real world program, comparing high-tier color with and

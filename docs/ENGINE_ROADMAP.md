@@ -648,3 +648,64 @@ low benchmark reported photo tier 1 and 0 respectively at 640 × 420.
 A far more detailed meadow, terrain silhouettes and authored meshes
 remain priorities. No physical GPU or 120 FPS quality milestone is
 established.
+
+### Mossy meadow material and shared GLES2 sampler layout
+
+The original meadow and sloping decorative terrain now optionally use
+ambientCG's CC0 [Ground037](https://ambientcg.com/view?id=Ground037)
+2.1 m mossy-ground surface. The official 1K JPEG archive was downloaded
+once, and only four exact texture maps were extracted/processed. Source
+and derived SHA-256 hashes, license, and offline recreation command
+are recorded in [native asset provenance](../engine/assets/README.md).
+A second fixed-format 256-square payload remains independently optional
+and uses the same bounded checked loader as the gravel. No runtime
+downloads, engine dependencies, changes to simulated collision/terrain
+or claims of canonical art.
+
+Keep the world shader within eight GLES2 texture units: meadow RGB/AO
+is packed into RGBA on unit 6; that unit is explicitly rebound to the
+cloud texture before the separate sky program, including sky-first
+diagnostics. Grass normal XY uses RG in a second ground-relief texture
+variant on unit 3. Its BA bytes are exactly the previous procedural
+earth slopes, so earth retains its independent photo or procedural
+path. RGB/AO and variant nominal memory together are 512 KiB plus
+mipmaps (about 683 KiB). Medium uses color only, high adds tangent XY
+detail and ambient occlusion with fixed matte grass roughness. Low and
+SDL fallback use the original materials. The source's roughness map
+is preserved in the compact payload but not sampled for this meadow.
+The sloped normal frame projects world X/Z onto the geometric surface;
+normal perturbations affect lighting but not collision or receiver
+bias. A low-frequency original color variation and smooth 14–36 m
+view-depth blend to broad original terrain color reduce the obvious
+tiled hillside look; normal and AO strength fade with photo color.
+The original opaque grass blades receive a restrained matching color
+grade only when meadow material is active.
+
+Actual screenshot inspection favored a darker earthy meadow and
+distant broad colors over the first pale, repeatedly patterned hills.
+The isolated readback verifies substantial albedo changes plus subtler
+normal/AO detail (all RGB channels), and exact Earth/masonry fallback
+under all meadow tiers. The packed texture test checks every preserved
+BA channel and copied RG/RGB/AO byte. The prior gravel build,
+`--no-photo-meadow` and an executable with only the gravel asset had
+pixel-identical straight captures. Photo-meadow enabled changed
+4.72/255 mean absolute RGB and 254,090 pixels by over five levels.
+Sky first/last and orbit culling on/off were also pixel-identical,
+demonstrating correct shared-unit state restoration. High, forced
+ES2/touch, SDL/touch and orbit smoke passed; the original procedural
+fallback remains available independently through `--no-photo-ground`
+and `--no-photo-meadow`.
+
+Same-build normal-presentation A/B at 960 × 600, 60 warm-up and 240
+measured frames, uncapped and VSync off, gravel stays enabled:
+meadow off/on mean loop 123.42/101.62 ms, p50 73.33/42.45 ms,
+p95 369.54/321.10; second off/on mean 116.60/101.45, p50
+57.62/26.61, p95 324.64/411.75. Elapsed-query p50 off/on
+128.25/111.25 then 123.29/114.87 ms, coverage 237–239/240;
+all routes reach the identical final position, yaw and defeated count.
+Actual medium and low benchmark report both material tiers 1 and 0,
+respectively. These Mesa llvmpipe CPU-rendering measurements are highly
+variable; the lower averages do not establish a hardware speedup or
+120 FPS qualification. The field still needs substantially denser and
+more natural geometry, better tree silhouettes, terrain relief and
+authored characters, along with physical GPU testing.

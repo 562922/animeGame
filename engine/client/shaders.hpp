@@ -49,8 +49,8 @@ varying mediump vec4 vMaterial;
     vDepth=z;
 }
 )GLSL";}
-inline std::string worldFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail;
-uniform mediump int uDetail,uShadowQuality,uAtmosphere,uPhotoGround;
+inline std::string worldFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail,uMeadowDiffuse;
+uniform mediump int uDetail,uShadowQuality,uAtmosphere,uPhotoGround,uPhotoMeadow;
 uniform mediump vec2 uShadowTexel;
 uniform mediump vec3 uEye;
 varying mediump vec4 vColor;
@@ -118,6 +118,10 @@ void main(){
     // The CC0 ground tile spans 3 metres. Use the actual ground coordinates
     // rather than the procedural UV frequency of the legacy grayscale map.
     bool photo=uPhotoGround>0&&material>1.5&&material<2.5&&n.y>.95;
+    bool grassSurface=material>.5&&material<1.5;
+    bool meadow=uPhotoMeadow>0&&grassSurface&&n.y>.15;
+    vec2 meadowUv=vPosition.xz/2.1;
+    float meadowWeight=1.0-smoothstep(14.0,36.0,max(vDepth,0.0));
     vec2 photoUv=vPosition.xz/3.0;
     float roughness=clamp(vMaterial.w,0.18,1.0),occlusion=1.0;
     if(photo&&uPhotoGround==2){
@@ -129,13 +133,37 @@ void main(){
         roughness=clamp(d.b,0.18,1.0);
         occlusion=mix(.60,1.0,d.a);
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
-    }else if(relief&&!photo){
+    }else if(meadow&&uPhotoMeadow==2){
+        // Grass normal XY shares the RG channels of the ground relief
+        // sampler. Earth continues to read its original BA slopes.
+        vec2 xy=(texture2D(uGroundRelief,meadowUv).rg*255.0-128.0)/127.0*.66*meadowWeight;
+        // The meadow UVs are world X/Z. Construct a stable tangent frame
+        // projected onto the geometric normal for gently sloped terrain.
+        vec3 T=normalize(vec3(1.0,0.0,0.0)-n*n.x),B=normalize(cross(T,n));
+        n=normalize(T*xy.x+B*xy.y+n*sqrt(max(.02,1.0-dot(xy,xy))));
+        direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
+    }else if(relief&&!photo&&!meadow&&!(uPhotoMeadow==2&&grassSurface)){
         n=reliefNormal(n,material);
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
     }
     float hemi=0.5+0.5*n.y;
     vec3 surface=vColor.rgb;
     if(photo)surface=texture2D(uPhotoDiffuse,photoUv).rgb;
+    else if(meadow){
+        vec4 ground=texture2D(uMeadowDiffuse,meadowUv);
+        // Original broad-scale variation breaks the obvious 2.1-metre
+        // repeat; no discontinuous fract-driven UV derivatives.
+        float patch=smoothstep(.61,.82,texture2D(uMaterials,vPosition.xz*.018).r);
+        vec3 closeColor=ground.rgb*mix(vec3(.64,.72,.59),vec3(.83,.89,.76),patch);
+        vec3 broadColor=vColor.rgb*mix(vec3(.82,.90,.83),vec3(1.02,1.02,.98),patch);
+        // Distant terrain uses broad original color instead of a repeating
+        // high-contrast photo pattern across every visible hillside.
+        surface=mix(broadColor,closeColor,meadowWeight);
+        if(uPhotoMeadow==2)occlusion=mix(1.0,mix(.66,1.0,ground.a),meadowWeight);
+    }else if(uPhotoMeadow>0&&material>10.5){
+        // Match the original geometry blades to the earthy mossy base.
+        surface*=vec3(.83,.87,.80);
+    }
     else if(uDetail!=0&&material>9.5&&material<10.5){
         float leaf=texture2D(uCanopy,vMaterial.xy).r;
         surface*=mix(vec3(.59,.64,.63),vec3(1.24,1.18,1.04),leaf);

@@ -6,6 +6,8 @@ yarn-debug.log*
 yarn-error.log*
 
 # Dependencies
+__pycache__/
+*.pyc
 node_modules/
 package-lock.json
 yarn.lock

@@ -43,3 +43,49 @@ The native CMake target copies the compact asset to its executable's
 to that directory yourself. The executable falls back to its original
 procedural material when the asset is missing/corrupt or disabled using
 `--no-photo-ground`. No runtime downloads happen.
+
+## Ground037 meadow base
+
+- Asset: [Ground 037](https://ambientcg.com/view?id=Ground037), distributed by
+  ambientCG. The provider identifies it as a 2.1 × 2.1 m surface
+  photogrammetry material. Used for the original mossy meadow/decorative
+  terrain base, not an assertion of canonical landscape details.
+- License: [Creative Commons CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/)
+  per [ambientCG's license](https://docs.ambientcg.com/license/). Attribution
+  supplied voluntarily.
+- Source archive: [Ground037_1K-JPG.zip](https://ambientcg.com/get?file=Ground037_1K-JPG.zip)
+  downloaded 2026-12-30 from the official asset listing. SHA-256
+  `4e69db2b7251b1736fa70fe6fe4ab80d64bd220117dd5dd4c7caaead51c2574e`.
+  Only the following exact image files were read/extracted from that
+  archive. Models/material programs, thumbnails, other files and website
+  visuals were neither executed nor included.
+
+| Map | Source archive entry | SHA-256 |
+| --- | --- | --- |
+| Color | Ground037_1K-JPG_Color.jpg | d92bec8a35b9cb16ec79b421ca0f572a7400286eae109beafa266629ef49a6cf |
+| OpenGL normal | Ground037_1K-JPG_NormalGL.jpg | ea59dbdcfa5bf2f28bdd4aa896d4e5f96c4cce5939100dcc6db4bbbcdebfe38d |
+| Roughness | Ground037_1K-JPG_Roughness.jpg | 3786b088e981aae562f06b6477972d379cffd09a5cc542ab42f9ffd94f9bcb0e |
+| Ambient occlusion | Ground037_1K-JPG_AmbientOcclusion.jpg | 8afe189ae915888551076cb279f6282c84255e4b2bdb2c4ce8c1c891074245ef |
+
+Derived asset: `ground037.ground` (458,764 bytes), SHA-256
+`505a161530e92420850b7f952b96581d32eb111feb02466a9eb295ff4f6adf5a`.
+It uses the same checked 256-square format as Rock Ground 02. The original
+roughness channel is retained in the offline payload for future use. At
+runtime, RGB/AO are combined in a repeat RGBA map, and signed normal XY
+replace RG of the existing ground-relief sampler variant while BA keep
+original procedural earth slopes exactly. The shader uses a fixed matte
+grass roughness, mild original broad color variation, depth-faded
+photo color/detail, and a slope-aware tangent frame for hills. Medium
+uses RGB only; high adds normals/AO; low and SDL remain procedural.
+
+Reproduce from the exact four extracted maps with Pillow and NumPy:
+
+```sh
+python3 engine/asset_tools/prepare_ground037.py /path/to/source-maps engine/assets/ground037.ground
+```
+
+The CMake build copies both ground assets beside the executable; a direct
+compiler build should copy `engine/assets/*.ground` into its executable's
+`assets` directory. `--no-photo-meadow` independently disables the meadow,
+including the related blade color grade, without disabling the gravel
+(`--no-photo-ground`). Each file is optional and independently checked.
