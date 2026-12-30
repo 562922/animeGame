@@ -50,7 +50,7 @@ varying mediump vec4 vMaterial;
 }
 )GLSL";}
 inline std::string worldFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief,uCanopy;
-uniform mediump int uDetail,uShadowQuality;
+uniform mediump int uDetail,uShadowQuality,uAtmosphere;
 uniform mediump vec2 uShadowTexel;
 uniform mediump vec3 uEye;
 varying mediump vec4 vColor;
@@ -157,7 +157,14 @@ void main(){
     lit+=spec*vec3(1.0,0.92,0.78);
     vec3 srgb=sqrt(max(lit,vec3(0.0)));
     float haze=clamp(max(vDepth,0.0)*0.012,0.0,0.85);
-    gl_FragColor=vec4(mix(srgb,vec3(0.64,0.76,0.81),haze),1.0);
+    vec3 horizon=vec3(.64,.76,.81);
+    if(uAtmosphere!=0){
+        // Distance-dependent atmospheric extinction, matched to the sky
+        // horizon palette. This is a simple aerial perspective model.
+        haze=1.0-exp(-max(vDepth,0.0)*.015);
+        horizon=vec3(.65,.765,.82);
+    }
+    gl_FragColor=vec4(mix(srgb,horizon,haze),1.0);
 })GLSL";}
 inline std::string shadowVertex(){return std::string(R"GLSL(attribute vec3 aPosition;
 )GLSL")+lightVarying+lightCoordinates+R"GLSL(void main(){vShadow=lightCoordinates(aPosition);gl_Position=vec4(vShadow*2.0-1.0,1.0);}
@@ -171,17 +178,62 @@ inline constexpr const char* fullscreenVertex=R"GLSL(attribute vec2 aPosition;
 varying mediump vec2 vUv;
 void main(){vUv=aPosition*.5+.5;gl_Position=vec4(aPosition,0.0,1.0);}
 )GLSL";
+// Far-depth background: after opaque rendering, only uncovered pixels
+// pass LEQUAL. The blit shader keeps its independent ordinary screen quad.
+inline constexpr const char* skyVertex=R"GLSL(attribute vec2 aPosition;
+varying mediump vec2 vUv;
+void main(){vUv=aPosition*.5+.5;gl_Position=vec4(aPosition,1.0,1.0);}
+)GLSL";
 inline std::string skyFragment(){return std::string(precision)+R"GLSL(uniform mediump vec3 uRight,uUp,uForward;
 uniform mediump vec2 uProjection;
+uniform mediump int uSkyQuality;
+uniform sampler2D uClouds;
 varying mediump vec2 vUv;
 void main(){
-       vec2 q=(vUv*2.0-1.0+vec2(0.0,.04))/uProjection;
-       vec3 ray=normalize(uForward+q.x*uRight+q.y*uUp);
-       vec3 sky=mix(vec3(.69,.78,.82),vec3(.18,.39,.66),smoothstep(0.0,.75,max(ray.y,0.0)));
-       float glow=max(dot(ray,normalize(vec3(-.42,.82,-.27))),0.0);
-       glow*=glow;glow*=glow;glow*=glow;
-       sky+=glow*vec3(.17,.12,.06);
-       gl_FragColor=vec4(sky,1.0);
+    vec2 q=(vUv*2.0-1.0+vec2(0.0,.04))/uProjection;
+    vec3 ray=normalize(uForward+q.x*uRight+q.y*uUp);
+    vec3 sunDir=normalize(vec3(-.42,.82,-.27));
+    float mu=max(dot(ray,sunDir),0.0),alt=max(ray.y,0.0);
+    if(uSkyQuality==0){
+        vec3 sky=mix(vec3(.69,.78,.82),vec3(.18,.39,.66),smoothstep(0.0,.75,alt));
+        float glow=mu;
+        glow*=glow;glow*=glow;glow*=glow;
+        gl_FragColor=vec4(sky+glow*vec3(.17,.12,.06),1.0);
+        return;
+    }
+    // Analytic haze/zenith gradient and a bounded sun aureole. The sun
+    // uses the actual light direction from the world and shadow shaders.
+    vec3 sky=mix(vec3(.65,.765,.82),vec3(.20,.43,.72),1.0-exp(-alt*3.1));
+    float glow=mu*mu;glow*=glow;glow*=glow;
+    sky+=glow*vec3(.13,.095,.055);
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+    float sunDisk=smoothstep(.9997,.99991,mu);
+#else
+    // Keep distinct smoothstep thresholds on mediump-only GLES2 devices.
+    float sunDisk=smoothstep(.997,.999,mu);
+#endif
+    if(uSkyQuality>=2&&ray.y>.015){
+        // World-direction projected cloud sheet, with horizon fade to avoid
+        // grazing-angle sampling artifacts. No per-pixel noise loops.
+        vec2 uv=ray.xz*(.13/(alt+.065))+vec2(.37,.19);
+        vec3 cloud=texture2D(uClouds,uv).rgb;
+        float density=.82*cloud.r+.18*cloud.g;
+        float fade=smoothstep(.015,.12,alt);
+        float cover=smoothstep(.47,.62,density)*fade;
+        vec3 cloudColor=mix(vec3(.62,.69,.78),vec3(.98,.96,.91),
+            smoothstep(.46,.76,cloud.r+.045*cloud.g));
+        if(uSkyQuality==3){
+            // A second independent thin, higher layer, behind cumulus.
+            vec2 highUv=ray.xz*(.055/(alt+.10))+vec2(.13,.57);
+            float cirrus=texture2D(uClouds,highUv).b;
+            float wisps=smoothstep(.57,.78,cirrus)*.32*fade;
+            sky=mix(sky,vec3(.86,.90,.94),wisps);
+        }
+        sky=mix(sky,cloudColor,cover);
+        sunDisk*=1.0-cover;
+    }
+    sky=mix(sky,vec3(1.0,.98,.91),sunDisk);
+    gl_FragColor=vec4(sky,1.0);
 }
 )GLSL";}
 inline std::string blitFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uScene;

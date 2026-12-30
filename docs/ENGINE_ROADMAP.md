@@ -388,3 +388,39 @@ Forced GLES2 touch 47.01 / 90.44; SDL touch fixed 24.46 / 48.06,
 LOD 19.86 / 28.75 ms. Software timing varies; vertex reductions are
 deterministic, not proof of a hardware 120 FPS target. The original
 foliage/terrain and characters still need substantially richer artwork.
+
+### Original atmosphere and depth-masked sky pass
+
+A deterministic 256 × 256 RGBA repeat weather texture packs broad cumulus
+density, finer variation and an independent elongated high-cloud field
+(about 341 KiB with uncompressed mips). Native sky rendering reconstructs
+the camera ray, with horizon/zenith gradient, a sun disk and aureole
+aligned to the existing light direction, projected cloud sheets and
+horizon fade. High uses two cloud samples; medium one; low gradient and
+sun only. No per-pixel procedural noise loops or volumetric ray march.
+The world shader uses distance-dependent exponential haze with the
+matching horizon color for aerial perspective. The sky is a simple
+directional appearance model, not dynamic weather or physically simulated
+volumetric clouds; SDL fallback retains its cheap original gradient.
+
+By default render sky at clip-space far depth **after** opaque geometry,
+with depth testing on and writes off. This lets covered pixels fail depth
+rather than running the sky shader unnecessarily. Framebuffer self-tests
+verify identical first/last sky composition, the foreground triangle
+survives and clouds change uncovered pixels. `--sky-first` is an A/B
+diagnostic; `--no-atmosphere` restores the old sky and haze. The full
+high-preset straight scene's first/last captures were pixel-identical.
+The disabled capture differed from the previous build by at most one RGB
+code level (mean 0.003/255). The enabled capture differed from the prior
+scene by mean 3.13/255 and 91,976 pixels changed by more than five levels.
+The new native unit test validates deterministic periodic weather fields;
+ES3.2 and forced ES2 actual readbacks and keyboard/touch smoke passed.
+
+Paired Linux llvmpipe CPU-only 960 × 600 high scene: old build 116.52 /
+163.22 ms median/p95; new atmosphere disabled 106.06 / 149.70; enabled
+sky-first 109.83 / 164.18; sky-last 106.45 / 139.90. Rotated sky-last
+104.17 / 138.84; forced GLES2 mixed touch 50.19 / 97.39; SDL fallback
+touch 20.71 / 30.79. Timing is noisy, and a deferred sky may avoid
+shading overdraw on equipped GPUs, but no physical GPU 120 FPS minimum
+is established. Original ground cover, terrain and actor models still
+need substantial fidelity work.

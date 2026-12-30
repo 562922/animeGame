@@ -2,6 +2,7 @@
 #include <SDL.h>
 #include "material.hpp"
 #include "flora.hpp"
+#include "atmosphere.hpp"
 #include "mesh.hpp"
 #include "visibility.hpp"
 #include "vegetation_lod.hpp"
@@ -60,15 +61,15 @@ struct Gl {
 class Gpu {
     Gl gl;
     GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},treeMesh{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
-    GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{},canopyTexture{};
+    GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{},canopyTexture{},cloudTexture{};
     int shadowSize{},activeShadow{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
     std::vector<SpatialRange> spatialRanges[2];std::vector<DrawSpan> visible;
     std::vector<VegetationObject> trees;VegetationSelection vegetation;
     std::size_t submittedStatic{},totalStatic{},drawsStatic{},submittedActors{},drawsActors{};
-    GLint eye{},right{},up{},forward{},projection{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{};
-    GLint skyRight{},skyUp{},skyForward{},skyProjection{};
+    GLint eye{},right{},up{},forward{},projection{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{},atmosphereEnabled{};
+    GLint skyRight{},skyUp{},skyForward{},skyProjection{},skyQuality{};
     unsigned activeAttributes{};
     int screenW{},screenH{},targetW{},targetH{};
     bool scaleApplied{};
@@ -236,11 +237,11 @@ public:
     void release(){
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
-        if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);}
+        if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);}
         if(gl.DeleteRenderbuffers){gl.DeleteRenderbuffers(1,&depth);gl.DeleteRenderbuffers(1,&shadowDepth);}
         if(gl.DeleteProgram)for(GLuint p:{program,shadowProgram,skyProgram,blitProgram,uiProgram})if(p)gl.DeleteProgram(p);
         program=shadowProgram=skyProgram=blitProgram=uiProgram=stream=indexStream=ui=quad=treeMesh=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
-        shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=reliefTextures[0]=reliefTextures[1]=canopyTexture=0;shadowSize=0;cacheValid=false;
+        shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=reliefTextures[0]=reliefTextures[1]=canopyTexture=cloudTexture=0;shadowSize=0;cacheValid=false;
     }
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
@@ -259,7 +260,7 @@ public:
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
         program=link(shaders::worldVertex(),shaders::worldFragment());
         shadowProgram=link(shaders::shadowVertex(),shaders::shadowFragment());
-        skyProgram=link(shaders::fullscreenVertex,shaders::skyFragment());
+        skyProgram=link(shaders::skyVertex,shaders::skyFragment());
         blitProgram=link(shaders::fullscreenVertex,shaders::blitFragment());
         uiProgram=link(shaders::uiVertex,shaders::uiFragment());
         gl.UseProgram(program);eye=gl.GetUniformLocation(program,"uEye");
@@ -268,12 +269,15 @@ public:
         detail=gl.GetUniformLocation(program,"uDetail");materials=gl.GetUniformLocation(program,"uMaterials");
         shadowSampler=gl.GetUniformLocation(program,"uShadowMap");shadowQuality=gl.GetUniformLocation(program,"uShadowQuality");
         shadowTexel=gl.GetUniformLocation(program,"uShadowTexel");
+        atmosphereEnabled=gl.GetUniformLocation(program,"uAtmosphere");gl.Uniform1i(atmosphereEnabled,0);
         gl.Uniform1i(materials,1);gl.Uniform1i(shadowSampler,2);gl.Uniform1i(shadowQuality,0);
         gl.Uniform1i(gl.GetUniformLocation(program,"uGroundRelief"),3);
         gl.Uniform1i(gl.GetUniformLocation(program,"uWallRelief"),4);
         gl.Uniform1i(gl.GetUniformLocation(program,"uCanopy"),5);
         skyRight=gl.GetUniformLocation(skyProgram,"uRight");skyUp=gl.GetUniformLocation(skyProgram,"uUp");
         skyForward=gl.GetUniformLocation(skyProgram,"uForward");skyProjection=gl.GetUniformLocation(skyProgram,"uProjection");
+        skyQuality=gl.GetUniformLocation(skyProgram,"uSkyQuality");
+        gl.UseProgram(skyProgram);gl.Uniform1i(gl.GetUniformLocation(skyProgram,"uClouds"),6);gl.Uniform1i(skyQuality,0);
         gl.UseProgram(blitProgram);gl.Uniform1i(gl.GetUniformLocation(blitProgram,"uScene"),0);gl.UseProgram(program);
         gl.ActiveTexture(GL_TEXTURE1);gl.GenTextures(1,&materialTexture);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
         const auto tile=makeMaterialTexture();
@@ -302,6 +306,13 @@ public:
         gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
         gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
         gl.GenerateMipmap(GL_TEXTURE_2D);
+        gl.ActiveTexture(GL_TEXTURE6);gl.GenTextures(1,&cloudTexture);gl.BindTexture(GL_TEXTURE_2D,cloudTexture);
+        const auto clouds=makeCloudTexture();
+        gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,cloudTextureSize,cloudTextureSize,0,GL_RGBA,GL_UNSIGNED_BYTE,clouds.data());
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+        gl.GenerateMipmap(GL_TEXTURE_2D);
         gl.ActiveTexture(GL_TEXTURE0);
         gl.GenBuffers(1,&treeMesh);gl.GenBuffers(2,staticMeshes);gl.GenBuffers(2,shadowMeshes);gl.GenBuffers(1,&stream);gl.GenBuffers(1,&indexStream);gl.GenBuffers(1,&ui);
         gl.GenBuffers(1,&quad);
@@ -319,11 +330,11 @@ public:
     void begin(int w,int h){
         screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
-        gl.UseProgram(program);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
+        gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true){
         const unsigned i=detailed?1:0;
         upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
         frameVertices=dynamic.size();frameIndices=indices.size();
@@ -339,7 +350,7 @@ public:
                 endShadow();cacheCasters(i,dynamic,indices);++shadowUpdates;
             }
         }
-        gl.UseProgram(program);activeShadow=shadowLevel;gl.Uniform1i(shadowQuality,shadowLevel);
+        gl.UseProgram(program);activeShadow=shadowLevel;gl.Uniform1i(shadowQuality,shadowLevel);gl.Uniform1i(atmosphereEnabled,atmosphere?1:0);
         const int w=std::max(1,screenW*int(scale)/100),h=std::max(1,screenH*int(scale)/100);
         scaleApplied=scale<100&&scaledTarget(w,h);
         if(scaleApplied){gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,w,h);}
@@ -355,7 +366,9 @@ public:
         gl.Uniform3f(skyUp,cam.up.x,cam.up.y,cam.up.z);
         gl.Uniform3f(skyForward,cam.forward.x,cam.forward.y,cam.forward.z);
         gl.Uniform2f(skyProjection,1.72f*screenH/screenW,1.72f);
-        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);fullscreen(skyProgram);
+        gl.Uniform1i(skyQuality,atmosphere?(detailed?3:textured?2:1):0);
+        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        if(!skyLast)fullscreen(skyProgram);
         gl.UseProgram(program);gl.Enable(GL_DEPTH_TEST);gl.DepthFunc(GL_LEQUAL);
         gl.Uniform1i(detail,textured?(detailed&&relief?2:1):0);
         const Frustum frustum(cam,screenW,screenH);visibleSpans(spatialRanges[i],frustum,visible,culling);
@@ -381,6 +394,9 @@ public:
                 submittedActors+=span.count;++drawsActors;
             }
         }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=1;}
+        if(skyLast){
+            gl.DepthMask(GL_FALSE);fullscreen(skyProgram);gl.DepthMask(GL_TRUE);
+        }
         gl.Disable(GL_DEPTH_TEST);
         if(scaleApplied){
             gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
@@ -427,6 +443,38 @@ public:
         }
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         return pixels[0]==pixels[1]&&pixels[0][0]>pixels[0][1]+40&&check();
+    }
+    bool skySmoke(){
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.UseProgram(skyProgram);gl.Uniform3f(skyRight,1,0,0);gl.Uniform3f(skyUp,0,1,0);
+        gl.Uniform3f(skyForward,0,0,1);gl.Uniform2f(skyProjection,1,1);
+        const std::vector<Vertex> triangle{{-1,-1,2,0,1,0,.85f,.12f,.1f,1},
+            {1,-1,2,0,1,0,.85f,.12f,.1f,1},{0,1,2,0,1,0,.85f,.12f,.1f,1}};
+        upload(stream,triangle,GL_STREAM_DRAW);
+        std::array<unsigned char,64*64*4> first{},last{},clearSky{};
+        const auto opaque=[&](){
+            gl.UseProgram(program);gl.Enable(GL_DEPTH_TEST);gl.DepthFunc(GL_LEQUAL);gl.DepthMask(GL_TRUE);
+            gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);gl.Uniform1i(atmosphereEnabled,0);
+            gl.Uniform3f(eye,0,0,0);gl.Uniform3f(right,1,0,0);gl.Uniform3f(up,0,1,0);
+            gl.Uniform3f(forward,0,0,1);gl.Uniform2f(projection,1,1);
+            bind(stream);gl.DrawArrays(GL_TRIANGLES,0,3);
+        };
+        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);gl.Disable(GL_DEPTH_TEST);
+        gl.UseProgram(skyProgram);gl.Uniform1i(skyQuality,3);fullscreen(skyProgram);opaque();
+        gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,first.data());
+        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);opaque();
+        gl.DepthMask(GL_FALSE);fullscreen(skyProgram);gl.DepthMask(GL_TRUE);
+        gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,last.data());
+        gl.Disable(GL_DEPTH_TEST);gl.UseProgram(skyProgram);gl.Uniform1i(skyQuality,1);fullscreen(skyProgram);
+        gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,clearSky.data());gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
+        unsigned changed=0;
+        for(unsigned y=48;y<64;y++)for(unsigned x=0;x<64;x++){
+            const unsigned i=(y*64+x)*4;
+            if(std::abs(int(last[i])-int(clearSky[i]))>4)++changed;
+        }
+        const unsigned center=(32*64+32)*4;
+        return first==last&&last[center]>last[center+1]+40&&changed>30&&check();
     }
     bool materialSmoke(){
         begin(64,64);gl.Viewport(0,0,64,64);
