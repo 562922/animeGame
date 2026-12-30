@@ -121,6 +121,7 @@ void main(){
     bool photo=uPhotoGround>0&&material>1.5&&material<2.5&&n.y>.95;
     bool grassSurface=material>.5&&material<1.5;
     bool rock=material>11.5&&material<12.5;
+    bool cutStone=material>13.5&&material<14.5;
     bool meadow=uPhotoMeadow>0&&grassSurface&&n.y>.15;
     vec2 meadowUv=vPosition.xz/2.1;
     float meadowWeight=1.0-smoothstep(14.0,36.0,max(vDepth,0.0));
@@ -154,6 +155,11 @@ void main(){
         n=normalize(T*xy.x+B*xy.y+n*sqrt(max(.02,1.0-dot(xy,xy))));
         }
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
+    }else if(cutStone&&uDetail==2){
+        // The original packed Earth slope is a seam-free granular field.
+        // Use less amplitude for worked stone than for loose gravel.
+        n=normalize(mix(n,reliefNormal(n,2.0),.52));
+        direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
     }else if(rock&&uDetail==2){
         n=reliefNormal(n,2.0);
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
@@ -186,6 +192,13 @@ void main(){
         float lichen=smoothstep(.66,.84,noise.r)*smoothstep(.16,.75,n.y);
         surface*=clamp(.77+.30*noise.g+.27*grain,.72,1.12);
         surface=mix(surface,surface*vec3(.78,.98,.76),lichen*.45);
+    }else if(cutStone&&uDetail!=0){
+        // Individual dressed blocks already have real joints and bevels.
+        // Granular packed noise adds color without another brick course.
+        vec4 grain=texture2D(uMaterials,vMaterial.xy);
+        float mottling=smoothstep(.57,.86,grain.g);
+        surface*=mix(vec3(.79,.80,.81),vec3(1.16,1.13,1.09),mottling);
+        if(uDetail==2)surface*=.86+.18*texture2D(uMaterials,vMaterial.xy*3.1).g;
     }else if(material>12.5&&material<13.5){
         // Directional hair grain: the shared periodic texture contains
         // long narrow bark ridges and separate blade noise. Stretch these

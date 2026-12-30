@@ -28,6 +28,7 @@ int main(){
     assert(mapping(Surface::Steel).roughness<mapping(Surface::Grass).roughness);
     assert(mapping(Surface::Cloth).repeats>mapping(Surface::Masonry).repeats);
     assert(mapping(Surface::Fur).roughness>mapping(Surface::Leather).roughness);
+    assert(mapping(Surface::CutStone).roughness>mapping(Surface::Masonry).roughness);
     const float furPeriod=mapping(Surface::Fur).repeats*2.f;
     assert(furPeriod==std::floor(furPeriod));
     for(float u:{.01f,.27f,.89f})for(float v:{.11f,.56f,.97f})

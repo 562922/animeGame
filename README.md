@@ -130,6 +130,13 @@ at the tree center and quantize viewing angle; near and medium woodland
 remain real geometry. `--no-forest-impostors` restores the ultra geometry,
 `--full-forest-lod` restores the earlier full distant meshes, and unsupported
 or failed atlas initialization retains the original mesh path.
+High-detail original gate architecture uses closed splayed window recesses
+instead of overlay ornaments, individual chamfered arch blocks, and a
+continuous recessed mortar bed. Dressed stone uses the existing packed
+material noise rather than a second set of painted brick joints. Exposed
+shaft panels retain the CC0 photo facing; the low and medium presets
+retain their existing simpler gate. `--legacy-gate` restores the earlier
+high-detail mesh for direct visual and timing comparison.
 The GPU path
 is a foundation for richer materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target

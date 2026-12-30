@@ -5,7 +5,7 @@
 #include <vector>
 
 namespace aincrad_render::stone_facing {
-// Shader material override for the sixteen vertical shaft triangles.
+// Shader material override for the marked vertical shaft triangles.
 // Mark spans in the *existing* static mesh. Partition only when the
 // optional photo surface is usable, not through duplicate terrain VBOs.
 inline constexpr std::size_t shaftVertices=48;
@@ -14,13 +14,13 @@ inline void append(std::vector<DrawSpan>& spans,std::size_t first,std::size_t co
     if(!spans.empty()&&spans.back().first+spans.back().count==first)spans.back().count+=count;
     else spans.push_back({first,count});
 }
-inline bool valid(const std::vector<DrawSpan>& marked,std::size_t vertices){
+inline bool valid(const std::vector<DrawSpan>& marked,std::size_t vertices,std::size_t expected=shaftVertices){
     std::size_t previous=0,total=0;
     for(const auto s:marked){
         if(s.first<previous||s.first%3||!s.count||s.count%3||s.first>vertices||s.count>vertices-s.first)return false;
         previous=s.first+s.count;total+=s.count;
     }
-    return total==shaftVertices;
+    return total==expected;
 }
 inline void split(const std::vector<DrawSpan>& visible,const std::vector<DrawSpan>& marked,
                   std::vector<DrawSpan>& base,std::vector<DrawSpan>& photo){
