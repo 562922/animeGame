@@ -67,12 +67,29 @@ No copyrighted art or music was added.
 The current native Linux build was tested using SDL offscreen rendering and
 injected title/movement/attack events plus a separate deterministic clear-path
 test. It is not a validated Windows/macOS/mobile binary or an MMO server. The
-renderer is a temporary CPU world-transform / SDL geometry pass; performance
-claims require profiling GPU backends and target devices. 120 FPS is a target
+default renderer uses an SDL-created OpenGL ES 2-compatible context, hardware
+depth testing, static vertex buffers, dynamic mesh streaming, directional and
+hemisphere lighting, fog, and a depth-backed offscreen target at reduced render
+scale. HUD and touch controls are batched at native resolution. If GL setup is
+unavailable or its driver is known to be a software implementation, the client
+falls back to SDL's CPU projection path. Use `--gpu` to require the GL path
+(including software GL for tests) or `--software` to force SDL software rendering.
+The GPU path is a foundation for richer materials and lighting, not final art;
+claims require profiling target devices. 120 FPS is a target
 (8.33 ms total frame budget), not a verified universal minimum. The settings
 default to a 120 FPS cap with VSync requested, subject to display/backend.
 Use the native executable's `--smoke --profile` or `--touch-smoke --profile`
 for reproducible offscreen test-path metrics, not representative device benchmarks.
+GL smoke tests include a real color/depth framebuffer readback with near/far
+triangles submitted in both orders. For example, on Linux with SDL's offscreen
+driver:
+```sh
+SDL_VIDEODRIVER=offscreen ./build/cardinal/project-aincrad --gpu --smoke --profile --screenshot field.bmp
+SDL_VIDEODRIVER=offscreen ./build/cardinal/project-aincrad --gpu --touch-smoke --profile
+SDL_VIDEODRIVER=offscreen ./build/cardinal/project-aincrad --software --smoke
+```
+GL profile mode synchronizes GPU work before presentation to measure completed
+frame work; normal gameplay does not introduce this synchronization.
 SDL touch, mouse and controller event paths are implemented but actual iOS/Android
 packaging and controller-device validation are pending. No mobile build is
 claimed until tested on a real supported device.

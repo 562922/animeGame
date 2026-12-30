@@ -102,13 +102,40 @@ Android build packaging with supported SDKs/device tests before claiming ports.
 
 Target 120 FPS on capable high-refresh systems: total frame budget 8.33 ms.
 Display refresh, power limits, GPU and content load constrain actual FPS.
-Current SDL prototype uses cached static geometry, reusable per-frame buffers,
-batched SDL geometry and resolution/mesh detail tiers at 70/85/100% render scale.
-It has low-poly original geometric models, not final authored art. Next replace
-the painter-style CPU geometry pass with depth-buffered GPU rendering, material/
-texture pipelines, LOD, culling and measured resource budgets. Profile frame
+Current SDL prototype has a new shader-based GLES2-compatible depth renderer:
+static world VBOs, streamed dynamic models, directional/hemisphere lighting,
+distance fog and a scaled color/depth framebuffer with a native-resolution
+batched overlay. Known software GL defaults to the original SDL CPU fallback.
+Both support cached terrain, reusable per-frame buffers and 70/85/100% scene
+scale. Original low-poly geometric models are not final authored art. Next add
+material and texture pipelines, physically motivated shading, shadows, character
+animation, foliage, terrain chunks, LOD, culling and measured resource budgets. Profile frame
 work including presentation, median/p95 and CPU/GPU timings at each hardware tier;
 avoid overclaiming from cloud/offscreen runs. Increase detail only after
 establishing actual performance headroom. Keep graphics quality, frame cap,
 render scale and VSync user-adjustable; adaptive controls should not change game
 simulation or server authority.
+
+## Visual production gate
+
+Black Myth: Wukong is an aspirational reference for the visual quality bar,
+not a source of assets. First develop an original lighting/material/animation
+pipeline and measure on target hardware. No claim of equivalence or 120 FPS
+until real scene evidence supports it. After approaching that bar, expand
+documented canon floors at large scale using streamed terrain, LOD and original
+details that are explicitly distinguished from known facts. The 100 immutable
+registry IDs remain, but undocumented/candidate-only floors stay unimplemented;
+source limitations are not permission to invent canon.
+
+### Initial depth-renderer measurements
+
+Development machine: Linux, Mesa 25.0.7 llvmpipe (CPU software GL), offscreen
+960x600, scripted 146 sampled gameplay frames. Full frame work including present
+and explicit GL completion (excluding cap delay): required GL median 47.18 ms,
+p95 90.49 ms; automatically selected SDL software fallback median 23.77 ms,
+p95 35.42 ms. GL mesh preparation median 0.022 ms; static mesh transformation
+and clipping/sorting no longer run on the CPU per frame. Software GL is not a
+discrete/real mobile GPU benchmark, and neither backend meets the 8.33 ms target
+on this machine. Both keyboard and multitouch smoke paths, scaled color/depth
+target, and the two-order depth occlusion readback passed. Do not interpret
+these results as an actual hardware performance gain.

@@ -1,4 +1,6 @@
 #include <SDL.h>
+#include "gpu.hpp"
+#include <memory>
 #include "cardinal/vertical_slice.hpp"
 #include "cardinal/input.hpp"
 #include <algorithm>
@@ -94,15 +96,14 @@ struct RenderScratch {
     std::vector<Triangle> dynamic;
     std::vector<Projected> projected;
     std::vector<SDL_Vertex> vertices;
+    std::vector<aincrad_render::Vertex> gpuDynamic;
     RenderScratch(){
         dynamic.reserve(400);
         projected.reserve((highTerrain.size()+400)*2);
         vertices.reserve((highTerrain.size()+400)*6);
     }
 };
-void renderWorld(SDL_Renderer* r,const VerticalSlice& game,int w,int h,RenderScratch& scratch,bool detailed){
-    const auto meshStart=std::chrono::steady_clock::now();
-    auto& world=scratch.dynamic;
+void makeDynamicWorld(const VerticalSlice& game,std::vector<Triangle>& world,bool detailed){
     world.clear();
     for(const auto& e:game.enemies())if(e.hp){
         const Color c=e.maxHp>40?Color{196,90,77,255}:Color{150,85,49,255};
@@ -137,7 +138,23 @@ void renderWorld(SDL_Renderer* r,const VerticalSlice& game,int w,int h,RenderScr
     }
     for(float delta:{-.19f,.19f})box(world,p.x+delta,0,p.z,.26f,.7f,.29f,{35,55,85,255});
     box(world,p.x+.46f,.55f,p.z,.14f,1.25f,.15f,{204,223,237,255});
-    Camera cam(p,game.yaw(),w,h);
+}
+void toGpuVertices(const std::vector<Triangle>& mesh,std::vector<aincrad_render::Vertex>& vertices){
+    vertices.clear();vertices.reserve(mesh.size()*3);
+    for(const auto& t:mesh){
+        // Authored faces wind inward; flip to outward-facing normals.
+        auto n=cross(t.c-t.a,t.b-t.a);
+        const float length=std::sqrt(dot(n,n));
+        if(length<1e-8f)continue;
+        n={n.x/length,n.y/length,n.z/length};
+        for(const auto& p:{t.a,t.b,t.c}) vertices.push_back({p.x,p.y,p.z,n.x,n.y,n.z,
+            t.color.r/255.f,t.color.g/255.f,t.color.b/255.f,t.color.a/255.f});
+    }
+}
+void renderWorld(SDL_Renderer* r,const VerticalSlice& game,int w,int h,RenderScratch& scratch,bool detailed){
+    const auto meshStart=std::chrono::steady_clock::now();
+    auto& world=scratch.dynamic;makeDynamicWorld(game,world,detailed);
+    Camera cam(game.position(),game.yaw(),w,h);
     auto& tris=scratch.projected;tris.clear();
     const auto projectMesh=[&](const std::vector<Triangle>& mesh){
     for(const auto& t:mesh){
@@ -216,20 +233,36 @@ const char* glyph(char c){
     default:return "00000000000000000000000000000000000";
     }
 }
-void text(SDL_Renderer* r,int x,int y,int scale,std::string const& s,Color col){
-    SDL_SetRenderDrawColor(r,col.r,col.g,col.b,col.a);
+// The same UI geometry/input hit targets work over either rendering backend.
+struct Ui {
+    SDL_Renderer* r;
+    aincrad_render::Gpu* gpu;
+    void rect(SDL_Rect rect,Color c){
+        if(gpu)gpu->rect(rect,c);
+        else{SDL_SetRenderDrawColor(r,c.r,c.g,c.b,c.a);SDL_RenderFillRect(r,&rect);}
+    }
+    void clear(){
+        if(!gpu){SDL_SetRenderDrawColor(r,12,25,40,255);SDL_RenderClear(r);}
+    }
+    void blend(bool enabled){if(!gpu)SDL_SetRenderDrawBlendMode(r,enabled?SDL_BLENDMODE_BLEND:SDL_BLENDMODE_NONE);}
+    void geometry(const SDL_Vertex* points,int n,const int* indices,int count){
+        if(gpu)gpu->geometry(points,indices,count);
+        else SDL_RenderGeometry(r,nullptr,points,n,indices,count);
+    }
+    void lines(const SDL_FPoint* points,int count,Color c){
+        if(gpu)gpu->lines(points,count,c);
+        else{SDL_SetRenderDrawColor(r,c.r,c.g,c.b,c.a);SDL_RenderDrawLinesF(r,points,count);}
+    }
+};
+void text(Ui& ui,int x,int y,int scale,std::string const& s,Color col){
     for(char ch:s){
         const char* g=glyph(ch);
-        for(int i=0;i<35;i++){
-            if(g[i]=='1'){
-                SDL_Rect p{x+(i%5)*scale,y+(i/5)*scale,scale,scale};
-                SDL_RenderFillRect(r,&p);
-            }
-        }
+        for(int i=0;i<35;i++)if(g[i]=='1')
+            ui.rect({x+(i%5)*scale,y+(i/5)*scale,scale,scale},col);
         x+=6*scale;
     }
 }
-void panel(SDL_Renderer* r,SDL_Rect rect,Color c){SDL_SetRenderDrawColor(r,c.r,c.g,c.b,c.a);SDL_RenderFillRect(r,&rect);}
+void panel(Ui& ui,SDL_Rect rect,Color c){ui.rect(rect,c);}
 struct App{
     RenderScratch renderScratch;
     std::optional<VerticalSlice> game;
@@ -362,7 +395,7 @@ struct App{
         }
         renderWorld(r,*game,w,h,renderScratch,settings.quality!=Quality::Low);
     }
-    void drawTouch(SDL_Renderer* r,int w,int h){
+    void drawTouch(Ui& ui,int w,int h){
         const Color fill{10,32,50,102},line{97,212,225,210};
         const auto circle=[&](float nx,float ny,float radius,std::string label,int scale){
             constexpr int segments=24;
@@ -377,10 +410,9 @@ struct App{
                 vertices[i+1]={edge[i],fill,{0,0}};
                 if(i<segments){indices[i*3]=0;indices[i*3+1]=i+1;indices[i*3+2]=i+2;}
             }
-            SDL_RenderGeometry(r,nullptr,vertices.data(),int(vertices.size()),indices.data(),int(indices.size()));
-            SDL_SetRenderDrawColor(r,line.r,line.g,line.b,line.a);
-            SDL_RenderDrawLinesF(r,edge.data(),int(edge.size()));
-            text(r,int(cx-float(label.size()*6*scale)/2),int(cy-3*scale),scale,label,line);
+            ui.geometry(vertices.data(),int(vertices.size()),indices.data(),int(indices.size()));
+            ui.lines(edge.data(),int(edge.size()),line);
+            text(ui,int(cx-float(label.size()*6*scale)/2),int(cy-3*scale),scale,label,line);
         };
         const int labelScale=std::max(1,std::min(w,h)/280);
         circle(.19f,.77f,.112f,"MOVE",labelScale);
@@ -388,48 +420,56 @@ struct App{
         circle(.69f,.82f,.058f,"SPRINT",1);
         circle(.51f,.91f,.045f,"R",labelScale);
         circle(.94f,.09f,.045f,"MENU",1);
-        text(r,int(.60f*w),int(.38f*h),1,"DRAG TO ORBIT",line);
+        text(ui,int(.60f*w),int(.38f*h),1,"DRAG TO ORBIT",line);
     }
-    void draw(SDL_Renderer* r,int w,int h){
+    void draw(SDL_Renderer* r,aincrad_render::Gpu* gpu,int w,int h){
+        Ui ui{r,gpu};
         width=w;height=h;
         const Color white{232,240,247,255},accent{100,211,226,255},dim{141,161,180,255};
         if(!game){
-            SDL_SetRenderDrawColor(r,12,25,40,255);SDL_RenderClear(r);
+            ui.clear();
             int x=menuX(),y=menuY();
-            text(r,x,y,4,"PROJECT: AINCRAD",accent);
-            text(r,x,y+45,2,"NATIVE DEVELOPMENT TEST",dim);
+            text(ui,x,y,4,"PROJECT: AINCRAD",accent);
+            text(ui,x,y+45,2,"NATIVE DEVELOPMENT TEST",dim);
             const std::array<std::string,3> labels{"SINGLE PLAYER","PUBLIC MMO - NOT CONNECTED","PRIVATE MMO - NOT CONNECTED"};
             for(int i=0;i<3;i++){
-                panel(r,{x,y+80+i*47,std::min(520,w-x-15),39},i==selection?Color{39,86,108,255}:Color{23,44,63,255});
-                text(r,x+12,y+91+i*47,2,labels[i],i==selection?white:dim);
+                panel(ui,{x,y+80+i*47,std::min(520,w-x-15),39},i==selection?Color{39,86,108,255}:Color{23,44,63,255});
+                text(ui,x+12,y+91+i*47,2,labels[i],i==selection?white:dim);
             }
-            text(r,x,y+232,2,selection==1?"PUBLIC PERMADEATH: ALWAYS ON":selection==2?std::string("PRIVATE PERMADEATH: ")+(privatePerm?"ON":"OFF"):std::string("SOLO PERMADEATH: ")+(perm?"ON":"OFF"),white);
-            text(r,x,y+260,1,"TAP SELECTED SOLO TO PLAY / ARROWS ENTER P / GAMEPAD",dim);
-            text(r,x,y+283,1,"ONLINE TRANSPORT IS NOT IMPLEMENTED",dim);
-            panel(r,{x,y+305,250,29},{39,86,108,255});
-            text(r,x+8,y+312,1,"RESOLUTION SCALE "+std::to_string(settings.renderScale)+" PERCENT - TAP TO CHANGE",white);
+            text(ui,x,y+232,2,selection==1?"PUBLIC PERMADEATH: ALWAYS ON":selection==2?std::string("PRIVATE PERMADEATH: ")+(privatePerm?"ON":"OFF"):std::string("SOLO PERMADEATH: ")+(perm?"ON":"OFF"),white);
+            text(ui,x,y+260,1,"TAP SELECTED SOLO TO PLAY / ARROWS ENTER P / GAMEPAD",dim);
+            text(ui,x,y+283,1,"ONLINE TRANSPORT IS NOT IMPLEMENTED",dim);
+            panel(ui,{x,y+305,250,29},{39,86,108,255});
+            text(ui,x+8,y+312,1,"RESOLUTION SCALE "+std::to_string(settings.renderScale)+" PERCENT - TAP TO CHANGE",white);
         }else{
-            drawScene(r,w,h);
-            SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_BLEND);
-            panel(r,{14,14,330,109},{9,20,34,225});
-            text(r,26,24,2,"FLOOR 001 - FIELD TEST",accent);
-            panel(r,{26,48,200,17},{60,70,80,255});
+            if(gpu){
+                const auto start=std::chrono::steady_clock::now();
+                const bool detailed=settings.quality!=Quality::Low;
+                makeDynamicWorld(*game,renderScratch.dynamic,detailed);
+                toGpuVertices(renderScratch.dynamic,renderScratch.gpuDynamic);
+                meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic,detailed,settings.renderScale);
+            }else drawScene(r,w,h);
+            ui.blend(true);
+            panel(ui,{14,14,330,109},{9,20,34,225});
+            text(ui,26,24,2,"FLOOR 001 - FIELD TEST",accent);
+            panel(ui,{26,48,200,17},{60,70,80,255});
             int hp=int(game->player().health);
-            panel(r,{26,48,2*hp,17},{57,195,132,255});
-            text(r,26,72,2,"HP "+std::to_string(hp)+" / 100",white);
-            text(r,26,94,2,"LV "+std::to_string(game->player().level)+"  DEFEATED "+std::to_string(game->defeats())+"/3",white);
-            if(touchVisible)drawTouch(r,w,h);
+            panel(ui,{26,48,2*hp,17},{57,195,132,255});
+            text(ui,26,72,2,"HP "+std::to_string(hp)+" / 100",white);
+            text(ui,26,94,2,"LV "+std::to_string(game->player().level)+"  DEFEATED "+std::to_string(game->defeats())+"/3",white);
+            if(touchVisible)drawTouch(ui,w,h);
             else{
-                panel(r,{14,h-66,w-28,52},{9,20,34,225});
-                text(r,25,h-55,2,"WASD MOVE  ARROWS ORBIT  SPACE ATTACK",white);
-                text(r,25,h-32,1,"MOUSE ATTACK/ORBIT  SHIFT R ESC  T TOUCH  F1-F3 SCALE",dim);
+                panel(ui,{14,h-66,w-28,52},{9,20,34,225});
+                text(ui,25,h-55,2,"WASD MOVE  ARROWS ORBIT  SPACE ATTACK",white);
+                text(ui,25,h-32,1,"MOUSE ATTACK/ORBIT  SHIFT R ESC  T TOUCH  F1-F3 SCALE",dim);
             }
             if(game->player().life!=Life::Alive||game->finished()){
-                panel(r,{w/2-180,h/2-38,360,76},{9,20,34,235});
-                text(r,w/2-160,h/2-22,2,game->finished()?"FIRST FLOOR TEST CLEAR":game->player().life==Life::Retired?"CHARACTER RETIRED":"DEFEATED - PRESS R",accent);
-                text(r,w/2-160,h/2+5,1,"ESC OR MENU TO RETURN TO TITLE",white);
+                panel(ui,{w/2-180,h/2-38,360,76},{9,20,34,235});
+                text(ui,w/2-160,h/2-22,2,game->finished()?"FIRST FLOOR TEST CLEAR":game->player().life==Life::Retired?"CHARACTER RETIRED":"DEFEATED - PRESS R",accent);
+                text(ui,w/2-160,h/2+5,1,"ESC OR MENU TO RETURN TO TITLE",white);
             }
-            SDL_SetRenderDrawBlendMode(r,SDL_BLENDMODE_NONE);
+            ui.blend(false);
         }
     }
 };
@@ -437,18 +477,66 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,profile=false;std::string shot;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--screenshot"&&i+1<argc)shot=argv[++i];else{std::cerr<<"Unknown argument\n";return 2;}}
+    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false;std::string shot;
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--screenshot"&&i+1<argc)shot=argv[++i];else{std::cerr<<"Unknown argument\n";return 2;}}
     if(profile&&!smoke){std::cerr<<"--profile requires --smoke\n";return 2;}
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
-    SDL_Window* w=SDL_CreateWindow("Project: Aincrad",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,960,600,SDL_WINDOW_RESIZABLE);
-    if(!w){std::cerr<<SDL_GetError()<<"\n";SDL_Quit();return 1;}
+    if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
+    App app;
+    SDL_Window* w=nullptr;
+    SDL_GLContext context=nullptr;
+    std::unique_ptr<aincrad_render::Gpu> gpu;
+    SDL_Renderer* r=nullptr;
+    if(!forceSoftware){
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_ES);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,2);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,0);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,24);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1);
+        w=SDL_CreateWindow("Project: Aincrad",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,960,600,
+            SDL_WINDOW_RESIZABLE|SDL_WINDOW_ALLOW_HIGHDPI|SDL_WINDOW_OPENGL);
+        if(w)context=SDL_GL_CreateContext(w);
+        if(context){
+            try{
+                std::vector<aincrad_render::Vertex> low,high;
+                toGpuVertices(app.renderScratch.lowTerrain,low);toGpuVertices(app.renderScratch.highTerrain,high);
+                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high);
+                if(gpu->isSoftware()&&!requireGpu){
+                    std::cout<<"Software GL detected; using SDL fallback (override with --gpu)\n";
+                    gpu.reset();forceSoftware=true;
+                }else{
+                    if(smoke&&!gpu->depthSmoke())throw std::runtime_error("Depth occlusion test failed");
+                    if(smoke)std::cout<<"Depth occlusion order test: PASS\n";
+                    SDL_GL_SetSwapInterval(smoke?0:1);
+                }
+            }catch(const std::exception& error){std::cerr<<"GPU initialization: "<<error.what()<<"\n";gpu.reset();}
+        }
+        if(!gpu){
+            if(context)SDL_GL_DeleteContext(context);
+            context=nullptr;if(w)SDL_DestroyWindow(w);w=nullptr;
+            if(requireGpu){std::cerr<<"Required GPU backend unavailable: "<<SDL_GetError()<<"\n";SDL_Quit();return 1;}
+        }
+    }
+    if(!gpu){
+        SDL_GL_ResetAttributes();
+        w=SDL_CreateWindow("Project: Aincrad",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,960,600,SDL_WINDOW_RESIZABLE|SDL_WINDOW_ALLOW_HIGHDPI);
+        if(!w){std::cerr<<SDL_GetError()<<"\n";SDL_Quit();return 1;}
+        r=forceSoftware?nullptr:SDL_CreateRenderer(w,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);
+        if(!r)r=SDL_CreateRenderer(w,-1,SDL_RENDERER_SOFTWARE);
+        if(!r){std::cerr<<SDL_GetError()<<"\n";SDL_DestroyWindow(w);SDL_Quit();return 1;}
+        std::cout<<"SDL fallback renderer\n";
+    }
     SDL_SetWindowMinimumSize(w,640,420);
-    SDL_Renderer* r=SDL_CreateRenderer(w,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);
-    if(!r)r=SDL_CreateRenderer(w,-1,SDL_RENDERER_SOFTWARE);
-    if(!r){std::cerr<<SDL_GetError()<<"\n";SDL_DestroyWindow(w);SDL_Quit();return 1;}
-    App app;for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty();
+    const auto cleanup=[&](){
+        app.closePad();
+        if(app.sceneTarget)SDL_DestroyTexture(app.sceneTarget);
+        gpu.reset();if(context)SDL_GL_DeleteContext(context);
+        if(r)SDL_DestroyRenderer(r);
+        SDL_DestroyWindow(w);SDL_Quit();
+    };
+    for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty();
     while(app.running){
         if(touchSmoke){
             if(frame==2)pushFinger(SDL_FINGERDOWN,1,.40f,.38f);
@@ -461,29 +549,34 @@ int main(int argc,char** argv){
         auto now=std::chrono::steady_clock::now();auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(now-old).count();old=now;
         const auto ticks=smoke?1:clock.advance(std::uint64_t(std::max<std::int64_t>(0,elapsed)));
         for(unsigned i=0;i<ticks;i++)app.step(1.f/60.f);
-        int width,height;SDL_GetRendererOutputSize(r,&width,&height);
+        int width,height;if(gpu)SDL_GL_GetDrawableSize(w,&width,&height);else SDL_GetRendererOutputSize(r,&width,&height);
+        if(width<=0||height<=0){SDL_Delay(10);continue;}
         const auto drawStart=std::chrono::steady_clock::now();
-        app.draw(r,width,height);
+        if(gpu)gpu->begin(width,height);
+        app.draw(r,gpu.get(),width,height);
+        if(gpu)gpu->flush();
         if(profile&&app.game&&frame>=10){renderMs.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-drawStart).count());meshTimes.push_back(meshMs);}
         if(!shot.empty()&&(smoke?frame==65:frame==0)){
+            if(gpu)saved=gpu->screenshot(shot);else{
             SDL_Surface* s=SDL_CreateRGBSurfaceWithFormat(0,width,height,32,SDL_PIXELFORMAT_ARGB8888);
             if(s){saved=SDL_RenderReadPixels(r,nullptr,s->format->format,s->pixels,s->pitch)==0&&SDL_SaveBMP(s,shot.c_str())==0;SDL_FreeSurface(s);}
+            }
         }
-        SDL_RenderPresent(r);
+        if(gpu){if(profile)gpu->finish();SDL_GL_SwapWindow(w);}else SDL_RenderPresent(r);
         if(profile&&app.game&&frame>=10)frameTimes.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-now).count());
-        if(smoke&&frame==0&&app.game){std::cerr<<"Offline menu launched a network session unexpectedly\n";app.closePad();SDL_DestroyRenderer(r);SDL_DestroyWindow(w);SDL_Quit();return 1;}
+        if(smoke&&frame==0&&app.game){std::cerr<<"Offline menu launched a network session unexpectedly\n";cleanup();return 1;}
         if(smoke&&frame>=155) {
-            bool ok=(touchSmoke?(app.touchVisible&&app.settings.renderScale==70&&app.sceneTarget!=nullptr):app.privatePerm)&&!app.perm&&app.selection==0&&app.game&&app.game->position().z>4.f&&app.game->position().z<4.4f&&saved&&app.game->defeats()>0;
+            bool ok=(touchSmoke?(app.touchVisible&&app.settings.renderScale==70&&(gpu?gpu->didScale():app.sceneTarget!=nullptr)):app.privatePerm)&&!app.perm&&app.selection==0&&app.game&&app.game->position().z>4.f&&app.game->position().z<4.4f&&saved&&app.game->defeats()>0&&(!gpu||gpu->check());
             if(profile&&!renderMs.empty()){
                 std::sort(renderMs.begin(),renderMs.end());
                 std::sort(meshTimes.begin(),meshTimes.end());
                 std::sort(frameTimes.begin(),frameTimes.end());
                 std::cout<<"Frame work incl present, excl cap delay, ms: median="<<frameTimes[frameTimes.size()/2]<<" p95="<<frameTimes[(frameTimes.size()*95-1)/100]<<" (120 FPS budget 8.33 ms)\n";
-                std::cout<<"Mesh build/transform/sort ms: median="<<meshTimes[meshTimes.size()/2]<<" p95="<<meshTimes[(meshTimes.size()*95-1)/100]<<"\n";
+                std::cout<<"Mesh preparation ms: median="<<meshTimes[meshTimes.size()/2]<<" p95="<<meshTimes[(meshTimes.size()*95-1)/100]<<"\n";
                 std::cout<<"CPU draw submission ms: n="<<renderMs.size()<<" median="<<renderMs[renderMs.size()/2]<<" p95="<<renderMs[(renderMs.size()*95-1)/100]<<"\n";
             }
             std::cout<<(ok?"SDL title -> solo selection -> third-person movement/render/combat: PASS":"SDL smoke test failed")<<"\n";
-            app.closePad();SDL_DestroyRenderer(r);SDL_DestroyWindow(w);SDL_Quit();return ok?0:1;
+            cleanup();return ok?0:1;
         }
         ++frame;
         if(!smoke&&app.settings.frameLimit!=0){
@@ -492,5 +585,5 @@ int main(int argc,char** argv){
             if(remaining>=1.0)SDL_Delay(static_cast<Uint32>(remaining));
         }
     }
-    app.closePad();SDL_DestroyRenderer(r);SDL_DestroyWindow(w);SDL_Quit();return 0;
+    cleanup();return 0;
 }
