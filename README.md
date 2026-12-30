@@ -99,7 +99,12 @@ mesh colors without material textures. Use `--gpu` to require the GL path
 One original generated 256x256 RGBA texture packs periodic grass, gravel,
 stone masonry and bark patterns into separate channels, with mipmapping and
 repeat sampling. Per-face planar UVs, material IDs and roughness enable varied
-surfaces without external art assets. The GPU path is a foundation for richer
+surfaces with an original procedural fallback. The native build also
+packages a compact CC0 gravel material, with
+RGB albedo, normal/roughness/AO detail and procedural fallback when the
+asset is unavailable. See [native asset provenance](engine/assets/README.md).
+Disable the new material for visual or timing comparisons with
+`--no-photo-ground`. The GPU path is a foundation for richer
 materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target
 (8.33 ms total frame budget), not a verified universal minimum. The settings
@@ -136,7 +141,7 @@ one 60 Hz simulation step per rendered frame. The requested window size is
 bounded to 640–3840 × 420–2160; actual drawable and scene resolutions are
 reported. The cap defaults to 120 (0 uncapped), requested VSync defaults on,
 and `--benchmark-touch` enables touch UI for a same-route comparison.
-The existing `--scale 70|85|100` and renderer toggles stay fixed throughout
+The existing `--scale 70|85|100` and renderer toggles (including `--no-photo-ground`) stay fixed throughout
 the run. Resize/minimize/quit abort the benchmark rather than combine presets
 or silently report a partial successful result. Smoke, screenshots and
 `--profile` cannot be combined with benchmark mode.

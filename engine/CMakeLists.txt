@@ -145,3 +145,23 @@ if(BUILD_TESTING AND TARGET SDL2::SDL2)
   endif()
   add_test(NAME cardinal-gpu-timer COMMAND cardinal-gpu-timer-tests)
 endif()
+# The small CC0 native payload is a build-time asset, not an online dependency.
+if(TARGET project-aincrad)
+  set_property(TARGET project-aincrad APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/rock_ground_02.ground")
+  add_custom_command(TARGET project-aincrad POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:project-aincrad>/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/rock_ground_02.ground"
+      "$<TARGET_FILE_DIR:project-aincrad>/assets/rock_ground_02.ground"
+    VERBATIM)
+endif()
+if(BUILD_TESTING)
+  add_executable(cardinal-ground-asset-tests tests/ground_asset_test.cpp)
+  if(MSVC)
+    target_compile_options(cardinal-ground-asset-tests PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(cardinal-ground-asset-tests PRIVATE -UNDEBUG)
+  endif()
+  add_test(NAME cardinal-ground-asset COMMAND cardinal-ground-asset-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/rock_ground_02.ground")
+endif()

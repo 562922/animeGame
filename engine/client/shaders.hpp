@@ -49,8 +49,8 @@ varying mediump vec4 vMaterial;
     vDepth=z;
 }
 )GLSL";}
-inline std::string worldFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief,uCanopy;
-uniform mediump int uDetail,uShadowQuality,uAtmosphere;
+inline std::string worldFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail;
+uniform mediump int uDetail,uShadowQuality,uAtmosphere,uPhotoGround;
 uniform mediump vec2 uShadowTexel;
 uniform mediump vec3 uEye;
 varying mediump vec4 vColor;
@@ -115,14 +115,28 @@ void main(){
     // actor UVs and foliage need their own tangent/normal authoring later.
     bool rich=uDetail>=2&&material>.5&&material<4.5;
     bool relief=rich&&uDetail==2;
-    if(relief){
+    // The CC0 ground tile spans 3 metres. Use the actual ground coordinates
+    // rather than the procedural UV frequency of the legacy grayscale map.
+    bool photo=uPhotoGround>0&&material>1.5&&material<2.5&&n.y>.95;
+    vec2 photoUv=vPosition.xz/3.0;
+    float roughness=clamp(vMaterial.w,0.18,1.0),occlusion=1.0;
+    if(photo&&uPhotoGround==2){
+        vec4 d=texture2D(uPhotoDetail,photoUv);
+        // Stored normal XY uses explicit neutral 128. Reconstruct the
+        // positive tangent Z component after filtering the signed values.
+        vec2 xy=(d.rg*255.0-128.0)/127.0*.76;
+        n=normalize(vec3(xy.x,sqrt(max(0.02,1.0-dot(xy,xy))),xy.y));
+        roughness=clamp(d.b,0.18,1.0);
+        occlusion=mix(.60,1.0,d.a);
+        direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
+    }else if(relief&&!photo){
         n=reliefNormal(n,material);
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
     }
     float hemi=0.5+0.5*n.y;
-    float roughness=clamp(vMaterial.w,0.18,1.0);
     vec3 surface=vColor.rgb;
-    if(uDetail!=0&&material>9.5&&material<10.5){
+    if(photo)surface=texture2D(uPhotoDiffuse,photoUv).rgb;
+    else if(uDetail!=0&&material>9.5&&material<10.5){
         float leaf=texture2D(uCanopy,vMaterial.xy).r;
         surface*=mix(vec3(.59,.64,.63),vec3(1.24,1.18,1.04),leaf);
     }else if(uDetail!=0&&material>0.5&&material<9.5){
@@ -149,7 +163,7 @@ void main(){
     }
     vec3 base=surface*surface; // approximate linear conversion
     vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);
-    vec3 lit=base*(ambient+direct*vec3(0.94,0.85,0.64));
+    vec3 lit=base*(ambient*occlusion+direct*vec3(0.94,0.85,0.64));
     float spec=material>10.5?0.0:max(dot(n,normalize(L+viewDir)),0.0);
     spec*=spec;spec*=spec;
     float wide=spec;spec*=spec;spec*=spec;

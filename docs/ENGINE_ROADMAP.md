@@ -590,3 +590,61 @@ Use documented commands on physical target GPUs, including uncapped
 and normal capped/VSync runs on capable high-refresh displays; verify
 representative floor-scale workloads and thermal stability. Shader,
 geometry and environment detail work remains the immediate priority.
+
+### Licensed gravel material and offline native asset loading
+
+The field road now has a material from Rob Tuytel's CC0 [Rock Ground 02](https://polyhaven.com/a/rock_ground_02) texture set, rather than the
+original procedural grayscale earth tile alone. The original 1K diffuse,
+OpenGL normal and AO/roughness/metallic JPEGs were retrieved from the
+provider's file listing with their sizes and checksums verified. The
+[asset provenance and preparation recipe](../engine/assets/README.md)
+include exact source SHA-256 values, transformation details and the
+derived file hash. Only CC0 texture maps are used; no website images,
+copied game art or canonical visual claims.
+
+A compact versioned 256-square payload (458,764 bytes) contains RGB albedo
+and RGBA normal XY/roughness/AO. The compiler-independent offline tool
+verifies source hashes, filters albedo in linear color and renormalizes
+filtered normals. The build copies the payload beside the executable.
+The loader rejects malformed magic, length, checksum or trailing data
+without allocating from an untrusted length. Missing, corrupt or disabled
+assets select the original material; optional texture upload failures do
+not intentionally force the whole client into software rendering. There
+are no runtime network requests. Nominal texture memory is 448 KiB base,
+roughly 597 KiB including full mip chains (driver packing may differ).
+
+The medium preset samples RGB albedo at the source's 3 m physical repeat.
+The high preset adds filtered signed tangent X/Y normal reconstruction,
+roughness and bounded ambient occlusion. The normal changes lighting but
+not receiver bias, geometry or collision; AO affects ambient light only.
+Low and SDL software use the procedural fallback. The diffuse is bound
+to texture unit 7 and the normal/roughness/AO map shares unit 0 with the
+separate blit program; it is rebound after scene-target setup. The
+GLES2 minimum eight texture units is sufficient, with no extra geometry,
+tangent attribute, per-frame asset allocation or displacement. The
+material is limited to horizontal Earth surfaces, not grass/masonry/actors.
+
+Actual high screenshots visibly show stone and soil color/detail where
+the road was previously tan procedural noise. The photo-enabled straight
+image changed mean absolute RGB 8.12/255, with 128,267 pixels changing
+by more than five codes. Previous renderer, `--no-photo-ground` and
+a copied executable with no asset directory were pixel-identical.
+GLES framebuffer tests isolate albedo and added detail on Earth and
+verify grass stays pixel-identical across these modes; ES3.2/high,
+forced ES2/touch, SDL/touch and orbit smoke passed; orbit culling on/off
+was pixel-identical. Native asset tests
+verify the exact file format, corruption rejection and real texel content;
+offline preparation reproduced the committed binary byte-for-byte.
+
+Same-build normal-presentation A/B, Mesa llvmpipe software-only at
+960 × 600, 240-frame route after 60 warm-up, uncapped/VSync off:
+photo off/on mean loop 94.49/89.14 ms, p50 65.98/22.58 ms, p95
+314.76/355.16 ms; second off/on mean 92.10/107.58, p50 22.33/50.62,
+p95 378.17/304.18. Elapsed-query p50 first off/on 98.54/97.09 ms,
+second 106.15/112.04 ms; coverage 236–239 of 240. The strongly
+variable software timing is not proof of either speedup or slowdown on
+a real GPU. All runs end at the same route state. Actual medium and
+low benchmark reported photo tier 1 and 0 respectively at 640 × 420.
+A far more detailed meadow, terrain silhouettes and authored meshes
+remain priorities. No physical GPU or 120 FPS quality milestone is
+established.
