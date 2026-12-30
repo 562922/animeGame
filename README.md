@@ -52,15 +52,30 @@ implemented, so these options do not start a server. Public permadeath is fixed;
 private and solo mode preferences toggle independently. Select with Up/Down,
 toggle permadeath with P and press Enter on solo. WASD moves, arrow keys orbit
 the third-person camera, Shift sprints, Space attacks nearby enemies, R respawns
-only with non-permadeath rules, Escape returns to title. Defeat three enemies to
+only with non-permadeath rules, Escape returns to title. Mouse: left attack,
+right-button drag orbit. Gamepad: left stick move, right stick orbit, X or right
+trigger attack, left shoulder sprint, Y respawn, B back; D-pad/A/X select,
+start and toggle on the title screen. Touch: tap the selected Solo tile to play,
+drag MOVE/ORBIT, hold ATK or SPRINT, use R and MENU. Touch overlay appears on
+touch input (or toggle with T). F1/F2/F3 select 70/85/100% render scale; tap
+the title resolution-scale button to cycle. Focus loss clears held controls. Defeat three enemies to
 clear the original first-floor test region. This is a low-poly development test
-with basic geometry and placeholder gameplay and no copyrighted art or music.
+with original detailed low-poly high-tier player armor, boar-like enemies, trees,
+stone gate and road edges; lower scale/low geometry tier for reduced workload.
+No copyrighted art or music was added.
 
 The current native Linux build was tested using SDL offscreen rendering and
 injected title/movement/attack events plus a separate deterministic clear-path
 test. It is not a validated Windows/macOS/mobile binary or an MMO server. The
 renderer is a temporary CPU world-transform / SDL geometry pass; performance
-claims require profiling GPU backends and target devices.
+claims require profiling GPU backends and target devices. 120 FPS is a target
+(8.33 ms total frame budget), not a verified universal minimum. The settings
+default to a 120 FPS cap with VSync requested, subject to display/backend.
+Use the native executable's `--smoke --profile` or `--touch-smoke --profile`
+for reproducible offscreen test-path metrics, not representative device benchmarks.
+SDL touch, mouse and controller event paths are implemented but actual iOS/Android
+packaging and controller-device validation are pending. No mobile build is
+claimed until tested on a real supported device.
 
 ## Lore reference catalog
 

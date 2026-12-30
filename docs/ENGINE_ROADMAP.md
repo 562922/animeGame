@@ -90,3 +90,25 @@ verification; unknown facts stay absent. Do not distribute copyrighted
 illustrations, recordings, distinctive music, copied writing or maps from
 protected editions. Keep the public GitHub repo source-focused with original
 assets and licensed content only.
+
+
+## Cross-device input and performance target
+
+Mobile, laptop and desktop are explicit target classes. Integrate responsive menus,
+large normalized multitouch controls (independent move/orbit/action ownership),
+keyboard/mouse and standard controller controls, including focus-loss reset and
+deadzones. Add customizable remapping, touch safe-area handling and real iOS/
+Android build packaging with supported SDKs/device tests before claiming ports.
+
+Target 120 FPS on capable high-refresh systems: total frame budget 8.33 ms.
+Display refresh, power limits, GPU and content load constrain actual FPS.
+Current SDL prototype uses cached static geometry, reusable per-frame buffers,
+batched SDL geometry and resolution/mesh detail tiers at 70/85/100% render scale.
+It has low-poly original geometric models, not final authored art. Next replace
+the painter-style CPU geometry pass with depth-buffered GPU rendering, material/
+texture pipelines, LOD, culling and measured resource budgets. Profile frame
+work including presentation, median/p95 and CPU/GPU timings at each hardware tier;
+avoid overclaiming from cloud/offscreen runs. Increase detail only after
+establishing actual performance headroom. Keep graphics quality, frame cap,
+render scale and VSync user-adjustable; adaptive controls should not change game
+simulation or server authority.

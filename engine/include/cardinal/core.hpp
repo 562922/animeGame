@@ -75,7 +75,7 @@ enum class WindowMode : std::uint8_t { Windowed, Borderless, Fullscreen };
 enum class Quality : std::uint8_t { Low, Medium, High, Ultra };
 struct Settings final {
     std::uint16_t width{1920}, height{1080};
-    std::uint16_t frameLimit{60}; // 0 = uncapped
+    std::uint16_t frameLimit{120}; // 0 = uncapped
     WindowMode windowMode{WindowMode::Borderless};
     Quality quality{Quality::High};
     bool vsync{true};
