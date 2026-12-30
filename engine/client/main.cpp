@@ -686,7 +686,7 @@ struct App{
     RenderScratch renderScratch;
     aincrad_render::ScenePose pose;
     std::optional<VerticalSlice> game;
-    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true,cover=true;
+    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true,cover=true,multi=true;
     bool mouseAttack=false,mouseOrbit=false;
     float mouseTurn{};
     int selection=0,width=960,height=600;
@@ -872,7 +872,7 @@ struct App{
                 const bool rich=detailed();
                 makeDynamicWorld(*game,pose,renderScratch.gpuDynamic,rich,renderScratch.actorRanges);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover);
+                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi);
             }else drawScene(r,w,h);
             ui.blend(true);
             panel(ui,{14,14,330,109},{9,20,34,225});
@@ -901,8 +901,8 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false;std::string shot;unsigned startupScale=0;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--scale"&&i+1<argc){
+    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false;std::string shot;unsigned startupScale=0;
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--scale"&&i+1<argc){
         const std::string scale=argv[++i];
         if(scale=="70")startupScale=70;else if(scale=="85")startupScale=85;else if(scale=="100")startupScale=100;
         else{std::cerr<<"--scale must be 70, 85 or 100\n";return 2;}
@@ -911,7 +911,7 @@ int main(int argc,char** argv){
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;app.cover=!noCover;if(startupScale)app.quality(startupScale);
+    App app;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;if(startupScale)app.quality(startupScale);
     SDL_Window* w=nullptr;
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
@@ -942,6 +942,10 @@ int main(int argc,char** argv){
                 }else{
                     if(smoke&&!gpu->depthSmoke())throw std::runtime_error("Depth occlusion test failed");
                     if(smoke)std::cout<<"Depth occlusion order test: PASS\n";
+                    if(smoke&&!gpu->multiDrawSmoke())throw std::runtime_error("Ordered multi-draw readback failed");
+                    if(smoke)std::cout<<"Ordered multi-draw/fallback readback: PASS (arrays "
+                        <<(gpu->multiDrawArraysAvailable()?"extension":"fallback")<<", elements "
+                        <<(gpu->multiDrawElementsAvailable()?"extension":"fallback")<<")\n";
                     if(smoke&&!gpu->skySmoke())throw std::runtime_error("Sky depth/cloud readback failed");
                     if(smoke)std::cout<<"Sky depth/cloud readback: PASS\n";
                     if(smoke&&!gpu->materialSmoke())throw std::runtime_error("Material texture readback failed");
@@ -1040,7 +1044,8 @@ int main(int argc,char** argv){
                         <<" index uploads="<<gpu->uploadedTopologies()<<" reused="<<gpu->reusedTopologies()<<"\n";
                     std::cout<<"Vegetation: "<<gpu->vegetationCounts()[0]<<" distant, "<<gpu->vegetationCounts()[1]<<" low, "<<gpu->vegetationCounts()[2]<<" high; vertices "<<gpu->vegetationSubmitted()-gpu->coverSubmitted()<<" / "<<gpu->vegetationBaseline()<<" (unculled previous preset)\n";
                     std::cout<<"Ground cover: "<<gpu->coverCounts()[1]<<" low, "<<gpu->coverCounts()[2]<<" high patches, "<<gpu->coverSubmitted()<<" vertices\n";
-                    std::cout<<"Static vertices submitted="<<gpu->staticSubmitted()<<" / "<<gpu->staticTotal()<<" in "<<gpu->staticDraws()<<" draws; actor indices submitted="<<gpu->actorSubmitted()<<" / "<<gpu->dynamicIndices()<<" in "<<gpu->actorDraws()<<" draws\n";
+                    std::cout<<"World draw API calls: "<<gpu->staticSubmissions()<<" static, "<<gpu->actorSubmissions()<<" actor (multi-draw "<<(app.multi?"allowed":"disabled")<<")\n";
+                    std::cout<<"Static vertices submitted="<<gpu->staticSubmitted()<<" / "<<gpu->staticTotal()<<" in "<<gpu->staticDraws()<<" spans; actor indices submitted="<<gpu->actorSubmitted()<<" / "<<gpu->dynamicIndices()<<" in "<<gpu->actorDraws()<<" spans\n";
                 }
                 std::cout<<"CPU draw submission ms: n="<<renderMs.size()<<" median="<<renderMs[renderMs.size()/2]<<" p95="<<renderMs[(renderMs.size()*95-1)/100]<<"\n";
             }

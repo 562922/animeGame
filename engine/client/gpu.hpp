@@ -16,6 +16,8 @@
 #include <cstddef>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <cstdint>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -50,10 +52,18 @@ struct Gl {
 #define MEMBER(type,name) type name{};
     AINCRAD_GL_FUNCTIONS(MEMBER)
 #undef MEMBER
+    PFNGLMULTIDRAWARRAYSEXTPROC MultiDrawArrays{};
+    PFNGLMULTIDRAWELEMENTSEXTPROC MultiDrawElements{};
     void load(){
 #define LOAD(type,name) name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));if(!name)throw std::runtime_error("Missing GL function " #name);
         AINCRAD_GL_FUNCTIONS(LOAD)
 #undef LOAD
+        // Optional extension: a non-null proc alone does not imply that
+        // the current GLES context supports it.
+        if(SDL_GL_ExtensionSupported("GL_EXT_multi_draw_arrays")){
+            MultiDrawArrays=reinterpret_cast<PFNGLMULTIDRAWARRAYSEXTPROC>(SDL_GL_GetProcAddress("glMultiDrawArraysEXT"));
+            MultiDrawElements=reinterpret_cast<PFNGLMULTIDRAWELEMENTSEXTPROC>(SDL_GL_GetProcAddress("glMultiDrawElementsEXT"));
+        }
     }
 };
 #undef AINCRAD_GL_FUNCTIONS
@@ -68,6 +78,11 @@ class Gpu {
     std::vector<SpatialRange> spatialRanges[2];std::vector<DrawSpan> visible;
     std::vector<VegetationObject> trees;VegetationSelection vegetation;
     std::size_t submittedStatic{},totalStatic{},drawsStatic{},submittedActors{},drawsActors{};
+    std::size_t staticApiDraws{},actorApiDraws{};
+    static constexpr std::size_t maxBatch=256;
+    std::array<GLint,maxBatch> batchFirst{};
+    std::array<GLsizei,maxBatch> batchCount{};
+    std::array<const void*,maxBatch> batchOffsets{};
     GLint eye{},right{},up{},forward{},projection{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{},atmosphereEnabled{};
     GLint skyRight{},skyUp{},skyForward{},skyProjection{},skyQuality{};
     unsigned activeAttributes{};
@@ -136,6 +151,34 @@ class Gpu {
             gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
             gl.DrawElements(GL_TRIANGLES,GLsizei(indices.size()),GL_UNSIGNED_SHORT,nullptr);
         }
+    }
+    // Input ranges already validated and ordered by the visibility pass.
+    // Preserve primitive order exactly; merge only driver submissions, not
+    // disjoint geometry. Bounded batches use fixed scratch, no allocation.
+    std::size_t drawSpans(const std::vector<DrawSpan>& spans,bool indexed,bool multi){
+        const bool batch=multi&&(indexed?gl.MultiDrawElements!=nullptr:gl.MultiDrawArrays!=nullptr);
+        if(indexed)gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+        std::size_t calls=0;
+        for(std::size_t first=0;first<spans.size();){
+            const std::size_t count=batch?std::min(maxBatch,spans.size()-first):1;
+            for(std::size_t j=0;j<count;j++){
+                const auto& span=spans[first+j];
+                if(!span.count||span.count>std::size_t(std::numeric_limits<GLsizei>::max())||
+                    (!indexed&&span.first>std::size_t(std::numeric_limits<GLint>::max()))||
+                    (indexed&&span.first>std::numeric_limits<std::uintptr_t>::max()/sizeof(Index)))
+                    throw std::length_error("Draw span exceeds GLES addressable range");
+                batchCount[j]=GLsizei(span.count);
+                if(indexed)batchOffsets[j]=reinterpret_cast<const void*>(std::uintptr_t(span.first*sizeof(Index)));
+                else batchFirst[j]=GLint(span.first);
+            }
+            if(count==1){
+                if(indexed)gl.DrawElements(GL_TRIANGLES,batchCount[0],GL_UNSIGNED_SHORT,batchOffsets[0]);
+                else gl.DrawArrays(GL_TRIANGLES,batchFirst[0],batchCount[0]);
+            }else if(indexed)gl.MultiDrawElements(GL_TRIANGLES,batchCount.data(),GL_UNSIGNED_SHORT,batchOffsets.data(),GLsizei(count));
+            else gl.MultiDrawArrays(GL_TRIANGLES,batchFirst.data(),batchCount.data(),GLsizei(count));
+            first+=count;++calls;
+        }
+        return calls;
     }
     void uploadCasters(GLuint b,const std::vector<Vertex>& v){
         std::vector<std::array<float,3>> p;p.reserve(v.size());
@@ -334,7 +377,7 @@ public:
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true){
         const unsigned i=detailed?1:0;
         upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
         frameVertices=dynamic.size();frameIndices=indices.size();
@@ -374,26 +417,21 @@ public:
         const Frustum frustum(cam,screenW,screenH);visibleSpans(spatialRanges[i],frustum,visible,culling);
         totalStatic=std::size_t(staticCounts[i]);submittedStatic=0;drawsStatic=visible.size();
         bind(staticMeshes[i]);
-        for(const auto& span:visible){
-            gl.DrawArrays(GL_TRIANGLES,GLint(span.first),GLsizei(span.count));submittedStatic+=span.count;
-        }
+        for(const auto& span:visible)submittedStatic+=span.count;
+        staticApiDraws=drawSpans(visible,false,multi);
         vegetationSpans(trees,frustum,cullPoint(cam.eye),scaleApplied?h:screenH,detailed,lod,culling,vegetation,visible,cover);
         totalStatic+=vegetation.baseline;submittedStatic+=vegetation.submitted;drawsStatic+=visible.size();
         bind(treeMesh);
-        for(const auto& span:visible)gl.DrawArrays(GL_TRIANGLES,GLint(span.first),GLsizei(span.count));
+        staticApiDraws+=drawSpans(visible,false,multi);
         bind(stream);
-        submittedActors=0;drawsActors=0;
+        submittedActors=0;drawsActors=0;actorApiDraws=0;
         if(!indices.empty()&&!actorRanges.empty()&&completeRanges(actorRanges,indices.size())){
             // Only the camera scene is culled. The light pass above submitted
             // every actor, including off-camera casters.
             visibleSpans(actorRanges,frustum,visible,culling);
-            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
-            for(const auto& span:visible){
-                gl.DrawElements(GL_TRIANGLES,GLsizei(span.count),GL_UNSIGNED_SHORT,
-                    reinterpret_cast<const void*>(span.first*sizeof(Index)));
-                submittedActors+=span.count;++drawsActors;
-            }
-        }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=1;}
+            for(const auto& span:visible)submittedActors+=span.count;
+            drawsActors=visible.size();actorApiDraws=drawSpans(visible,true,multi);
+        }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=actorApiDraws=1;}
         if(skyLast){
             gl.DepthMask(GL_FALSE);fullscreen(skyProgram);gl.DepthMask(GL_TRUE);
         }
@@ -403,6 +441,10 @@ public:
             gl.BindTexture(GL_TEXTURE_2D,color);fullscreen(blitProgram);gl.BindTexture(GL_TEXTURE_2D,0);
         }
     }
+    bool multiDrawArraysAvailable()const{return gl.MultiDrawArrays!=nullptr;}
+    bool multiDrawElementsAvailable()const{return gl.MultiDrawElements!=nullptr;}
+    std::size_t staticSubmissions()const{return staticApiDraws;}
+    std::size_t actorSubmissions()const{return actorApiDraws;}
     bool didScale()const{return scaleApplied;}
     bool isSoftware()const{return softwareDriver;}
     bool supportsShadows()const{return !shadowUnavailable;}
@@ -445,6 +487,49 @@ public:
         }
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         return pixels[0]==pixels[1]&&pixels[0][0]>pixels[0][1]+40&&check();
+    }
+    bool multiDrawSmoke(){
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(program);
+        gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);
+        gl.Uniform3f(eye,0,0,0);gl.Uniform3f(right,1,0,0);
+        gl.Uniform3f(up,0,1,0);gl.Uniform3f(forward,0,0,1);gl.Uniform2f(projection,1,1);
+        // Red near overlaps blue far, with a closer green triangle skipped.
+        const std::vector<Vertex> mesh{
+            {-1,-1,2,0,1,0,1,0,0,1},{1,-1,2,0,1,0,1,0,0,1},{0,1,2,0,1,0,1,0,0,1},
+            {-1,-1,1,0,1,0,0,1,0,1},{1,-1,1,0,1,0,0,1,0,1},{0,1,1,0,1,0,0,1,0,1},
+            {-2,-2,3,0,1,0,0,0,1,1},{2,-2,3,0,1,0,0,0,1,1},{0,2,3,0,1,0,0,0,1,1}};
+        const std::vector<DrawSpan> spans{{0,3},{6,3}};
+        const std::vector<Index> indices{6,7,8,3,4,5,0,1,2};
+        const unsigned n=indexUploads,r=indexReuses;
+        upload(stream,mesh,GL_STREAM_DRAW);uploadTopology(indices);
+        bool valid=true;
+        for(bool indexed:{false,true}){
+            std::array<unsigned char,64*64*4> plain{},batched{};
+            gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            const auto plainCalls=drawSpans(spans,indexed,false);
+            gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,plain.data());
+            gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            const auto batchCalls=drawSpans(spans,indexed,true);
+            gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,batched.data());
+            const auto center=(32*64+32)*4;
+            const bool available=indexed?multiDrawElementsAvailable():multiDrawArraysAvailable();
+            valid=valid&&plainCalls==2&&batchCalls==(available?1u:2u)&&plain==batched&&
+                batched[center]>batched[center+1]+40&&batched[center]>batched[center+2]+40;
+            // Exercise 256+1 split, keeping a single visible triangle.
+            const std::vector<DrawSpan> many(maxBatch+1,indexed?DrawSpan{6,3}:DrawSpan{0,3});
+            const std::vector<DrawSpan> single{many.front()};
+            gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);drawSpans(single,indexed,false);
+            gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,plain.data());
+            gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            const auto chunkCalls=drawSpans(many,indexed,true);
+            gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,batched.data());
+            valid=valid&&(chunkCalls==(available?2u:maxBatch+1))&&plain==batched;
+        }
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        indexUploads=n;indexReuses=r;cacheValid=false;
+        return valid&&check();
     }
     bool skySmoke(){
         begin(64,64);if(!scaledTarget(64,64))return false;

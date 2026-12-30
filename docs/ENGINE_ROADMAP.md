@@ -464,3 +464,38 @@ forced GLES2 high 103.39 / 131.66; forced GLES2 mixed medium/low touch
 These are variable software measurements and confirm the high-tier
 geometry/draw cost is material, not a 120 FPS hardware result. Optimize
 draw batching and richer assets before increasing density further.
+
+### Optional ordered GLES multi-draw submission
+
+The renderer uses `GL_EXT_multi_draw_arrays` only when the current context
+advertises it and the relevant entry point resolves. Disjoint camera
+visible spans of the same vertex buffer are gathered into bounded chunks
+of up to 256 first/count pairs or unsigned-short EBO byte offsets. The
+static terrain, vegetation and indexed actors preserve their exact draw
+order, geometry, index topology, culling, shading and shadow passes.
+No heap allocations occur for batching; the fixed scratch arrays are
+reused. One-span chunks and unsupported/disabled extension paths use
+ordinary DrawArrays/DrawElements. `--no-multi-draw` selects the fallback
+at runtime. Profile counters distinguish logical spans from API calls.
+
+A framebuffer self-test draws separated ranges, skipping a deliberately
+nearer green triangle; it checks identical ordinary/batched array and
+index results, red depth occlusion, correct EBO offsets, and the
+256+1 chunk boundary. Both extension and fallback were exercised on
+Mesa; forcing its extension advertisement off via
+`MESA_EXTENSION_OVERRIDE=-GL_EXT_multi_draw_arrays` led the client to
+report fallback for both functions (Mesa also emitted its own override
+warning). Previous renderer, extension-enabled and disabled diagnostics,
+and simulated absent-extension orbit captures were all pixel-identical.
+
+At 960 × 600 high straight, 50 static spans now require two API calls;
+rotated scene 65 static spans and two actor spans require two static and
+one actor API call rather than 65 and two. Identical 17,214 rotated static
+vertices and 8,232 actor indices are sent. These are driver submission
+counts, not necessarily fewer GPU draw operations. Paired llvmpipe
+software-only rotated scene: previous build 108.22 / 139.09 ms
+median/p95; new fallback 89.07 / 111.19; multi-draw enabled 82.02 /
+105.37 (another enabled run 92.48 / 132.54); absent extension 95.22 /
+128.35. Forced GLES2 high 104.42 / 135.25, touch 51.71 / 95.74, SDL
+fallback touch 20.86 / 39.93. Full-frame timing is variable and no
+physical-GPU speed claim follows from these API call reductions.
