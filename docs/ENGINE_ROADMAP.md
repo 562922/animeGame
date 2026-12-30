@@ -1391,3 +1391,73 @@ GLES3 path optional and enabled by default, not a universal hardware
 speedup or 120 FPS claim. A real GPU/mobile driver comparison remains
 necessary, particularly where depth/color blits incur tile-memory
 traffic.
+
+### Original stitched scenic landscape
+
+The early field's flat, playable 48×48 m square is unchanged. Beyond
+it, the previous coarse 8 m grid ended at ±72 m and showed flat,
+per-cell color and lighting discontinuities. The original visual
+backdrop now extends to ±144 m in three bounded rings: 4 m cells
+from ±24 to ±48, 8 m cells to ±80, and 16 m cells to ±144. Coarse cells
+along each finer boundary use the exact shared edge midpoint and a
+center fan, avoiding T-junction cracks without uniformly tessellating
+the far field. A domain-warped multi-scale height field blends from
+the flat boundary to rolling hills and asymmetric distant ridges;
+finite-difference normals, world-planar UVs and smooth vertex colors
+provide coherent relief and gradual grass/stone tint variation.
+Final sampled peak is 27.99 m. The first taller 45.30 m trial was
+rejected because it filled too much of the sky.
+
+All previously placed visual trees, procedural rocks and scanned
+rock/fern instances query the same **piecewise triangular height**
+as the actual mesh, never the continuous height function between
+samples. The same backdrop topology is used in each quality setting
+to keep anchors consistent (existing preset VBOs remain separate). The SDL path clips/interpolates only the
+new blended terrain colors; existing face colors are unchanged.
+The opaque GLES shaders and vertex layout are unchanged. As before,
+this terrain outside the playable square is noncasting, noncolliding
+scenery, not documented canon geometry or another floor. The
+`--legacy-landscape` flag restores the original mesh and original
+scenery anchors exactly.
+
+The pure landscape test proves 2,088 positive-area triangles, exact
+covered ring area, exactly two uses of every internal edge, single
+uses only at the inner/outer border, deterministic samples, unit
+normals, exact flat boundary, continuous joins, and barycentric
+height equality at vertices and face centroids. Compared to the
+original 576 faces, the extra 1,512 triangles are a bounded static
+cost. In the high straight sample, the camera submits 19,653 versus
+18,087 static vertices (1,566 more), with two static draw API
+submissions in each and the same 35,112 fixed shadow caster vertices.
+The legacy screenshot is byte-identical to the previous verified
+renderer. The new screenshot changes 106,378 pixels by more than
+five levels (RGB mean absolute difference 3.497/255), with smoother
+foreground hill transitions and layered distant ridges. It remains
+an early scenic test, not a complete or AAA-quality floor.
+
+The actual Mesa GLES3 and forced GLES2 high-detail interaction smokes,
+GLES2 touch, SDL high-detail and SDL touch, scanned-rock-disabled path,
+and orbit all passed. The two orbit captures with culling enabled
+and disabled are byte-identical. The 24 strict native regression
+cases (UBSan), eight Node unit tests and isolated legacy simulation
+passed. This test verifies geometry, anchor continuity, render paths and
+gameplay preservation, not physical-device frame rate.
+
+Two off/on/on/off repetitions at 960×600, 100% quality, uncapped and
+no VSync, 60 warm-up plus 240 measured frames on Mesa software GLES3:
+
+| Landscape | Loop mean / p50 / p95 (ms) | GPU elapsed mean / p50 / p95 (ms) |
+| --- | --- | --- |
+| Legacy 1 | 119.162 / 116.291 / 148.735 | 112.404 / 109.844 / 142.717 |
+| Stitched 1 | 124.752 / 120.418 / 155.722 | 118.187 / 115.252 / 148.902 |
+| Stitched 2 | 128.205 / 127.532 / 154.860 | 121.710 / 120.818 / 152.872 |
+| Legacy 2 | 121.909 / 119.156 / 157.143 | 114.528 / 110.955 / 152.193 |
+
+All runs ended with the same position/heading/combat state, 240
+dynamic shadow maps seeded from the warmed static layer, and 239/240
+GPU query coverage. The stitched landscape incurs a measurable
+approximately 5% mean-loop cost in these A/B runs, with similar
+p95. This is a tracked art/performance tradeoff, not a speedup or
+hardware performance guarantee. Next optimize the far meadow
+material where close-detail contribution fades to zero, before
+raising distant vegetation density.
