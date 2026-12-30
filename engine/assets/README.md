@@ -175,3 +175,38 @@ magic, FNV checksum, 256² RGBA), SHA-256
 `0f18b8156066b297225d21643c0b847d55726d128a417f1303251ed37eac8f40`.
 Photo leaf alpha coverage at the 0.5 threshold is 33.884%. No model,
 copyrighted game asset, or offline DCC runtime dependency is required.
+
+## Photo fern undergrowth — Fern 02
+
+- [Poly Haven Fern 02](https://polyhaven.com/a/fern_02), modeling by Rico
+  Cilliers and scanning by Rob Tuytel. [CC0](https://polyhaven.com/license).
+  Retrieved December 30, 2026 using the provider's
+  [official file listing](https://api.polyhaven.com/files/fern_02).
+- Four verified inputs used by the offline build (no runtime downloads):
+
+| Source | Bytes | SHA-256 |
+| --- | ---: | --- |
+| fern_02_1k.gltf | 6,899 | `33974295ee19670af4877705fc7d91f33f42d6302f0d44a625e072271223031f` |
+| fern_02.bin | 176,176 | `fe1abb762bcbbc7ad9e86925c8080437a62add257d9280e9142fdc85c226e64c` |
+| textures/fern_02_diff_1k.jpg | 315,705 | `a828a6e7b4c01c826911e2eac4b3afc7457dab7b3b392a31c681ed88b7d50029` |
+| textures/fern_02_alpha_1k.png | 114,589 | `ea3c64284c7ebdeedf484d2d816eae92825ec526140c3bb83859ddc7a64001f9` |
+
+Reproduce with verified glTF, bin and texture files in their original layout,
+Blender 4.3.2, Pillow, NumPy and SciPy:
+
+```sh
+python3 engine/asset_tools/prepare_fern.py /path/to/verified/source engine/assets/fern_02.fern
+```
+
+Two of four original source plants (a/d, 784/816 triangles) are welded
+at a 4µm tolerance, decimated to 100/259 triangles each, and normalized
+to the existing procedural plant's bounds, ignoring the source display
+grid translation. Source local UVs and corner normals are retained.
+The actual diffuse JPEG and 16-bit alpha PNG are alpha-weighted down
+to 256², with nearest-visible-color dilation and vertical row conversion.
+No normal/ARM maps are used. The asset is 331,100 bytes including four
+bounded template meshes and one 256² RGBA atlas; SHA-256
+`3e94862c9e95036ba5ca24b22b29c21e2ee1d043ff6e337357bc091735ef2cb8`.
+Base alpha coverage at threshold 0.5 is 15.51%. The client generates nine
+coverage-preserving mips with the same cutout pipeline as tree foliage.
+The original procedural ferns remain the fallback.

@@ -1261,3 +1261,60 @@ scene counts. Comparable software workload in this paired run,
 with lower straight-view aggregate geometry but increased cutout
 coverage; no reliable timing improvement or physical-device
 qualification is established.
+
+### Photo fern templates and instanced cutout undergrowth
+
+The 26 existing decorative fern placements can now use two CC0
+photo-derived Fern 02 variants, each with independently bounded 100/259
+triangle templates, rather than the original 96-triangle opaque leaflet
+kit. The offline conversion and source hashes are in
+[asset provenance](../engine/assets/README.md). The native renderer loads
+one checksummed 331 KB asset, validates all counts, finite unit normals,
+position/UV ranges, nondegenerate faces and alpha coverage, and uploads
+four compact 32-byte-vertex meshes and one 256² photo atlas with explicit
+coverage-preserving mips. No runtime DCC, network service, or game engine.
+
+The same position/scale/rotation record format as the scanned rocks
+instantiates the plants in up to four draws. Shared enclosing AABBs
+cover both LODs; projected size selects the 100/259 triangle variant
+at 62/48 px hysteresis thresholds. Unchanged per-tier instance lists
+reuse the existing 24-byte instance streams. The depth-writing foliage
+fragment remains a distinct alpha-cutout pass, uses the existing shadow
+and fog uniforms, and is not added to the opaque world shader. It is
+noncasting and noncolliding, preserving the original gameplay shape and
+shadow budget. High-detail static ranges omit only the original fern
+triangles when the photo path has initialized, regardless of whether
+the optional scanned-rock path succeeded; low/medium/SDL and unavailable
+instancing retain the previous behavior. `--no-photo-ferns` selects the
+original path explicitly. Source material is original/CC0 scenery only,
+not new canon floor content.
+
+A fixed 192² GPU readback checks left and right photo silhouettes,
+nonempty/non-solid coverage, byte-identical cached redraw and zero second
+draw instance uploads. The high straight smoke sample submits 11 fern
+instances / 1,259 triangles / 3 draws / 0 instance bytes on the steady
+frame, compared with the previous opaque fern geometry (the actual
+submitted counts differ under projected LOD). The previous static shadow
+vertex counts and authoritative gameplay are unchanged.
+
+Verified in the actual offscreen Mesa GLES 3.2 core and forced GLES 2.0
+EXT paths: fixed photo silhouette readback 637/495 green foreground
+pixels, byte-identical cached redraw, zero repeat instance bytes, clean
+GL status. Real title/movement/combat, orbit, GLES2 touch, SDL touch and
+photo fern without scanned rocks remained playable. The disabled frame
+matches the preceding renderer exactly, and missing asset matches disabled
+exactly. Enabled straight-frame RGB mean absolute difference is
+0.144/255 (2,610 pixels changed more than five levels); culling enabled
+versus disabled orbit frames are byte-identical. This is a modest
+undergrowth improvement only, not a benchmark of AAA quality, and does
+not prove a platform-wide frame rate. All 23 strict native test cases
+(including UBSan), eight Node unit tests and legacy simulation passed.
+
+Same 960×600 high-detail uncapped route, 60 warm-up + 240 measured
+frames with the same end position/heading/combat state: disabled
+mean/p50/p95 103.415/89.225/207.125 ms, photo enabled
+99.429/96.891/189.940 ms. Asynchronous GPU elapsed p50
+100.574/97.916 ms respectively (239/240 samples each). Peak
+12 plants, 1,577 fern triangles, four draws, and 1,968 instance bytes
+uploaded across the measured route. This noisy software-rendered A/B
+does not establish a throughput improvement or 120 FPS.

@@ -311,6 +311,33 @@ varying mediump float vDepth;
     if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
     gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
 })GLSL";}
+// Shared foliage fragment with a compact instanced fern vertex layout.
+// No alpha discard or extra sampler in the opaque world program.
+inline std::string fernVertex(){return std::string(R"GLSL(
+attribute vec3 aPosition,aNormal;
+attribute vec2 aMaterial,aRotation;
+attribute vec4 aInstance;
+uniform mediump vec3 uEye,uRight,uUp,uForward;
+uniform mediump vec2 uProjection;
+varying mediump vec4 vColor,vMaterial;
+varying mediump vec3 vNormal;
+varying mediump float vDepth;
+)GLSL")+lightVarying+lightCoordinates+R"GLSL(
+vec3 rotateY(vec3 p){return vec3(aRotation.x*p.x+aRotation.y*p.z,p.y,-aRotation.y*p.x+aRotation.x*p.z);}
+void main(){
+    vec3 p=aInstance.xyz+rotateY(aPosition)*aInstance.w;
+    vShadow=lightCoordinates(p);
+    vNormal=rotateY(aNormal);
+    vColor=vec4(.30,.43,.20,1.0);vMaterial=vec4(aMaterial,0.0,1.0);
+    vec3 d=p-uEye;
+    float z=dot(d,uForward);
+    const float n=.42,f=180.0;
+    gl_Position=vec4(dot(d,uRight)*uProjection.x,
+       dot(d,uUp)*uProjection.y-z*.04,
+       (f+n)/(f-n)*z-2.0*f*n/(f-n),z);
+    vDepth=z;
+}
+)GLSL";}
 // A separate instanced photo-rock pipeline. Two material samplers and the
 // existing shadow sampler, never sampled by the ordinary world shader.
 inline std::string scannedRockVertex(){return std::string(R"GLSL(

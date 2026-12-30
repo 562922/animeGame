@@ -10,6 +10,7 @@
 #include "dense_grass.hpp"
 #include "leaf_cards.hpp"
 #include "scanned_rock.hpp"
+#include "photo_fern.hpp"
 #include "shaders.hpp"
 #include "gpu_timer.hpp"
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
@@ -113,6 +114,15 @@ class Gpu {
     bool airyReady{},activeAiry{};
     std::vector<leaf_cards::Object> leafRanges;
     struct LeafUniforms{GLint eye,right,up,forward,projection,shadow,atmosphere;} leafU{};
+    GLuint fernProgram{},fernTemplates[4]{},fernStreams[4]{},fernTexture{},fernStatic{};
+    GLsizei fernCounts[4]{},fernStaticCount{};
+    std::vector<SpatialRange> fernStaticRanges;
+    std::vector<photo_fern::Placement> fernPlacements;
+    photo_fern::Selection fernSelection;
+    std::array<std::vector<photo_fern::Instance>,4> fernUploaded;
+    LeafUniforms fernU{};
+    bool fernReady{};
+    std::size_t fernInstances{},fernTriangles{},fernDraws{},fernBytes{};
     std::size_t leafVertices{},leafDraws{};
     bool leafReady{},leafPhotoReady{};
     GLuint grassProgram{},grassTufts[2]{},grassStream[2]{};
@@ -281,6 +291,46 @@ class Gpu {
         for(unsigned i=0;i<3;i++)rockBatch(i,rockSelection.visible[i]);
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);gl.UseProgram(program);
+    }
+    void releaseFerns(){
+        if(gl.DeleteBuffers){gl.DeleteBuffers(4,fernTemplates);gl.DeleteBuffers(4,fernStreams);gl.DeleteBuffers(1,&fernStatic);}
+        if(fernTexture&&gl.DeleteTextures)gl.DeleteTextures(1,&fernTexture);
+        if(fernProgram&&gl.DeleteProgram)gl.DeleteProgram(fernProgram);
+        for(unsigned i=0;i<4;i++){fernTemplates[i]=fernStreams[i]=0;fernUploaded[i].clear();}
+        fernTexture=fernProgram=fernStatic=0;fernReady=false;
+        fernPlacements.clear();fernStaticRanges.clear();fernSelection={};
+    }
+    template<class Camera>
+    void drawFerns(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,bool lod,bool atmosphere){
+        using V=photo_fern::Vertex;using I=photo_fern::Instance;
+        photo_fern::select(fernPlacements,frustum,cullPoint(cam.eye),sceneHeight,culling,lod,fernSelection);
+        gl.UseProgram(fernProgram);
+        gl.Uniform3f(fernU.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(fernU.right,cam.right.x,cam.right.y,cam.right.z);
+        gl.Uniform3f(fernU.up,cam.up.x,cam.up.y,cam.up.z);gl.Uniform3f(fernU.forward,cam.forward.x,cam.forward.y,cam.forward.z);
+        gl.Uniform2f(fernU.projection,1.72f*screenH/screenW,1.72f);
+        gl.Uniform1i(fernU.shadow,activeShadow);gl.Uniform1i(fernU.atmosphere,atmosphere?1:0);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,fernTexture);
+        for(unsigned tier=0;tier<4;tier++){
+            const auto& list=fernSelection.visible[tier];if(list.empty())continue;
+            attributes(59); // positions, normals, UV, instance, rotation
+            gl.BindBuffer(GL_ARRAY_BUFFER,fernTemplates[tier]);
+            gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(V),nullptr);
+            gl.VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(V),reinterpret_cast<void*>(offsetof(V,nx)));
+            gl.VertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,sizeof(V),reinterpret_cast<void*>(offsetof(V,u)));
+            gl.BindBuffer(GL_ARRAY_BUFFER,fernStreams[tier]);
+            auto& prior=fernUploaded[tier];
+            if(prior.size()!=list.size()||std::memcmp(prior.data(),list.data(),list.size()*sizeof(I))!=0){
+                gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(list.size()*sizeof(I)),list.data(),GL_STREAM_DRAW);
+                prior=list;fernBytes+=list.size()*sizeof(I);
+            }
+            gl.VertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,sizeof(I),nullptr);
+            gl.VertexAttribPointer(5,2,GL_FLOAT,GL_FALSE,sizeof(I),reinterpret_cast<void*>(offsetof(I,cosine)));
+            gl.Divisor(4,1);gl.Divisor(5,1);
+            gl.DrawInstanced(GL_TRIANGLES,0,fernCounts[tier],GLsizei(list.size()));
+            gl.Divisor(4,0);gl.Divisor(5,0);attributes(15);
+            fernInstances+=list.size();fernTriangles+=list.size()*std::size_t(fernCounts[tier])/3;++fernDraws;
+        }
+        gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);gl.UseProgram(program);
     }
     void releaseAiry(){
         if(airyTreeMesh&&gl.DeleteBuffers)gl.DeleteBuffers(1,&airyTreeMesh);
@@ -516,7 +566,7 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        timer.release();releaseDense();releaseLeaves();releaseRocks();
+        timer.release();releaseDense();releaseLeaves();releaseRocks();releaseFerns();
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
@@ -716,8 +766,46 @@ public:
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
     }
+    void initFerns(const photo_fern::Asset& asset,const std::vector<photo_fern::Placement>& ferns,
+                   const std::vector<Vertex>& filtered,const std::vector<SpatialRange>& ranges){
+        if(!gl.DrawInstanced||!gl.Divisor||ferns.empty())return;
+        try{
+            if(!completeRanges(ranges,filtered.size()))throw std::runtime_error("Invalid fern-filtered ranges");
+            fernPlacements=ferns;fernStaticRanges=ranges;fernSelection.reset(ferns.size());
+            for(auto& v:fernUploaded)v.reserve(ferns.size());
+            fernProgram=link(shaders::fernVertex(),shaders::leafFragment());
+            gl.UseProgram(fernProgram);
+            const auto loc=[&](const char* name){return gl.GetUniformLocation(fernProgram,name);};
+            fernU={loc("uEye"),loc("uRight"),loc("uUp"),loc("uForward"),loc("uProjection"),loc("uShadowQuality"),loc("uAtmosphere")};
+            gl.Uniform1i(loc("uLeaves"),0);gl.Uniform1i(loc("uShadowMap"),2);gl.Uniform1i(loc("uPhotoLeaf"),1);
+            gl.GenTextures(1,&fernTexture);gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,fernTexture);
+            const auto mips=leaf_cards::mipChain(asset.atlas,true);
+            if(mips.empty())throw std::runtime_error("Invalid fern photo atlas");
+            for(std::size_t i=0;i<mips.size();i++){
+                const auto& image=mips[i];
+                gl.TexImage2D(GL_TEXTURE_2D,GLint(i),GL_RGBA,image.size,image.size,0,GL_RGBA,GL_UNSIGNED_BYTE,image.rgba.data());
+            }
+            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+            gl.GenBuffers(4,fernTemplates);gl.GenBuffers(4,fernStreams);
+            for(unsigned i=0;i<4;i++){
+                const auto& mesh=asset.meshes[i];fernCounts[i]=GLsizei(mesh.size());
+                gl.BindBuffer(GL_ARRAY_BUFFER,fernTemplates[i]);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh.size()*sizeof(mesh[0])),mesh.data(),GL_STATIC_DRAW);
+                if(!fernTemplates[i]||!fernStreams[i])throw std::runtime_error("Fern instance buffers failed");
+            }
+            gl.GenBuffers(1,&fernStatic);upload(fernStatic,filtered,GL_STATIC_DRAW);fernStaticCount=GLsizei(filtered.size());
+            if(!fernTexture||!fernStatic||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Fern GPU allocation failed");
+            fernReady=true;
+        }catch(const std::exception& e){
+            std::cerr<<"Optional photo fern fallback: "<<e.what()<<"\n";releaseFerns();
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        }
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
+    }
     void begin(int w,int h){
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -775,9 +863,10 @@ public:
         // detail during world, scene color during the final blit). Rebind
         // after the scaled target and shadow setup have finished.
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);
-        const Frustum frustum(cam,screenW,screenH);visibleSpans(activeRock?rockStaticRanges:spatialRanges[i],frustum,visible,culling);
-        totalStatic=std::size_t(activeRock?rockStaticCount:staticCounts[i]);submittedStatic=0;drawsStatic=visible.size();
-        bind(activeRock?rockStatic:staticMeshes[i]);
+        const bool activeFern=detailed&&fernReady;
+        const Frustum frustum(cam,screenW,screenH);visibleSpans(activeFern?fernStaticRanges:activeRock?rockStaticRanges:spatialRanges[i],frustum,visible,culling);
+        totalStatic=std::size_t(activeFern?fernStaticCount:activeRock?rockStaticCount:staticCounts[i]);submittedStatic=0;drawsStatic=visible.size();
+        bind(activeFern?fernStatic:activeRock?rockStatic:staticMeshes[i]);
         for(const auto& span:visible)submittedStatic+=span.count;
         staticApiDraws=drawSpans(visible,false,multi);
         if(activeRock)drawRocks(cam,frustum,scaleApplied?h:screenH,culling,lod,relief,atmosphere);
@@ -808,6 +897,7 @@ public:
         }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=actorApiDraws=1;}
         if(activeDense)drawDense(cam,frustum,scaleApplied?h:screenH,culling,windPhase,atmosphere,grassCache);
         if(leafCards&&leafReady&&detailed)drawLeaves(cam,frustum,culling,multi,atmosphere);
+        if(activeFern)drawFerns(cam,frustum,sceneHeight,culling,lod,atmosphere);
         if(skyLast){
             gl.DepthMask(GL_FALSE);drawSky();gl.DepthMask(GL_TRUE);
         }
@@ -828,6 +918,11 @@ public:
     bool photoLeafAvailable()const{return leafPhotoReady;}
     bool airyCanopyAvailable()const{return airyReady;}
     bool airyCanopyActive()const{return activeAiry;}
+    bool photoFernAvailable()const{return fernReady;}
+    std::size_t photoFernInstances()const{return fernInstances;}
+    std::size_t photoFernTriangles()const{return fernTriangles;}
+    std::size_t photoFernDraws()const{return fernDraws;}
+    std::size_t photoFernBytes()const{return fernBytes;}
     bool scannedRockAvailable()const{return rockReady;}
     bool scannedRockActive()const{return activeRock;}
     std::size_t scannedRockInstances()const{return rockInstances;}
@@ -932,6 +1027,38 @@ public:
         const bool clean=check();
         std::cout<<"Scanned rock test left/right/relief="<<left<<"/"<<right<<"/"<<changed<<"; cached equal="<<(images[0]==images[1])<<"; reused bytes="<<reusedBytes<<"; clean="<<clean<<"\n";
         return left>60&&right>60&&changed>40&&images[0]==images[1]&&reusedBytes==0&&clean;
+    }
+    bool photoFernSmoke(){
+        if(!fernReady)return false;
+        begin(192,192);if(!scaledTarget(192,192))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,192,192);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        struct Camera{CullPoint eye{0,.25f,0},right{1,0,0},up{0,1,0},forward{0,0,1};};
+        const Camera cam;const Frustum frustum(cam,192,192);
+        auto saved=std::move(fernPlacements);
+        fernPlacements={{{-.82f,-.22f,2.5f,.95f,1,0},{{-1.6f,-.3f,1.8f},{0,.6f,3.2f}},0},
+                         {{.82f,-.22f,2.5f,.95f,0,1},{{0,-.3f,1.8f},{1.6f,.6f,3.2f}},1}};
+        fernSelection.reset(2);
+        std::array<unsigned char,192*192*4> images[2]{};
+        std::size_t reused=0;
+        for(unsigned i=0;i<2;i++){
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            const auto before=fernBytes;
+            drawFerns(cam,frustum,192,false,false,false);
+            if(i)reused=fernBytes-before;
+            gl.ReadPixels(0,0,192,192,GL_RGBA,GL_UNSIGNED_BYTE,images[i].data());
+        }
+        unsigned left=0,right=0;
+        for(unsigned y=0;y<192;y++)for(unsigned x=0;x<192;x++){
+            const auto k=(y*192+x)*4;
+            if(images[0][k+1]>20&&images[0][k+1]>images[0][k]){if(x<96)++left;else ++right;}
+        }
+        fernPlacements=std::move(saved);fernSelection.reset(fernPlacements.size());
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);
+        const bool clean=check();
+        std::cout<<"Photo fern test left/right="<<left<<"/"<<right<<"; cached equal="<<(images[0]==images[1])<<"; reused bytes="<<reused<<"; clean="<<clean<<"\n";
+        return left>50&&right>50&&left<5000&&right<5000&&images[0]==images[1]&&reused==0&&clean;
     }
     bool leafCardSmoke(){
         if(!leafReady)return false;
