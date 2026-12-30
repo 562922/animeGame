@@ -1,4 +1,5 @@
 #include "../client/distant_forest.hpp"
+#include "../client/forest_impostor.hpp"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -53,5 +54,50 @@ int main(){
         assert(sel.visible[i].size()==first[i].size());
         if(!first[i].empty())assert(std::memcmp(sel.visible[i].data(),first[i].data(),first[i].size()*sizeof(Instance))==0);
     }
+    const auto atlas=forest_impostor::makeAtlas(t),again=forest_impostor::makeAtlas(t);
+    assert(forest_impostor::validAtlas(atlas)&&atlas.rgba==again.rgba);
+    for(unsigned v=0;v<2;v++){
+        const auto e=atlas.extent[v];const auto q=forest_impostor::quad(e);
+        assert(q.size()==6&&q[0].x==-e.halfWidth&&q[2].x==e.halfWidth&&q[0].y==e.bottom&&q[2].y==e.top);
+        for(const auto& point:t.meshes[v*3+1]){
+            assert(std::hypot(point.x,point.z)<e.halfWidth&&point.y>e.bottom&&point.y<e.top);
+        }
+        for(unsigned i=0;i<8;i++){
+            const float angle=2*flora::pi*i/8;
+            assert(forest_impostor::direction(std::sin(angle),std::cos(angle))==i);
+            assert(forest_impostor::direction(std::sin(angle+.2f),std::cos(angle+.2f))==i);
+            assert(forest_impostor::direction(std::sin(angle-.2f),std::cos(angle-.2f))==i);
+        }
+        unsigned differences=0;
+        for(int y=0;y<64;y++)for(int x=0;x<64;x++){
+            const auto a=(std::size_t(v*2*64+y)*256+x)*4;
+            const auto b=a+64*4;
+            if(atlas.rgba[0][a+3]!=atlas.rgba[0][b+3])++differences;
+        }
+        assert(differences>50); // real directional silhouettes, not copied cards
+    }
+    auto invalid=atlas;invalid.rgba[1][3]=255;assert(!forest_impostor::validAtlas(invalid));
+    // Aligned 64x64 tiles can mip independently through a 1x1 tile.
+    // Premultiplication keeps transparent colors zero and both alpha fields
+    // equal when weighted across each 2x2 mip footprint.
+    auto mips=atlas.rgba;
+    for(unsigned size=256;size>4;size/=2){
+        std::array<std::vector<std::uint8_t>,2> next;
+        const unsigned half=size/2;
+        for(unsigned n=0;n<2;n++){
+            next[n].resize(std::size_t(half)*half*4);
+            for(unsigned y=0;y<half;y++)for(unsigned x=0;x<half;x++)for(unsigned k=0;k<4;k++){
+                unsigned sum=0;for(unsigned dy=0;dy<2;dy++)for(unsigned dx=0;dx<2;dx++)
+                    sum+=mips[n][(std::size_t(y*2+dy)*size+x*2+dx)*4+k];
+                next[n][(std::size_t(y)*half+x)*4+k]=std::uint8_t((sum+2)/4);
+            }
+        }
+        for(std::size_t i=0;i<next[0].size();i+=4){
+            assert(next[0][i+3]==next[1][i+3]);
+            for(unsigned n=0;n<2;n++)for(unsigned k=0;k<3;k++)assert(next[n][i+k]<=next[n][i+3]);
+        }
+        mips=std::move(next);
+    }
+    std::cout<<"Original forest color/normal impostors: 16 views, deterministic coverage, direction and premultiplied mip PASS\n";
     std::cout<<"Forest templates/placements/cull/LOD PASS: "<<p.size()<<" trees ("<<variants[0]<<"/"<<variants[1]<<"), six shapes, "<<count<<" in fixed frustum\n";
 }

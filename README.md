@@ -121,6 +121,15 @@ curved ivory tusk mesh and staggered dorsal bristles at high detail.
 The coat reuses the existing packed texture without another sampler;
 medium and low retain the simpler silhouettes. `--legacy-boars`
 restores the earlier geometry and leather shading for reference.
+At the smallest projected woodland tier, two-triangle vertical cards use
+eight directional color and normal views per original tree variant,
+baked from the mid-detail meshes during GPU initialization. Coverage-
+premultiplied mipmaps and world-space lighting preserve the silhouette
+without additional world-shader samplers. The cards approximate depth
+at the tree center and quantize viewing angle; near and medium woodland
+remain real geometry. `--no-forest-impostors` restores the ultra geometry,
+`--full-forest-lod` restores the earlier full distant meshes, and unsupported
+or failed atlas initialization retains the original mesh path.
 The GPU path
 is a foundation for richer materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target

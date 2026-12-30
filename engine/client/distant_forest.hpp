@@ -176,7 +176,7 @@ struct Selection {
     void reset(std::size_t n){tier.assign(n,0);for(auto& v:visible){v.clear();v.reserve(n);}}
 };
 inline void select(const std::vector<Placement>& trees,const Frustum& f,CullPoint eye,int height,
-                   bool culling,bool lod,bool detailed,Selection& state,bool full=false){
+                   bool culling,bool lod,bool detailed,Selection& state,bool full=false,const std::array<float,2>* impostorRadius=nullptr){
     if(state.tier.size()!=trees.size())state.reset(trees.size());
     for(auto& v:state.visible)v.clear();
     for(std::size_t i=0;i<trees.size();i++){
@@ -186,7 +186,13 @@ inline void select(const std::vector<Placement>& trees,const Frustum& f,CullPoin
         if(!lod)state.tier[i]=detailed?2:1;
         else if(detailed&&pixels>=(previous==2?(full?48.f:62.f):(full?64.f:84.f)))state.tier[i]=2;
         else state.tier[i]=full||pixels>=(previous>=1?32.f:42.f)?1:0;
-        if(!culling||f.visible(tree.bounds))state.visible[3*tree.variant+state.tier[i]].push_back(tree.instance);
+        Bounds bounds=tree.bounds;
+        if(impostorRadius&&state.tier[i]==0){
+            const float r=(*impostorRadius)[tree.variant]*tree.instance.scale;
+            bounds.include({tree.instance.x-r,bounds.lo.y,tree.instance.z-r});
+            bounds.include({tree.instance.x+r,bounds.hi.y,tree.instance.z+r});
+        }
+        if(!culling||f.visible(bounds))state.visible[3*tree.variant+state.tier[i]].push_back(tree.instance);
     }
 }
 } // namespace aincrad_render::distant_forest

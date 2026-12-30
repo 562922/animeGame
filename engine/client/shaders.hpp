@@ -472,6 +472,59 @@ void main(){
     gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
 }
 )GLSL";}
+// Ultra-distant view-dependent impostors retain original diffuse and local
+// normal fields separately. Alpha-weighted textures prevent dark mip seams.
+inline std::string forestImpostorVertex(){return R"GLSL(
+attribute vec2 aPosition,aMaterial,aRotation;
+attribute vec4 aInstance;
+uniform mediump vec3 uEye,uRight,uUp,uForward;
+uniform mediump vec2 uProjection;
+uniform mediump float uVariant;
+varying mediump vec2 vUv,vRotation;
+varying mediump float vDepth;
+void main(){
+    vec2 toward=uEye.xz-aInstance.xz;
+    vec2 dir=toward/max(length(toward),.001);
+    vec2 local=vec2(dot(dir,vec2(aRotation.x,-aRotation.y)),
+                    dot(dir,vec2(aRotation.y,aRotation.x)));
+    float z=abs(local.y)<.0001?(local.y<0.0?-.0001:.0001):local.y;
+    float octant=mod(floor(atan(local.x,z)*1.273239545+.5)+8.0,8.0);
+    float tile=uVariant*8.0+octant;
+    vec2 tileXY=vec2(mod(tile,4.0),floor(tile/4.0));
+    vUv=(tileXY*64.0+vec2(.5)+aMaterial*63.0)/256.0;
+    vec3 right=vec3(-dir.y,0.0,dir.x);
+    vec3 p=aInstance.xyz+(right*aPosition.x+vec3(0.0,aPosition.y,0.0))*aInstance.w;
+    vRotation=aRotation;
+    vec3 d=p-uEye;
+    float depth=dot(d,uForward);
+    const float n=.42,f=180.0;
+    gl_Position=vec4(dot(d,uRight)*uProjection.x,dot(d,uUp)*uProjection.y-depth*.04,
+        (f+n)/(f-n)*depth-2.0*f*n/(f-n),depth);
+    vDepth=depth;
+}
+)GLSL";}
+inline std::string forestImpostorFragment(){return std::string(precision)+R"GLSL(
+uniform sampler2D uAtlasColor,uAtlasNormal;
+uniform mediump int uAtmosphere;
+varying mediump vec2 vUv,vRotation;
+varying mediump float vDepth;
+void main(){
+    vec4 a=texture2D(uAtlasColor,vUv);
+    if(a.a<.40)discard;
+    vec4 b=texture2D(uAtlasNormal,vUv);
+    vec3 local=b.rgb/max(b.a,.001)*2.0-1.0;
+    vec3 n=normalize(vec3(vRotation.x*local.x+vRotation.y*local.z,
+        local.y,-vRotation.y*local.x+vRotation.x*local.z)+vec3(0.0,.0001,0.0));
+    vec3 L=normalize(vec3(-.42,.82,-.27));
+    float hemi=.5+.5*n.y,sun=max(dot(n,L),0.0);
+    vec3 ambient=mix(vec3(.23,.25,.27),vec3(.42,.53,.65),hemi);
+    vec3 rgb=(a.rgb/a.a)*sqrt(ambient+sun*vec3(.94,.85,.64));
+    float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
+    vec3 horizon=vec3(.64,.76,.81);
+    if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
+    gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
+}
+)GLSL";}
 // A separate instanced photo-rock pipeline. Two material samplers and the
 // existing shadow sampler, never sampled by the ordinary world shader.
 inline std::string scannedRockVertex(){return std::string(R"GLSL(
