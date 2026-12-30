@@ -63,6 +63,8 @@ struct Gl {
     using DrawInstancedProc=void (GL_APIENTRYP)(GLenum,GLint,GLsizei,GLsizei);
     using DivisorProc=void (GL_APIENTRYP)(GLuint,GLuint);
     DrawInstancedProc DrawInstanced{};DivisorProc Divisor{};
+    using BlitFramebufferProc=void (GL_APIENTRYP)(GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLbitfield,GLenum);
+    BlitFramebufferProc BlitFramebuffer{};
     const char* instancePath{"unavailable"};
     void load(){
 #define LOAD(type,name) name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));if(!name)throw std::runtime_error("Missing GL function " #name);
@@ -73,6 +75,9 @@ struct Gl {
         const auto* version=GetString(GL_VERSION);
         const auto* v=version?reinterpret_cast<const char*>(version):"";
         const bool core=std::strncmp(v,"OpenGL ES ",10)==0&&v[10]>='3'&&v[10]<='9';
+        // Only GLES3 core has the color + depth framebuffer copy contract
+        // used below. Do not infer extension support from a non-null proc.
+        if(core)BlitFramebuffer=reinterpret_cast<BlitFramebufferProc>(SDL_GL_GetProcAddress("glBlitFramebuffer"));
         const auto instancing=[&](const char* draw,const char* divisor,const char* path){
             const auto d=reinterpret_cast<DrawInstancedProc>(SDL_GL_GetProcAddress(draw));
             const auto a=reinterpret_cast<DivisorProc>(SDL_GL_GetProcAddress(divisor));
@@ -98,6 +103,14 @@ class Gpu {
     GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},treeMesh{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
     GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{},canopyTexture{},cloudTexture{},photoTextures[2]{},meadowTextures[2]{};
     int shadowSize{},activeShadow{},activePhoto{},activeMeadow{};
+    GLuint staticShadowFramebuffer{},staticShadowColor{},staticShadowDepth{};
+    int staticShadowSize{};
+    unsigned staticShadowKey{};
+    bool staticShadowValid{},staticShadowFailed{},staticShadowRequested{true};
+    unsigned staticShadowBakes{},staticShadowCopies{},staticShadowFullDraws{};
+    std::uint64_t staticShadowVertices{};
+    // GLES3 enums are not included by the portable SDL GLES2 headers.
+    static constexpr GLenum readFramebuffer=0x8CA8,drawFramebuffer=0x8CA9,rgba8=0x8058;
     GLuint rockProgram{},rockTemplates[3]{},rockStreams[3]{},rockTextures[2]{},rockStatic{},rockCasters{};
     GLsizei rockCounts[3]{},rockStaticCount{},rockCasterCount{};
     std::vector<SpatialRange> rockStaticRanges;
@@ -516,11 +529,46 @@ class Gpu {
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.BindTexture(GL_TEXTURE_2D,0);gl.ActiveTexture(GL_TEXTURE0);
         const bool noError=gl.GetError()==GL_NO_ERROR;
         if(!complete||!noError){
-            shadowUnavailable=true;shadowSize=0;
+            shadowUnavailable=true;shadowSize=0;releaseStaticShadow();
             std::cerr<<"Shadow target unavailable; direct and ambient lighting remain active\n";
             return false;
         }
         shadowSize=size;cacheValid=false;return true;
+    }
+    void releaseStaticShadow(){
+        if(gl.DeleteFramebuffers)gl.DeleteFramebuffers(1,&staticShadowFramebuffer);
+        if(gl.DeleteRenderbuffers){gl.DeleteRenderbuffers(1,&staticShadowColor);gl.DeleteRenderbuffers(1,&staticShadowDepth);}
+        staticShadowFramebuffer=staticShadowColor=staticShadowDepth=0;
+        staticShadowSize=0;staticShadowValid=false;
+    }
+    bool staticShadowFallback(const char* reason){
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
+        releaseStaticShadow();staticShadowFailed=true;
+        for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        std::cerr<<"Static shadow cache unavailable ("<<reason<<"); rendering full caster pass\n";
+        return false;
+    }
+    bool staticShadowTarget(){
+        if(!staticShadowRequested||!gl.BlitFramebuffer||staticShadowFailed)return false;
+        if(staticShadowFramebuffer&&staticShadowSize==shadowSize)return true;
+        // One retained layer, identically sized and formatted to the
+        // live shadow target. No sampled texture or extra shader lookup.
+        if(!staticShadowFramebuffer){
+            gl.GenFramebuffers(1,&staticShadowFramebuffer);
+            gl.GenRenderbuffers(1,&staticShadowColor);gl.GenRenderbuffers(1,&staticShadowDepth);
+        }
+        gl.BindRenderbuffer(GL_RENDERBUFFER,staticShadowColor);
+        gl.RenderbufferStorage(GL_RENDERBUFFER,rgba8,shadowSize,shadowSize);
+        gl.BindRenderbuffer(GL_RENDERBUFFER,staticShadowDepth);
+        gl.RenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT16,shadowSize,shadowSize);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,staticShadowFramebuffer);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,staticShadowColor);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,staticShadowDepth);
+        const bool complete=staticShadowFramebuffer&&staticShadowColor&&staticShadowDepth&&
+            gl.CheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
+        if(!complete||gl.GetError()!=GL_NO_ERROR)return staticShadowFallback("allocation");
+        staticShadowSize=shadowSize;staticShadowValid=false;return true;
     }
     bool sameCasters(unsigned tier,const std::vector<Vertex>& dynamic,const std::vector<Index>& indices={})const{
         if(!cacheValid||tier!=cachedTier||dynamic.size()!=cachedCasterPositions.size()||indices!=cachedCasterIndices)return false;
@@ -540,13 +588,34 @@ class Gpu {
         for(std::size_t i=0;i<dynamic.size();i++)cachedCasterPositions[i]={dynamic[i].x,dynamic[i].y,dynamic[i].z};
         cachedTier=tier;cachedCasterIndices=indices;cacheValid=true;
     }
-    void beginShadow(){
+    void beginShadow(GLuint target=0,bool clear=true){
         // The color target cannot be sampled while it is attached for writing.
         gl.ActiveTexture(GL_TEXTURE2);gl.BindTexture(GL_TEXTURE_2D,0);gl.ActiveTexture(GL_TEXTURE0);
-        gl.BindFramebuffer(GL_FRAMEBUFFER,shadowFramebuffer);gl.Viewport(0,0,shadowSize,shadowSize);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,target?target:shadowFramebuffer);gl.Viewport(0,0,shadowSize,shadowSize);
         gl.Disable(GL_BLEND);gl.Disable(GL_DITHER);gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
-        gl.ClearColor(1,1,1,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        gl.ClearColor(1,1,1,1);if(clear)gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         gl.UseProgram(shadowProgram);
+    }
+    // Keep packed color AND the D16 depth attachment. Copying color
+    // alone would let a farther dynamic caster overwrite static shadows.
+    bool seedStaticShadow(unsigned key,GLuint mesh,GLsizei count){
+        if(!staticShadowTarget())return false;
+        if(!staticShadowValid||staticShadowKey!=key){
+            beginShadow(staticShadowFramebuffer);
+            bindPosition(mesh,3,sizeof(std::array<float,3>));gl.DrawArrays(GL_TRIANGLES,0,count);
+            if(gl.GetError()!=GL_NO_ERROR)return staticShadowFallback("rasterization");
+            staticShadowKey=key;staticShadowValid=true;++staticShadowBakes;
+            staticShadowVertices+=std::uint64_t(count);
+        }
+        beginShadow(shadowFramebuffer,false);
+        gl.BindFramebuffer(readFramebuffer,staticShadowFramebuffer);
+        gl.BindFramebuffer(drawFramebuffer,shadowFramebuffer);
+        gl.BlitFramebuffer(0,0,shadowSize,shadowSize,0,0,shadowSize,shadowSize,
+            GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+        // Restore both draw/read binding before the dynamic raster pass.
+        gl.BindFramebuffer(GL_FRAMEBUFFER,shadowFramebuffer);
+        if(gl.GetError()!=GL_NO_ERROR)return staticShadowFallback("color/depth copy");
+        ++staticShadowCopies;return true;
     }
     void endShadow(){
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
@@ -566,7 +635,7 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        timer.release();releaseDense();releaseLeaves();releaseRocks();releaseFerns();
+        timer.release();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseStaticShadow();
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
@@ -822,8 +891,12 @@ public:
             if(sameCasters(casterKey,dynamic,indices)){
                 ++shadowReuses;
             }else{
-                beginShadow();
-                bindPosition(activeRock?rockCasters:shadowMeshes[i],3,sizeof(std::array<float,3>));gl.DrawArrays(GL_TRIANGLES,0,activeRock?rockCasterCount:shadowCounts[i]);
+                const auto staticMesh=activeRock?rockCasters:shadowMeshes[i];
+                const auto staticCount=activeRock?rockCasterCount:shadowCounts[i];
+                if(!seedStaticShadow(casterKey,staticMesh,staticCount)){
+                    beginShadow();bindPosition(staticMesh,3,sizeof(std::array<float,3>));gl.DrawArrays(GL_TRIANGLES,0,staticCount);
+                    ++staticShadowFullDraws;staticShadowVertices+=std::uint64_t(staticCount);
+                }
                 bindPosition(stream,3,sizeof(Vertex));drawDynamic(dynamic.size(),indices);
                 endShadow();cacheCasters(casterKey,dynamic,indices);++shadowUpdates;
             }
@@ -945,6 +1018,16 @@ public:
     int meadowPhotoTier()const{return activeMeadow;}
     bool didScale()const{return scaleApplied;}
     bool isSoftware()const{return softwareDriver;}
+    void staticShadowCache(bool requested){
+        if(staticShadowRequested==requested)return;
+        cacheValid=false;staticShadowValid=false;staticShadowRequested=requested;
+        if(!requested)releaseStaticShadow();
+    }
+    bool staticShadowCacheAvailable()const{return staticShadowRequested&&gl.BlitFramebuffer&&!staticShadowFailed;}
+    unsigned bakedStaticShadows()const{return staticShadowBakes;}
+    unsigned copiedStaticShadows()const{return staticShadowCopies;}
+    unsigned fullStaticShadowDraws()const{return staticShadowFullDraws;}
+    std::uint64_t drawnStaticShadowVertices()const{return staticShadowVertices;}
     bool supportsShadows()const{return !shadowUnavailable;}
     int activeShadowQuality()const{return activeShadow;}
     unsigned updatedShadows()const{return shadowUpdates;}
@@ -1412,14 +1495,81 @@ public:
         struct TestCamera{TestVec eye,right,up,forward;};
         const TestCamera cam{{0,8,0},{1,0,0},{0,0,1},{0,-1,0}};
         const unsigned beforeUpdates=shadowUpdates,beforeReuses=shadowReuses;
+        const unsigned beforeBakes=staticShadowBakes,beforeCopies=staticShadowCopies,beforeFull=staticShadowFullDraws;
+        const auto beforeVertices=staticShadowVertices;
+        staticShadowValid=false;
+        const bool cacheSupported=staticShadowCacheAvailable();
         sample=square(2.f,1.2f);
         begin(64,64);world(cam,sample,false,true,100,true);
         begin(64,64);world(cam,sample,false,true,100,true);
         sample[0].x+=.5f;
         begin(64,64);world(cam,sample,false,true,100,true);
-        const bool cached=shadowUpdates==beforeUpdates+2&&shadowReuses==beforeReuses+1&&check();
+        const bool staticCountsOk=cacheSupported?
+            staticShadowBakes==beforeBakes+1&&staticShadowCopies==beforeCopies+2&&staticShadowFullDraws==beforeFull:
+            staticShadowFullDraws==beforeFull+2&&staticShadowCopies==beforeCopies;
+        const bool cached=shadowUpdates==beforeUpdates+2&&shadowReuses==beforeReuses+1&&staticCountsOk&&check();
         shadowUpdates=beforeUpdates;shadowReuses=beforeReuses;cacheValid=false;vegetation.reset();
+        staticShadowBakes=beforeBakes;staticShadowCopies=beforeCopies;staticShadowFullDraws=beforeFull;
+        staticShadowVertices=beforeVertices;staticShadowValid=false;
         return cached;
+    }
+    // Synthetic shadow-only readback: the far quad is entirely occluded
+    // by the static quad. The near quad partly overlaps it and changes
+    // the result. Compare full rasterization against both cached copies,
+    // plus a key change and resize. This would fail on a color-only copy.
+    bool staticShadowSmoke(){
+        if(!staticShadowCacheAvailable())return false;
+        begin(64,64);
+        const unsigned bakes=staticShadowBakes,copies=staticShadowCopies,full=staticShadowFullDraws;
+        const auto vertices=staticShadowVertices;
+        staticShadowValid=false;cacheValid=false;
+        const auto L=flora::unit({-.42f,.82f,-.27f});
+        const auto R=flora::unit(flora::cross({0,1,0},L));
+        const auto U=flora::cross(L,R);
+        const auto quad=[&](float along,float lateral,float half){
+            const auto center=L*along+R*lateral;
+            const auto a=center-R*half-U*half,b=center+R*half-U*half;
+            const auto c=center+R*half+U*half,d=center-R*half+U*half;
+            std::vector<Vertex> result;
+            for(const auto& p:{a,b,c,a,c,d})result.push_back({p.x,p.y,p.z,0,1,0,1,1,1,1});
+            return result;
+        };
+        GLuint testMesh=0;gl.GenBuffers(1,&testMesh);
+        const auto staticQuad=quad(0,0,7),far=quad(-5,0,3),near=quad(5,6,4);
+        uploadCasters(testMesh,staticQuad);
+        const auto render=[&](unsigned key,const std::vector<Vertex>& actors,bool cached){
+            if(cached){
+                if(!seedStaticShadow(key,testMesh,6))return std::vector<unsigned char>{};
+            }else{
+                beginShadow();bindPosition(testMesh,3,sizeof(std::array<float,3>));gl.DrawArrays(GL_TRIANGLES,0,6);
+            }
+            if(!actors.empty()){
+                upload(stream,actors,GL_STREAM_DRAW);bindPosition(stream,3,sizeof(Vertex));
+                gl.DrawArrays(GL_TRIANGLES,0,GLsizei(actors.size()));
+            }
+            std::vector<unsigned char> rgba(std::size_t(shadowSize)*shadowSize*4);
+            gl.ReadPixels(0,0,shadowSize,shadowSize,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());
+            endShadow();return rgba;
+        };
+        bool ok=testMesh&&shadowTarget(128);
+        if(ok){
+            const auto only=render(99,{},false);
+            const auto baselineFar=render(99,far,false),baselineNear=render(99,near,false);
+            const auto copiedFar=render(99,far,true),copiedNear=render(99,near,true);
+            ok=!only.empty()&&only==baselineFar&&only!=baselineNear&&
+               copiedFar==baselineFar&&copiedNear==baselineNear&&
+               render(100,near,true)==baselineNear;
+        }
+        if(ok&&shadowTarget(64)){
+            const auto baseline=render(100,far,false);
+            ok=!baseline.empty()&&render(100,far,true)==baseline;
+        }else ok=false;
+        ok=ok&&staticShadowBakes==bakes+3&&staticShadowCopies==copies+4&&
+           staticShadowFullDraws==full&&staticShadowVertices==vertices+18&&check();
+        gl.DeleteBuffers(1,&testMesh);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
+        gl.Disable(GL_DEPTH_TEST);releaseStaticShadow();cacheValid=false;
+        staticShadowBakes=bakes;staticShadowCopies=copies;staticShadowFullDraws=full;staticShadowVertices=vertices;
+        gl.UseProgram(program);return ok;
     }
     // A direct framebuffer comparison between expanded and indexed triangles
     // verifies the actual GLES2 draw-elements path and topology reuse.

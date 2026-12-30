@@ -1318,3 +1318,76 @@ mean/p50/p95 103.415/89.225/207.125 ms, photo enabled
 12 plants, 1,577 fern triangles, four draws, and 1,968 instance bytes
 uploaded across the measured route. This noisy software-rendered A/B
 does not establish a throughput improvement or 120 FPS.
+
+### Static/dynamic shadow separation (GLES3)
+
+The directional shadow pass previously re-rasterized every fixed caster
+whenever an animated character moved further than the existing
+one-fifth-texel whole-map reuse threshold. The new optional GLES3
+path retains a single static caster layer in a renderbuffer-only FBO
+(RGBA8 packed shadow color + depth16, same resolution as the live map).
+On a layer miss it rasterizes the selected fixed caster mesh once;
+on each live shadow update it uses a nearest framebuffer copy of
+**both** color and depth into the live target, restores the read/draw
+bindings, and rasterizes only current dynamic actors. Copying color alone
+would let actors behind a fixed caster overwrite its light depth.
+The lighting shaders, PCF, depth bias, shadow quality, caster geometry,
+and previous whole-map reuse policy are unchanged.
+
+The cache key is the existing fixed caster variant (quality and scanned
+rock path) plus target resolution. Changing size or key causes a fresh
+static bake; release and optional-path failure invalidate the cache.
+The default fixed light projection is unchanged; moving-light and
+streamed-world support must add explicit light/geometry generations to
+this key. No camera-dependent light-caster culling is introduced.
+GLES3 support is established from the active context version and
+the proc lookup, not from a proc alone. Any allocation, raster or blit
+GL error retires the optional path, clears the target, and immediately
+renders the original full static + dynamic pass. GLES2 and SDL paths
+are unchanged. The `--no-static-shadow-cache` flag permits a direct
+A/B comparison. Extra retained memory is nominally 6 MiB at 1024²
+(1.5 MiB at 512²), plus implementation alignment; each update copies
+the same amount. This trades memory bandwidth and a blit for fixed
+geometry work; tile-based mobile hardware still needs separate measurement.
+
+Real offscreen readback verifies two overlapping caster depths (far
+dynamic geometry completely hidden by fixed geometry; near geometry
+must change the result), identical packed shadow map output versus
+full rasterization, one static bake for two changing actors, key
+change, resize, and the prior whole-map reuse behavior. High-detail
+straight screenshots with and without the cache are byte-identical to
+the preceding photo fern renderer; orbit A/B screenshots are identical.
+In the 154-updated-map straight smoke, static submissions fall from
+5,407,248 caster vertices (154 full static draws) to 35,112 (one bake
+and 154 blits), a 99.35% reduction in static caster vertex submissions,
+not a 99.35% reduction in GPU time. Medium renders 29,892 static caster
+vertices over one bake and 154 copies. No hardware frame-rate claim.
+
+Forced actual GLES2 uses the complete 154-draw fallback; the GLES2
+keyboard and touch interaction checks, SDL touch fallback, optional
+scanned-rock disabled path (31,332 static caster vertices baked once),
+and shadows-disabled path all passed. The native regression suite
+(23 cases with strict compiler flags and UBSan), eight Node unit tests,
+and legacy isolated simulation all passed.
+
+Two ordered A/B repetitions (off/on/on/off) used identical 960×600
+high-detail settings, 60 warm-up + 240 measured frames with unlimited
+cap and no VSync, the same simulation endpoint and geometry counts.
+Both cached runs needed 240 copies, zero measured static bakes (warmed),
+and zero measured static vertices; both full runs submitted 8,426,880
+static caster vertices. All executed 240 actual dynamic-map updates.
+
+| Mode | Loop mean / p50 / p95 (ms) | GPU elapsed mean / p50 / p95 (ms) |
+| --- | --- | --- |
+| Full 1 | 99.463 / 78.087 / 211.568 | 102.012 / 98.132 / 144.374 |
+| Cached 1 | 103.092 / 101.768 / 123.258 | 97.644 / 96.572 / 119.269 |
+| Cached 2 | 106.027 / 105.613 / 123.873 | 100.834 / 99.367 / 126.720 |
+| Full 2 | 106.817 / 101.436 / 203.715 | 104.519 / 102.253 / 141.328 |
+
+GPU query coverage was 239/240 in all runs. Mean loop time is comparable
+in this noisy software environment; cached p95 is consistently lower
+here, with reduced GPU-timer p95 as well. This supports keeping the
+GLES3 path optional and enabled by default, not a universal hardware
+speedup or 120 FPS claim. A real GPU/mobile driver comparison remains
+necessary, particularly where depth/color blits incur tile-memory
+traffic.

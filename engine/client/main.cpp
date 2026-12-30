@@ -1071,6 +1071,8 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     std::size_t maxTreeVertices=0,maxLeafVertices=0,maxLeafDraws=0,maxRockInstances=0,maxRockTriangles=0,maxRockDraws=0,sumRockBytes=0;
     std::size_t maxFernInstances=0,maxFernTriangles=0,maxFernDraws=0,sumFernBytes=0;
     std::size_t maxGrassInstances=0,maxGrassTriangles=0,maxGrassBytes=0,maxGrassDraws=0,sumGrassBytes=0,sumGrassUploads=0,sumGrassReuses=0;
+    unsigned startStaticBakes=0,startStaticCopies=0,startStaticFullDraws=0,startShadowUpdates=0,startShadowReuses=0;
+    std::uint64_t startStaticVertices=0;
     BenchClock::time_point previousStart{};
     const auto size=[&](int& w,int& h){if(gpu)SDL_GL_GetDrawableSize(window,&w,&h);else SDL_GetRendererOutputSize(renderer,&w,&h);};
     size(expectedW,expectedH);
@@ -1109,6 +1111,11 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
         if(measured&&timer&&options.gpuTimer){
             if(route==0)timer->beginMeasurement();
             timer->begin();
+        }
+        if(measured&&route==0&&gpu){
+            startStaticBakes=gpu->bakedStaticShadows();startStaticCopies=gpu->copiedStaticShadows();
+            startStaticFullDraws=gpu->fullStaticShadowDraws();startStaticVertices=gpu->drawnStaticShadowVertices();
+            startShadowUpdates=gpu->updatedShadows();startShadowReuses=gpu->reusedShadows();
         }
         const auto drawStart=BenchClock::now();
         if(gpu)gpu->begin(width,height);
@@ -1169,6 +1176,9 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
         <<"; relief="<<app.relief<<"; vegetation LOD="<<app.lod<<"; atmosphere="<<app.atmosphere
         <<"; sky last="<<app.skyLast<<"; ground cover="<<app.cover<<"; multi-draw="<<app.multi<<"; scenery="<<app.sceneryEnabled<<"; organic trees="<<app.organicTrees<<"; compact tree shadow proxy="<<(app.organicTrees&&!app.fullTreeShadows)<<"; compact rock shadow proxy="<<(app.sceneryEnabled&&!app.fullRockShadows)
         <<"; CC0 ground requested="<<app.photoGround<<" actual tier="<<activePhoto<<"; meadow requested="<<app.photoMeadow<<" actual tier="<<activeMeadow<<"\n";
+    if(gpu)std::cout<<"Shadow maps updated/reused="<<gpu->updatedShadows()-startShadowUpdates<<"/"<<gpu->reusedShadows()-startShadowReuses
+        <<"; static bakes/copies/full draws="<<gpu->bakedStaticShadows()-startStaticBakes<<"/"<<gpu->copiedStaticShadows()-startStaticCopies<<"/"<<gpu->fullStaticShadowDraws()-startStaticFullDraws
+        <<"; submitted static caster vertices="<<gpu->drawnStaticShadowVertices()-startStaticVertices<<"\n";
     std::cout<<"Dense grass requested="<<app.denseGrass<<" active="<<measuredDense
         <<"; path="<<(gpu?gpu->denseGrassPath():"SDL legacy")<<"; peak instances="<<maxGrassInstances
         <<"; peak triangles="<<maxGrassTriangles<<"; peak instance upload bytes="<<maxGrassBytes<<"; peak draws="<<maxGrassDraws
@@ -1211,9 +1221,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],60,3600);
         if(!v){std::cerr<<"--benchmark expects 60..3600 frames\n";return 2;}bench.frames=*v;
     }else if(a=="--benchmark-warmup"&&i+1<argc){
@@ -1288,6 +1298,8 @@ int main(int argc,char** argv){
                     if(!noPhotoLeaves&&!legacyTrees)photoLeaves=aincrad_render::leaf_cards::loadPhoto(path+"tree_small_02.spray");
                 }
                 gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast,lowRanges,highRanges,trees,treeRanges,asset?&*asset:nullptr,meadowAsset?&*meadowAsset:nullptr,app.renderScratch.vegetation.cards,app.renderScratch.vegetation.cardRanges,photoLeaves?&*photoLeaves:nullptr);
+                gpu->staticShadowCache(!noStaticShadowCache);
+                std::cout<<"Static shadow cache: "<<(gpu->staticShadowCacheAvailable()?"GLES3 color + depth copy":"full caster raster fallback")<<"\n";
                 if(gpu->photoLeafAvailable()&&!solidCanopy&&!noLeafCards&&!legacyTrees){
                     const auto porous=makeVegetation(true,true,true);
                     std::vector<aincrad_render::Vertex> photoTrees;
@@ -1377,6 +1389,10 @@ int main(int argc,char** argv){
                     }
                     if(smoke&&!gpu->shadowSmoke())throw std::runtime_error("Directional shadow readback failed");
                     if(smoke)std::cout<<"Directional shadow readback: PASS\n";
+                    if(smoke&&gpu->staticShadowCacheAvailable()){
+                        if(!gpu->staticShadowSmoke())throw std::runtime_error("Static shadow color/depth copy readback failed");
+                        std::cout<<"Static shadow color/depth copy, occlusion, key/resize and reuse readback: PASS\n";
+                    }
                     if(smoke&&!gpu->uiSmoke())throw std::runtime_error("Compact overlay blend readback failed");
                     if(smoke)std::cout<<"Compact overlay blend readback: PASS\n";
                     if(smoke&&!gpu->indexedSmoke())throw std::runtime_error("Indexed mesh readback/version check failed");
@@ -1487,6 +1503,7 @@ int main(int argc,char** argv){
                 std::cout<<"Mesh preparation ms: median="<<meshTimes[meshTimes.size()/2]<<" p95="<<meshTimes[(meshTimes.size()*95-1)/100]<<"\n";
                 if(gpu){
                     std::cout<<"Shadow maps updated="<<gpu->updatedShadows()<<" reused="<<gpu->reusedShadows()<<"\n";
+                    std::cout<<"Static shadow bakes/copies/full draws="<<gpu->bakedStaticShadows()<<"/"<<gpu->copiedStaticShadows()<<"/"<<gpu->fullStaticShadowDraws()<<"; submitted static caster vertices="<<gpu->drawnStaticShadowVertices()<<"\n";
                     std::cout<<"Dynamic vertices="<<gpu->dynamicVertices()<<" indices="<<gpu->dynamicIndices()
                         <<" index uploads="<<gpu->uploadedTopologies()<<" reused="<<gpu->reusedTopologies()<<"\n";
                     std::cout<<"Airy canopy active="<<gpu->airyCanopyActive()<<"\n";
