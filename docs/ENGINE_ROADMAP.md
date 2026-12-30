@@ -107,9 +107,14 @@ static world VBOs, streamed dynamic models, directional/hemisphere lighting,
 distance fog and a scaled color/depth framebuffer with a native-resolution
 batched overlay. Known software GL defaults to the original SDL CPU fallback.
 Both support cached terrain, reusable per-frame buffers and 70/85/100% scene
-scale. Original low-poly geometric models are not final authored art. Next add
-material and texture pipelines, physically motivated shading, shadows, character
-animation, foliage, terrain chunks, LOD, culling and measured resource budgets. Profile frame
+scale. The GL backend now has an original packed procedural surface texture,
+periodic UVs, mipmapping, explicit surface types and roughness, plus simple
+terrain silhouettes, foliage and an original segmental stone arch. High and
+medium use surface detail; medium and low use simplified meshes. The playable
+geometry is still bounded and flat; surrounding hills are visual only. Original
+low-poly geometric models are not final authored art. Next add directional
+shadowing, physically motivated material shading, normal maps, character
+animation, dense foliage, terrain chunks, LOD, culling and measured resource budgets. Profile frame
 work including presentation, median/p95 and CPU/GPU timings at each hardware tier;
 avoid overclaiming from cloud/offscreen runs. Increase detail only after
 establishing actual performance headroom. Keep graphics quality, frame cap,
@@ -139,3 +144,17 @@ discrete/real mobile GPU benchmark, and neither backend meets the 8.33 ms target
 on this machine. Both keyboard and multitouch smoke paths, scaled color/depth
 target, and the two-order depth occlusion readback passed. Do not interpret
 these results as an actual hardware performance gain.
+
+### First material and landscape pass
+
+On the same software-only Mesa offscreen environment, the textured high
+preset's scripted GL run measured median 60.77 ms, p95 99.40 ms including
+completed GPU work and presentation. The mixed 85-to-70% touch run measured
+median 53.99 ms, p95 80.02 ms. Automatic SDL software fallback at 85% measured
+median 21.69 ms, p95 35.44 ms. These are not hardware-GPU results and not evidence
+of a 120 FPS minimum; the fuller scene costs more software rendering time.
+Periodic texture generation and material/depth framebuffer readbacks are tested.
+Horizontal glyph runs replace individual pixel rectangles; same-scene keyboard
+and touch captures were pixel-identical before and after this change.
+Retain the scalable presets and profile material, shadow and geometry passes
+on a physical GPU before increasing budgets further.

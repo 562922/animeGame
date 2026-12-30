@@ -60,8 +60,12 @@ drag MOVE/ORBIT, hold ATK or SPRINT, use R and MENU. Touch overlay appears on
 touch input (or toggle with T). F1/F2/F3 select 70/85/100% render scale; tap
 the title resolution-scale button to cycle. Focus loss clears held controls. Defeat three enemies to
 clear the original first-floor test region. This is a low-poly development test
-with original detailed low-poly high-tier player armor, boar-like enemies, trees,
-stone gate and road edges; lower scale/low geometry tier for reduced workload.
+with original low-poly high-tier player armor, boar-like enemies, layered tree
+canopies, masonry arch, roadside grass, and non-traversable distant landscape.
+The simulation remains the original bounded field, not canon terrain.
+High quality (100%) uses textured material shading and detailed meshes;
+medium (85%) uses the same materials with simpler meshes; low (70%) omits
+texture sampling and uses simpler meshes on the GL path.
 No copyrighted art or music was added.
 
 The current native Linux build was tested using SDL offscreen rendering and
@@ -72,16 +76,22 @@ depth testing, static vertex buffers, dynamic mesh streaming, directional and
 hemisphere lighting, fog, and a depth-backed offscreen target at reduced render
 scale. HUD and touch controls are batched at native resolution. If GL setup is
 unavailable or its driver is known to be a software implementation, the client
-falls back to SDL's CPU projection path. Use `--gpu` to require the GL path
-(including software GL for tests) or `--software` to force SDL software rendering.
-The GPU path is a foundation for richer materials and lighting, not final art;
+falls back to SDL's CPU projection path. Known software GL defaults to the
+medium preset unless a scale was explicitly requested. SDL fallback displays
+mesh colors without material textures. Use `--gpu` to require the GL path
+(including software GL for tests) or `--software` to force SDL software rendering. Use `--scale 70|85|100` to select the initial preset.
+One original generated 256x256 RGBA texture packs periodic grass, gravel,
+stone masonry and bark patterns into separate channels, with mipmapping and
+repeat sampling. Per-face planar UVs, material IDs and roughness enable varied
+surfaces without external art assets. The GPU path is a foundation for richer
+materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target
 (8.33 ms total frame budget), not a verified universal minimum. The settings
 default to a 120 FPS cap with VSync requested, subject to display/backend.
 Use the native executable's `--smoke --profile` or `--touch-smoke --profile`
 for reproducible offscreen test-path metrics, not representative device benchmarks.
 GL smoke tests include a real color/depth framebuffer readback with near/far
-triangles submitted in both orders. For example, on Linux with SDL's offscreen
+triangles submitted in both orders and a material-on/off readback. For example, on Linux with SDL's offscreen
 driver:
 ```sh
 SDL_VIDEODRIVER=offscreen ./build/cardinal/project-aincrad --gpu --smoke --profile --screenshot field.bmp

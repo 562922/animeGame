@@ -20,12 +20,13 @@ Vec3 cross(Vec3 a,Vec3 b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.
 float dot(Vec3 a,Vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 Vec3 norm(Vec3 v){float l=std::sqrt(dot(v,v));return {v.x/l,v.y/l,v.z/l};}
 using Color=SDL_Color;
-struct Triangle{Vec3 a,b,c;Color color;};
+using aincrad_render::Surface;
+struct Triangle{Vec3 a,b,c;Color color;Surface surface{Surface::Flat};};
 struct Projected{std::array<SDL_Vertex,3> v;float depth;};
 struct Camera {
     Vec3 eye,forward,right,up;float w,h;
     Camera(Vec2 p,float yaw,int width,int height):eye{p.x-std::sin(yaw)*8.f,5.0f,p.z-std::cos(yaw)*8.f},w(float(width)),h(float(height)){
-        forward=norm(Vec3{p.x,1.2f,p.z}-eye);right=norm(cross(Vec3{0,1,0},forward));up=cross(forward,right);
+        forward=norm(Vec3{p.x,2.25f,p.z}-eye);right=norm(cross(Vec3{0,1,0},forward));up=cross(forward,right);
     }
     Vec3 local(Vec3 v)const{auto d=v-eye;return{dot(d,right),dot(d,up),dot(d,forward)};}
     SDL_Vertex project(Vec3 v,Color c)const{
@@ -34,18 +35,18 @@ struct Camera {
     }
 };
 Color shade(Color c,float f){return{Uint8(c.r*f),Uint8(c.g*f),Uint8(c.b*f),255};}
-void quad(std::vector<Triangle>& t,Vec3 a,Vec3 b,Vec3 c,Vec3 d,Color color){
-    t.push_back({a,b,c,color});t.push_back({a,c,d,color});
+void quad(std::vector<Triangle>& t,Vec3 a,Vec3 b,Vec3 c,Vec3 d,Color color,Surface surface=Surface::Flat){
+    t.push_back({a,b,c,color,surface});t.push_back({a,c,d,color,surface});
 }
-void box(std::vector<Triangle>& t,float x,float y,float z,float w,float h,float d,Color c){
+void box(std::vector<Triangle>& t,float x,float y,float z,float w,float h,float d,Color c,Surface surface=Surface::Flat){
     float l=x-w/2,r=x+w/2,k=z-d/2,j=z+d/2,b=y,top=y+h;
     Vec3 a{l,b,k},e{r,b,k},f{r,b,j},g{l,b,j},aa{l,top,k},ee{r,top,k},ff{r,top,j},gg{l,top,j};
-    quad(t,a,e,ee,aa,shade(c,.72f));quad(t,e,f,ff,ee,shade(c,.88f));
-    quad(t,f,g,gg,ff,shade(c,.94f));quad(t,g,a,aa,gg,shade(c,.80f));quad(t,aa,ee,ff,gg,c);
+    quad(t,a,e,ee,aa,shade(c,.72f),surface);quad(t,e,f,ff,ee,shade(c,.88f),surface);
+    quad(t,f,g,gg,ff,shade(c,.94f),surface);quad(t,g,a,aa,gg,shade(c,.80f),surface);quad(t,aa,ee,ff,gg,c,surface);
 }
 // Low-poly tapered ring mesh (actual 3D geometry), suitable for official
 // native GPU backends later; geometric assets are original to this project.
-void taper(std::vector<Triangle>& t,float x,float y,float z,float rx,float rz,float height,float topScale,Color c,int sides=6){
+void taper(std::vector<Triangle>& t,float x,float y,float z,float rx,float rz,float height,float topScale,Color c,int sides=6,Surface surface=Surface::Flat){
     constexpr float tau=6.283185307f;
     for(int i=0;i<sides;i++){
         float a=tau*float(i)/float(sides),b=tau*float(i+1)/float(sides);
@@ -53,40 +54,127 @@ void taper(std::vector<Triangle>& t,float x,float y,float z,float rx,float rz,fl
         Vec3 lowB{x+std::cos(b)*rx,y,z+std::sin(b)*rz};
         Vec3 highA{x+std::cos(a)*rx*topScale,y+height,z+std::sin(a)*rz*topScale};
         Vec3 highB{x+std::cos(b)*rx*topScale,y+height,z+std::sin(b)*rz*topScale};
-        quad(t,lowA,lowB,highB,highA,shade(c,.72f+.28f*std::abs(std::sin(a))));
-        t.push_back({{x,y+height,z},highA,highB,c});
+        quad(t,lowA,lowB,highB,highA,shade(c,.72f+.28f*std::abs(std::sin(a))),surface);
+        t.push_back({{x,y+height,z},highA,highB,c,surface});
     }
 }
 double meshMs=0.0;
 // Clip each triangle against the camera near plane; draw sorted opaque faces.
 // Initial debug rasterization uses SDL geometry, not a commercial engine.
+// Visual-only original landscape outside the existing playable square.
+// Flat inside the simulation boundary: rendering never implies new traversable terrain.
+float hill(float x,float z){
+    const float edge=std::max(0.f,std::max(std::abs(x),std::abs(z))-24.f);
+    const float envelope=std::min(1.f,edge/27.f);
+    return envelope*(1.8f+7.f*(.5f+.5f*std::sin(x*.09f+z*.04f))*
+        (.5f+.5f*std::cos(z*.09f-x*.03f)));
+}
+Color variation(Color c,int x,int y,unsigned seed){
+    const float f=.88f+.22f*float(aincrad_render::hash(std::uint32_t(x)*73856093u^
+        std::uint32_t(y)*19349663u^seed)&255u)/255.f;
+    return {Uint8(std::min(255.f,c.r*f)),Uint8(std::min(255.f,c.g*f)),Uint8(std::min(255.f,c.b*f)),255};
+}
+void crown(std::vector<Triangle>& t,float x,float y,float z,float rx,float ry,float rz,Color color,unsigned seed){
+    // Four rings and poles, asymmetric, original broadleaf canopy silhouette.
+    constexpr int n=9;
+    constexpr float pi=3.14159265359f;
+    const auto point=[&](int ring,int sector){
+        const float a=2*pi*float(sector%n)/n,l=-pi*.5f+pi*float(ring)/4;
+        const float jitter=.86f+.23f*float(aincrad_render::hash(seed+unsigned(ring*n+sector%n))&255u)/255.f;
+        return Vec3{x+rx*std::cos(l)*std::cos(a)*jitter,y+ry*std::sin(l),z+rz*std::cos(l)*std::sin(a)*jitter};
+    };
+    for(int k=0;k<4;k++)for(int j=0;j<n;j++){
+        const auto a=point(k,j),b=point(k,j+1),c=point(k+1,j+1),d=point(k+1,j);
+        const auto col=variation(color,j,k,seed);
+        if(k==0)t.push_back({a,c,d,col,Surface::Foliage});
+        else if(k==3)t.push_back({a,b,c,col,Surface::Foliage});
+        else quad(t,a,b,c,d,col,Surface::Foliage);
+    }
+}
+void tree(std::vector<Triangle>& t,float x,float y,float z,float size,unsigned seed,bool detailed){
+    Color bark{99,75,49,255},leaf{75,112,50,255};
+    taper(t,x,y,z,.30f*size,.28f*size,3.4f*size,.49f,bark,8,Surface::Bark);
+    if(detailed){
+        taper(t,x,y,z,.54f*size,.5f*size,.65f*size,.54f,bark,7,Surface::Bark);
+        crown(t,x,y+3.55f*size,z,1.82f*size,1.62f*size,1.64f*size,leaf,seed);
+        crown(t,x-.93f*size,y+3.0f*size,z+.52f*size,1.17f*size,1.1f*size,1.16f*size,{91,130,57,255},seed+211);
+        crown(t,x+.84f*size,y+3.38f*size,z-.61f*size,1.26f*size,1.02f*size,1.24f*size,{68,104,47,255},seed+652);
+    }else taper(t,x,y+2.3f*size,z,1.45f*size,1.35f*size,2.65f*size,.12f,leaf,6,Surface::Foliage);
+}
+void arch(std::vector<Triangle>& world,Color stone){
+    // Segmental stone arch; decorative geometry only, not a canon floor gate.
+    constexpr float pi=3.14159265359f,base=3.8f,inner=4.4f,outer=5.24f,z=23.f,half=.8f;
+    constexpr int segments=13;
+    for(int i=0;i<segments;i++){
+        const float a=pi*i/segments+.009f,b=pi*(i+1)/segments-.009f;
+        const auto p=[&](float r,float angle,float side){return Vec3{r*std::cos(angle),base+r*std::sin(angle),z+side};};
+        const Vec3 ia=p(inner,a,-half),ib=p(inner,b,-half),oa=p(outer,a,-half),ob=p(outer,b,-half);
+        const Vec3 ja=p(inner,a,half),jb=p(inner,b,half),pa=p(outer,a,half),pb=p(outer,b,half);
+        const auto c=variation(stone,i,13,817);
+        quad(world,ia,oa,ob,ib,c,Surface::Masonry);quad(world,ja,jb,pb,pa,c,Surface::Masonry);
+        quad(world,ia,ib,jb,ja,shade(c,.86f),Surface::Masonry);
+        quad(world,oa,pa,pb,ob,shade(c,.93f),Surface::Masonry);
+        quad(world,ia,ja,pa,oa,shade(c,.8f),Surface::Masonry);
+        quad(world,ib,ob,pb,jb,shade(c,.8f),Surface::Masonry);
+    }
+}
 std::vector<Triangle> makeStaticWorld(bool detailed){
-    const Color grass{55,106,82,255},grass2{63,118,89,255},road{148,134,98,255},stone{137,151,170,255};
-    std::vector<Triangle> world;world.reserve(1600);
-    for(int x=-24;x<24;x+=4)for(int z=-24;z<24;z+=4){
-        Color c=(std::abs(x)<4)?road:((x+z)%8?grass:grass2);
-        quad(world,{float(x),0,float(z)},{float(x+4),0,float(z)},{float(x+4),0,float(z+4)},{float(x),0,float(z+4)},c);
+    const Color grass{94,126,65,255},road{160,142,105,255},stone{153,153,142,255};
+    std::vector<Triangle> world;world.reserve(detailed?7000:1000);
+    // Flat ground at the simulation boundary. Center the road and avoid the
+    // old checkerboard; texture repeats seamlessly across adjacent triangles.
+    for(int z=-24;z<24;z+=8){
+        for(int i=0;i<3;i++){
+            constexpr float x[4]={-24,-3.6f,3.6f,24};
+            const auto c=i==1?road:grass;
+            quad(world,{x[i],0,float(z)},{x[i+1],0,float(z)},{x[i+1],0,float(z+8)},{x[i],0,float(z+8)},c,i==1?Surface::Earth:Surface::Grass);
+        }
+    }
+    // Mountain silhouettes extend the view without changing floor geometry,
+    // collision, encounter coordinates or the source-provenance registry.
+    for(int x=-72;x<72;x+=8)for(int z=-72;z<72;z+=8){
+        if(x>=-24&&x<24&&z>=-24&&z<24)continue;
+        auto c=variation({91,113,67,255},x,z,91);
+        quad(world,{float(x),hill(x,z),float(z)},{float(x+8),hill(x+8,z),float(z)},
+            {float(x+8),hill(x+8,z+8),float(z+8)},{float(x),hill(x,z+8),float(z+8)},c,Surface::Grass);
     }
     for(float x:{-6.f,6.f}){
-        box(world,x,0,23,2.4f,6.8f,2.4f,stone);
-        box(world,x,6.8f,23,3.f,.5f,3.f,shade(stone,.75f));
-        if(detailed){for(float dx:{-.95f,.95f})for(float dz:{-.95f,.95f})
-            box(world,x+dx,7.3f,23+dz,.65f,.8f,.65f,stone);}
-        if(detailed){for(int i=1;i<6;i++)box(world,x, float(i),21.77f,2.35f,.055f,.07f,shade(stone,.72f));}
-    }
-    box(world,0,5.1f,23,11.f,1.5f,1.3f,stone);
-    for(int i=0;i<11;i++){
-        float x=(i%2?-1.f:1.f)*(13.f+float(i%3)*2.f),z=float(i*4%36)-18.f;
-        box(world,x,0,z,.5f,2.4f,.5f,{114,85,54,255});
+        box(world,x,0,23,2.9f,.55f,3.1f,shade(stone,.88f),Surface::Masonry);
+        box(world,x,.55f,23,2.4f,7.9f,2.4f,stone,Surface::Masonry);
+        box(world,x,8.45f,23,3.f,.55f,3.f,shade(stone,.86f),Surface::Masonry);
+        if(detailed)for(float dx:{-.96f,.96f})for(float dz:{-.96f,.96f})
+            box(world,x+dx,9.f,23+dz,.65f,.75f,.65f,stone,Surface::Masonry);
         if(detailed){
-            taper(world,x,1.55f,z,1.5f,1.5f,1.7f,.44f,{40,113,62,255});
-            taper(world,x,2.3f,z,1.15f,1.15f,1.7f,.05f,{64,151,76,255});
-        }else box(world,x,1.8f,z,2.3f,1.7f,2.3f,{43,129,70,255});
+            for(float y:{1.15f,3.8f,6.55f})box(world,x,y,23,2.65f,.14f,2.65f,shade(stone,.79f),Surface::Masonry);
+            box(world,x,5.5f,21.74f,.32f,1.3f,.09f,{55,58,51,255},Surface::Masonry);
+        }
+    }
+    arch(world,stone);
+    for(int i=0;i<11;i++){
+        const float x=(i%2?-1.f:1.f)*(13.f+float(i%3)*2.f),z=float(i*4%36)-18.f;
+        tree(world,x,0,z,.88f+float(i%4)*.12f,100u+unsigned(i)*63u,detailed);
+    }
+    for(int i=0;i<18;i++){
+        float angle=float(i)*6.2831853f/18.f;
+        float x=36.f*std::cos(angle),z=36.f*std::sin(angle);
+        tree(world,x,hill(x,z),z,1.15f+float(i%5)*.17f,600u+unsigned(i)*37u,false);
     }
     if(detailed){
-        for(int i=0;i<12;i++){
-            float z=-22.f+4.f*i;
-            for(float x:{-4.15f,4.15f})box(world,x,.02f,z,.34f,.14f,1.6f,{130,143,131,255});
+        for(int i=0;i<16;i++){
+            float z=-22.f+3.f*i;
+            for(float x:{-3.72f,3.72f})box(world,x,.025f,z,.32f,.10f,1.58f,variation({111,117,93,255},i,int(x),277),Surface::Masonry);
+        }
+        for(unsigned i=0;i<150;i++){
+            const auto h=aincrad_render::hash(981+i*152u);
+            const float x=(i%2?-1.f:1.f)*(4.15f+float(h&255u)/255.f*17.f);
+            const float z=-23.5f+47.f*float((h>>8)&255u)/255.f;
+            const float len=.13f+.19f*float((h>>16)&255u)/255.f;
+            const auto c=variation({93,136,57,255},int(i),7,123);
+            for(int n=0;n<3;n++){
+                float a=float(n)*2.094395f+float(h&15u)*.41f;
+                float dx=std::cos(a)*.065f,dz=std::sin(a)*.065f;
+                world.push_back({{x-dx,.004f,z-dz},{x+dx,.004f,z+dz},{x+dz*1.6f,len,z-dx*1.6f},c,Surface::Foliage});
+            }
         }
     }
     return world;
@@ -109,12 +197,12 @@ void makeDynamicWorld(const VerticalSlice& game,std::vector<Triangle>& world,boo
         const Color c=e.maxHp>40?Color{196,90,77,255}:Color{150,85,49,255};
         if(detailed){
             float sz=e.maxHp>40?1.3f:1.f;
-            taper(world,e.position.x,.25f,e.position.z,.58f*sz,.84f*sz,.68f*sz,.72f,c);
-            taper(world,e.position.x,.31f,e.position.z+.72f*sz,.36f*sz,.47f*sz,.52f*sz,.82f,shade(c,.87f));
+            taper(world,e.position.x,.25f,e.position.z,.58f*sz,.84f*sz,.68f*sz,.72f,c,8,Surface::Leather);
+            taper(world,e.position.x,.31f,e.position.z+.72f*sz,.36f*sz,.47f*sz,.52f*sz,.82f,shade(c,.87f),8,Surface::Leather);
             for(float dx:{-.32f,.32f})for(float dz:{-.5f,.46f})
-                box(world,e.position.x+dx*sz,0,e.position.z+dz*sz,.18f*sz,.33f*sz,.24f*sz,shade(c,.66f));
+                box(world,e.position.x+dx*sz,0,e.position.z+dz*sz,.18f*sz,.33f*sz,.24f*sz,shade(c,.66f),Surface::Leather);
             for(float dx:{-.22f,.22f}){
-                taper(world,e.position.x+dx*sz,.78f*sz,e.position.z+.43f*sz,.12f*sz,.19f*sz,.3f*sz,.08f,shade(c,.78f),4);
+                taper(world,e.position.x+dx*sz,.78f*sz,e.position.z+.43f*sz,.12f*sz,.19f*sz,.3f*sz,.08f,shade(c,.78f),4,Surface::Leather);
                 taper(world,e.position.x+dx*sz,.24f*sz,e.position.z+.98f*sz,.065f*sz,.09f*sz,.24f*sz,.1f,{232,219,179,255},4);
             }
         }else{
@@ -124,20 +212,20 @@ void makeDynamicWorld(const VerticalSlice& game,std::vector<Triangle>& world,boo
     }
     const auto p=game.position();const auto c=game.player().life==Life::Alive?Color{64,162,226,255}:Color{121,133,145,255};
     if(detailed){
-        taper(world,p.x,.6f,p.z,.30f,.21f,1.f,1.25f,c);
-        taper(world,p.x,1.6f,p.z,.25f,.24f,.43f,.8f,{237,191,145,255},8);
-        taper(world,p.x,1.96f,p.z,.27f,.25f,.16f,.6f,{44,56,67,255},8);
+        taper(world,p.x,.6f,p.z,.30f,.21f,1.f,1.25f,c,8,Surface::Cloth);
+        taper(world,p.x,1.6f,p.z,.25f,.24f,.43f,.8f,{237,191,145,255},8,Surface::Skin);
+        taper(world,p.x,1.96f,p.z,.27f,.25f,.16f,.6f,{44,56,67,255},8,Surface::Leather);
         for(float side:{-.43f,.43f}){
-            taper(world,p.x+side,1.27f,p.z,.20f,.22f,.25f,.8f,{153,185,210,255},4);
-            box(world,p.x+side,.61f,p.z,.23f,.68f,.24f,shade(c,.8f));
+            taper(world,p.x+side,1.27f,p.z,.20f,.22f,.25f,.8f,{153,185,210,255},6,Surface::Steel);
+            box(world,p.x+side,.61f,p.z,.23f,.68f,.24f,shade(c,.8f),Surface::Cloth);
         }
         box(world,p.x+.46f,.78f,p.z,.35f,.09f,.11f,{182,145,75,255});
     }else{
         box(world,p.x,.5f,p.z,.65f,1.1f,.42f,c);
         box(world,p.x,1.6f,p.z,.49f,.48f,.49f,{237,191,145,255});
     }
-    for(float delta:{-.19f,.19f})box(world,p.x+delta,0,p.z,.26f,.7f,.29f,{35,55,85,255});
-    box(world,p.x+.46f,.55f,p.z,.14f,1.25f,.15f,{204,223,237,255});
+    for(float delta:{-.19f,.19f})box(world,p.x+delta,0,p.z,.26f,.7f,.29f,{35,55,85,255},Surface::Leather);
+    box(world,p.x+.46f,.55f,p.z,.14f,1.25f,.15f,{204,223,237,255},Surface::Steel);
 }
 void toGpuVertices(const std::vector<Triangle>& mesh,std::vector<aincrad_render::Vertex>& vertices){
     vertices.clear();vertices.reserve(mesh.size()*3);
@@ -147,8 +235,15 @@ void toGpuVertices(const std::vector<Triangle>& mesh,std::vector<aincrad_render:
         const float length=std::sqrt(dot(n,n));
         if(length<1e-8f)continue;
         n={n.x/length,n.y/length,n.z/length};
-        for(const auto& p:{t.a,t.b,t.c}) vertices.push_back({p.x,p.y,p.z,n.x,n.y,n.z,
-            t.color.r/255.f,t.color.g/255.f,t.color.b/255.f,t.color.a/255.f});
+        const auto material=aincrad_render::mapping(t.surface);
+        for(const auto& p:{t.a,t.b,t.c}){
+            float u,v;
+            if(std::abs(n.y)>=std::max(std::abs(n.x),std::abs(n.z))){u=p.x;v=p.z;}
+            else if(std::abs(n.x)>=std::abs(n.z)){u=p.z;v=p.y;}
+            else{u=p.x;v=p.y;}
+            vertices.push_back({p.x,p.y,p.z,n.x,n.y,n.z,t.color.r/255.f,t.color.g/255.f,t.color.b/255.f,t.color.a/255.f,
+                u*material.repeats,v*material.repeats,float(t.surface),material.roughness});
+        }
     }
 }
 void renderWorld(SDL_Renderer* r,const VerticalSlice& game,int w,int h,RenderScratch& scratch,bool detailed){
@@ -255,10 +350,18 @@ struct Ui {
     }
 };
 void text(Ui& ui,int x,int y,int scale,std::string const& s,Color col){
+    // Merge horizontal runs of set pixels; fewer UI vertices and SDL calls
+    // without changing any glyph pixels. In the SDL path set color once.
+    if(!ui.gpu)SDL_SetRenderDrawColor(ui.r,col.r,col.g,col.b,col.a);
     for(char ch:s){
         const char* g=glyph(ch);
-        for(int i=0;i<35;i++)if(g[i]=='1')
-            ui.rect({x+(i%5)*scale,y+(i/5)*scale,scale,scale},col);
+        for(int row=0;row<7;row++)for(int i=0;i<5;){
+            if(g[row*5+i]!='1'){++i;continue;}
+            const int start=i;
+            while(i<5&&g[row*5+i]=='1')++i;
+            SDL_Rect r{x+start*scale,y+row*scale,(i-start)*scale,scale};
+            if(ui.gpu)ui.gpu->rect(r,col);else SDL_RenderFillRect(ui.r,&r);
+        }
         x+=6*scale;
     }
 }
@@ -292,6 +395,7 @@ struct App{
     void toggle(){if(selection==0)perm=!perm;else if(selection==2)privatePerm=!privatePerm;}
     void quality(unsigned scale){settings.renderScale=static_cast<std::uint16_t>(scale);settings.quality=scale==100?Quality::High:scale==85?Quality::Medium:Quality::Low;}
     void cycleQuality(){quality(settings.renderScale==100?70:settings.renderScale==70?85:100);}
+    bool detailed()const{return settings.quality==Quality::High||settings.quality==Quality::Ultra;}
     int menuX()const{return std::max(22,width/2-264);}
     int menuY()const{return std::max(18,height/2-170);}
     void menuTap(float nx,float ny){
@@ -389,11 +493,11 @@ struct App{
                 targetW=sw;targetH=sh;
             }
             if(sceneTarget&&SDL_SetRenderTarget(r,sceneTarget)==0){
-                renderWorld(r,*game,sw,sh,renderScratch,settings.quality!=Quality::Low);
+                renderWorld(r,*game,sw,sh,renderScratch,detailed());
                 SDL_SetRenderTarget(r,nullptr);SDL_RenderCopy(r,sceneTarget,nullptr,nullptr);return;
             }
         }
-        renderWorld(r,*game,w,h,renderScratch,settings.quality!=Quality::Low);
+        renderWorld(r,*game,w,h,renderScratch,detailed());
     }
     void drawTouch(Ui& ui,int w,int h){
         const Color fill{10,32,50,102},line{97,212,225,210};
@@ -444,11 +548,11 @@ struct App{
         }else{
             if(gpu){
                 const auto start=std::chrono::steady_clock::now();
-                const bool detailed=settings.quality!=Quality::Low;
-                makeDynamicWorld(*game,renderScratch.dynamic,detailed);
+                const bool rich=detailed();
+                makeDynamicWorld(*game,renderScratch.dynamic,rich);
                 toGpuVertices(renderScratch.dynamic,renderScratch.gpuDynamic);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic,detailed,settings.renderScale);
+                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic,rich,settings.quality!=Quality::Low,settings.renderScale);
             }else drawScene(r,w,h);
             ui.blend(true);
             panel(ui,{14,14,330,109},{9,20,34,225});
@@ -477,13 +581,17 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false;std::string shot;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--screenshot"&&i+1<argc)shot=argv[++i];else{std::cerr<<"Unknown argument\n";return 2;}}
+    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false;std::string shot;unsigned startupScale=0;
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--scale"&&i+1<argc){
+        const std::string scale=argv[++i];
+        if(scale=="70")startupScale=70;else if(scale=="85")startupScale=85;else if(scale=="100")startupScale=100;
+        else{std::cerr<<"--scale must be 70, 85 or 100\n";return 2;}
+    }else if(a=="--screenshot"&&i+1<argc)shot=argv[++i];else{std::cerr<<"Unknown argument\n";return 2;}}
     if(profile&&!smoke){std::cerr<<"--profile requires --smoke\n";return 2;}
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app;
+    App app;if(startupScale)app.quality(startupScale);
     SDL_Window* w=nullptr;
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
@@ -504,10 +612,12 @@ int main(int argc,char** argv){
                 gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high);
                 if(gpu->isSoftware()&&!requireGpu){
                     std::cout<<"Software GL detected; using SDL fallback (override with --gpu)\n";
-                    gpu.reset();forceSoftware=true;
+                    gpu.reset();forceSoftware=true;if(!startupScale)app.quality(85);
                 }else{
                     if(smoke&&!gpu->depthSmoke())throw std::runtime_error("Depth occlusion test failed");
                     if(smoke)std::cout<<"Depth occlusion order test: PASS\n";
+                    if(smoke&&!gpu->materialSmoke())throw std::runtime_error("Material texture readback failed");
+                    if(smoke)std::cout<<"Material texture readback: PASS\n";
                     SDL_GL_SetSwapInterval(smoke?0:1);
                 }
             }catch(const std::exception& error){std::cerr<<"GPU initialization: "<<error.what()<<"\n";gpu.reset();}
