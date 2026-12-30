@@ -112,9 +112,18 @@ periodic UVs, mipmapping, explicit surface types and roughness, plus simple
 terrain silhouettes, foliage and an original segmental stone arch. High and
 medium use surface detail; medium and low use simplified meshes. The playable
 geometry is still bounded and flat; surrounding hills are visual only. Original
-low-poly geometric models are not final authored art. Next add directional
-shadowing, physically motivated material shading, normal maps, character
-animation, dense foliage, terrain chunks, LOD, culling and measured resource budgets. Profile frame
+low-poly geometric models are not final authored art. The directional shadow
+pass uses a fixed test-field light projection, explicit static caster meshes,
+a shared streamed dynamic mesh, portable RGBA8-packed depth and 16-bit depth
+renderbuffer, low/medium/high quality, slope-corrected PCF and edge fade.
+The shadow map is reused only if each dynamic caster stays within one fifth
+of a light-space texel from the last rendered map; static tier changes and
+movement beyond that tolerance invalidate it.
+Decorative distant terrain and grass receive shadows but do not cast them in
+this specific flat-field test. Frustum-aware and large-world shadow design
+remain future work. Next add physically motivated material shading, normal
+maps, character animation, dense foliage, terrain chunks, LOD, culling and
+measured resource budgets. Profile frame
 work including presentation, median/p95 and CPU/GPU timings at each hardware tier;
 avoid overclaiming from cloud/offscreen runs. Increase detail only after
 establishing actual performance headroom. Keep graphics quality, frame cap,
@@ -158,3 +167,18 @@ Horizontal glyph runs replace individual pixel rectangles; same-scene keyboard
 and touch captures were pixel-identical before and after this change.
 Retain the scalable presets and profile material, shadow and geometry passes
 on a physical GPU before increasing budgets further.
+
+### First directional shadow measurements
+
+Linux Mesa llvmpipe offscreen (CPU software GL), 960×600 scripted high preset:
+88.92 ms median / 133.41 ms p95 with shadow maps, versus 56.61 / 82.63 ms
+with `--no-shadows` on the same build. The GLES 2.0 software context's
+85-to-70% touch path measured 49.26 / 86.01 ms; automatic SDL fallback
+22.36 / 33.99 ms. None proves a 120 FPS hardware target. The scripted moving
+encounter updated the map 154 times, reusing zero; the explicit paused-caster
+test exercises reuse and invalidation without claiming a performance gain
+during continuous movement. At the captured scene, over 14,000 world-region
+pixels changed by more than 15 color levels with shadows enabled; the lit
+and shadowed test receivers are verified by actual GL framebuffer readbacks.
+Profile a physical GPU, shader variants and static/dynamic caster budgets
+before increasing shadow quality or world scale.

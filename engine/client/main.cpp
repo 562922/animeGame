@@ -21,7 +21,7 @@ float dot(Vec3 a,Vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 Vec3 norm(Vec3 v){float l=std::sqrt(dot(v,v));return {v.x/l,v.y/l,v.z/l};}
 using Color=SDL_Color;
 using aincrad_render::Surface;
-struct Triangle{Vec3 a,b,c;Color color;Surface surface{Surface::Flat};};
+struct Triangle{Vec3 a,b,c;Color color;Surface surface{Surface::Flat};bool castsShadow{true};};
 struct Projected{std::array<SDL_Vertex,3> v;float depth;};
 struct Camera {
     Vec3 eye,forward,right,up;float w,h;
@@ -35,8 +35,8 @@ struct Camera {
     }
 };
 Color shade(Color c,float f){return{Uint8(c.r*f),Uint8(c.g*f),Uint8(c.b*f),255};}
-void quad(std::vector<Triangle>& t,Vec3 a,Vec3 b,Vec3 c,Vec3 d,Color color,Surface surface=Surface::Flat){
-    t.push_back({a,b,c,color,surface});t.push_back({a,c,d,color,surface});
+void quad(std::vector<Triangle>& t,Vec3 a,Vec3 b,Vec3 c,Vec3 d,Color color,Surface surface=Surface::Flat,bool castsShadow=true){
+    t.push_back({a,b,c,color,surface,castsShadow});t.push_back({a,c,d,color,surface,castsShadow});
 }
 void box(std::vector<Triangle>& t,float x,float y,float z,float w,float h,float d,Color c,Surface surface=Surface::Flat){
     float l=x-w/2,r=x+w/2,k=z-d/2,j=z+d/2,b=y,top=y+h;
@@ -127,7 +127,7 @@ std::vector<Triangle> makeStaticWorld(bool detailed){
         for(int i=0;i<3;i++){
             constexpr float x[4]={-24,-3.6f,3.6f,24};
             const auto c=i==1?road:grass;
-            quad(world,{x[i],0,float(z)},{x[i+1],0,float(z)},{x[i+1],0,float(z+8)},{x[i],0,float(z+8)},c,i==1?Surface::Earth:Surface::Grass);
+            quad(world,{x[i],0,float(z)},{x[i+1],0,float(z)},{x[i+1],0,float(z+8)},{x[i],0,float(z+8)},c,i==1?Surface::Earth:Surface::Grass,false);
         }
     }
     // Mountain silhouettes extend the view without changing floor geometry,
@@ -136,7 +136,7 @@ std::vector<Triangle> makeStaticWorld(bool detailed){
         if(x>=-24&&x<24&&z>=-24&&z<24)continue;
         auto c=variation({91,113,67,255},x,z,91);
         quad(world,{float(x),hill(x,z),float(z)},{float(x+8),hill(x+8,z),float(z)},
-            {float(x+8),hill(x+8,z+8),float(z+8)},{float(x),hill(x,z+8),float(z+8)},c,Surface::Grass);
+            {float(x+8),hill(x+8,z+8),float(z+8)},{float(x),hill(x,z+8),float(z+8)},c,Surface::Grass,false);
     }
     for(float x:{-6.f,6.f}){
         box(world,x,0,23,2.9f,.55f,3.1f,shade(stone,.88f),Surface::Masonry);
@@ -173,7 +173,7 @@ std::vector<Triangle> makeStaticWorld(bool detailed){
             for(int n=0;n<3;n++){
                 float a=float(n)*2.094395f+float(h&15u)*.41f;
                 float dx=std::cos(a)*.065f,dz=std::sin(a)*.065f;
-                world.push_back({{x-dx,.004f,z-dz},{x+dx,.004f,z+dz},{x+dz*1.6f,len,z-dx*1.6f},c,Surface::Foliage});
+                world.push_back({{x-dx,.004f,z-dz},{x+dx,.004f,z+dz},{x+dz*1.6f,len,z-dx*1.6f},c,Surface::Foliage,false});
             }
         }
     }
@@ -227,9 +227,10 @@ void makeDynamicWorld(const VerticalSlice& game,std::vector<Triangle>& world,boo
     for(float delta:{-.19f,.19f})box(world,p.x+delta,0,p.z,.26f,.7f,.29f,{35,55,85,255},Surface::Leather);
     box(world,p.x+.46f,.55f,p.z,.14f,1.25f,.15f,{204,223,237,255},Surface::Steel);
 }
-void toGpuVertices(const std::vector<Triangle>& mesh,std::vector<aincrad_render::Vertex>& vertices){
+void toGpuVertices(const std::vector<Triangle>& mesh,std::vector<aincrad_render::Vertex>& vertices,bool castersOnly=false){
     vertices.clear();vertices.reserve(mesh.size()*3);
     for(const auto& t:mesh){
+        if(castersOnly&&!t.castsShadow)continue;
         // Authored faces wind inward; flip to outward-facing normals.
         auto n=cross(t.c-t.a,t.b-t.a);
         const float length=std::sqrt(dot(n,n));
@@ -369,7 +370,7 @@ void panel(Ui& ui,SDL_Rect rect,Color c){ui.rect(rect,c);}
 struct App{
     RenderScratch renderScratch;
     std::optional<VerticalSlice> game;
-    bool running=true,perm=false,privatePerm=false,touchVisible=false;
+    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true;
     bool mouseAttack=false,mouseOrbit=false;
     float mouseTurn{};
     int selection=0,width=960,height=600;
@@ -408,7 +409,7 @@ struct App{
             }
         }
         if(y>=my+222&&y<my+257)toggle();
-        if(y>=my+305&&y<my+333)cycleQuality();
+        if(y>=my+305&&y<my+333){if(x<mx+250)cycleQuality();else shadows=!shadows;}
     }
     void event(SDL_Event e){
         if(e.type==SDL_QUIT){running=false;return;}
@@ -464,6 +465,7 @@ struct App{
         if(k==SDL_SCANCODE_F1)quality(70);
         if(k==SDL_SCANCODE_F2)quality(85);
         if(k==SDL_SCANCODE_F3)quality(100);
+        if(k==SDL_SCANCODE_F4)shadows=!shadows;
         if(!game){
             if(k==SDL_SCANCODE_UP)selection=(selection+2)%3;
             if(k==SDL_SCANCODE_DOWN)selection=(selection+1)%3;
@@ -544,7 +546,9 @@ struct App{
             text(ui,x,y+260,1,"TAP SELECTED SOLO TO PLAY / ARROWS ENTER P / GAMEPAD",dim);
             text(ui,x,y+283,1,"ONLINE TRANSPORT IS NOT IMPLEMENTED",dim);
             panel(ui,{x,y+305,250,29},{39,86,108,255});
-            text(ui,x+8,y+312,1,"RESOLUTION SCALE "+std::to_string(settings.renderScale)+" PERCENT - TAP TO CHANGE",white);
+            text(ui,x+8,y+312,1,"RESOLUTION "+std::to_string(settings.renderScale)+" PCT - TAP TO CHANGE",white);
+            panel(ui,{x+260,y+305,180,29},{39,86,108,255});
+            text(ui,x+268,y+312,1,gpu?(gpu->supportsShadows()?(shadows?"SHADOWS ON - F4":"SHADOWS OFF - F4"):"SHADOWS UNAVAILABLE"):"SHADOWS - GPU ONLY",white);
         }else{
             if(gpu){
                 const auto start=std::chrono::steady_clock::now();
@@ -552,7 +556,7 @@ struct App{
                 makeDynamicWorld(*game,renderScratch.dynamic,rich);
                 toGpuVertices(renderScratch.dynamic,renderScratch.gpuDynamic);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic,rich,settings.quality!=Quality::Low,settings.renderScale);
+                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic,rich,settings.quality!=Quality::Low,settings.renderScale,shadows);
             }else drawScene(r,w,h);
             ui.blend(true);
             panel(ui,{14,14,330,109},{9,20,34,225});
@@ -566,7 +570,7 @@ struct App{
             else{
                 panel(ui,{14,h-66,w-28,52},{9,20,34,225});
                 text(ui,25,h-55,2,"WASD MOVE  ARROWS ORBIT  SPACE ATTACK",white);
-                text(ui,25,h-32,1,"MOUSE ATTACK/ORBIT  SHIFT R ESC  T TOUCH  F1-F3 SCALE",dim);
+                text(ui,25,h-32,1,"MOUSE ATTACK/ORBIT  SHIFT R ESC  T TOUCH  F1-F3 SCALE  F4 SHADOWS",dim);
             }
             if(game->player().life!=Life::Alive||game->finished()){
                 panel(ui,{w/2-180,h/2-38,360,76},{9,20,34,235});
@@ -581,8 +585,8 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false;std::string shot;unsigned startupScale=0;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--scale"&&i+1<argc){
+    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false;std::string shot;unsigned startupScale=0;
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--scale"&&i+1<argc){
         const std::string scale=argv[++i];
         if(scale=="70")startupScale=70;else if(scale=="85")startupScale=85;else if(scale=="100")startupScale=100;
         else{std::cerr<<"--scale must be 70, 85 or 100\n";return 2;}
@@ -591,7 +595,7 @@ int main(int argc,char** argv){
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app;if(startupScale)app.quality(startupScale);
+    App app;app.shadows=!noShadows;if(startupScale)app.quality(startupScale);
     SDL_Window* w=nullptr;
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
@@ -607,9 +611,10 @@ int main(int argc,char** argv){
         if(w)context=SDL_GL_CreateContext(w);
         if(context){
             try{
-                std::vector<aincrad_render::Vertex> low,high;
+                std::vector<aincrad_render::Vertex> low,high,lowCast,highCast;
                 toGpuVertices(app.renderScratch.lowTerrain,low);toGpuVertices(app.renderScratch.highTerrain,high);
-                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high);
+                toGpuVertices(app.renderScratch.lowTerrain,lowCast,true);toGpuVertices(app.renderScratch.highTerrain,highCast,true);
+                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast);
                 if(gpu->isSoftware()&&!requireGpu){
                     std::cout<<"Software GL detected; using SDL fallback (override with --gpu)\n";
                     gpu.reset();forceSoftware=true;if(!startupScale)app.quality(85);
@@ -618,6 +623,8 @@ int main(int argc,char** argv){
                     if(smoke)std::cout<<"Depth occlusion order test: PASS\n";
                     if(smoke&&!gpu->materialSmoke())throw std::runtime_error("Material texture readback failed");
                     if(smoke)std::cout<<"Material texture readback: PASS\n";
+                    if(smoke&&!gpu->shadowSmoke())throw std::runtime_error("Directional shadow readback failed");
+                    if(smoke)std::cout<<"Directional shadow readback: PASS\n";
                     SDL_GL_SetSwapInterval(smoke?0:1);
                 }
             }catch(const std::exception& error){std::cerr<<"GPU initialization: "<<error.what()<<"\n";gpu.reset();}
@@ -646,16 +653,22 @@ int main(int argc,char** argv){
         SDL_DestroyWindow(w);SDL_Quit();
     };
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
-    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty();
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true;
     while(app.running){
         if(touchSmoke){
+            if(frame==0)pushFinger(SDL_FINGERDOWN,4,.58f,.75f);
+            if(frame==1){pushFinger(SDL_FINGERUP,4,.58f,.75f);pushFinger(SDL_FINGERDOWN,5,.58f,.75f);}
+            if(frame==2)pushFinger(SDL_FINGERUP,5,.58f,.75f);
             if(frame==2)pushFinger(SDL_FINGERDOWN,1,.40f,.38f);
             if(frame==3)pushFinger(SDL_FINGERUP,1,.40f,.38f);
             if(frame==4){pushFinger(SDL_FINGERDOWN,2,.19f,.78f);pushFinger(SDL_FINGERMOTION,2,.19f,.60f);}
             if(frame==64){pushFinger(SDL_FINGERUP,2,.19f,.60f);pushFinger(SDL_FINGERDOWN,3,.90f,.80f);app.quality(70);}
         }
         else if(smoke){if(frame==0){for(auto key:{SDL_SCANCODE_DOWN,SDL_SCANCODE_DOWN,SDL_SCANCODE_P,SDL_SCANCODE_RETURN,SDL_SCANCODE_UP,SDL_SCANCODE_UP}){pushKey(key,true);pushKey(key,false);}}if(frame==2)pushKey(SDL_SCANCODE_RETURN,true);if(frame==3)pushKey(SDL_SCANCODE_RETURN,false);if(frame==4)pushKey(SDL_SCANCODE_W,true);if(frame==64){pushKey(SDL_SCANCODE_W,false);pushKey(SDL_SCANCODE_SPACE,true);}}
+        if(smoke&&!touchSmoke&&(frame==0||frame==1)){pushKey(SDL_SCANCODE_F4,true);pushKey(SDL_SCANCODE_F4,false);}
         SDL_Event event;while(SDL_PollEvent(&event))app.event(event);
+        if(smoke&&frame==0)shadowToggleTest=app.shadows==noShadows;
+        if(smoke&&frame==1)shadowToggleTest=shadowToggleTest&&(app.shadows==!noShadows);
         auto now=std::chrono::steady_clock::now();auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(now-old).count();old=now;
         const auto ticks=smoke?1:clock.advance(std::uint64_t(std::max<std::int64_t>(0,elapsed)));
         for(unsigned i=0;i<ticks;i++)app.step(1.f/60.f);
@@ -665,6 +678,10 @@ int main(int argc,char** argv){
         if(gpu)gpu->begin(width,height);
         app.draw(r,gpu.get(),width,height);
         if(gpu)gpu->flush();
+        if(smoke&&gpu&&app.game&&(frame==63||frame==65)){
+            const int expected=app.shadows&&app.settings.renderScale>70?(app.settings.renderScale==100?2:1):0;
+            shadowTierTest=shadowTierTest&&gpu->activeShadowQuality()==expected;
+        }
         if(profile&&app.game&&frame>=10){renderMs.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-drawStart).count());meshTimes.push_back(meshMs);}
         if(!shot.empty()&&(smoke?frame==65:frame==0)){
             if(gpu)saved=gpu->screenshot(shot);else{
@@ -676,13 +693,14 @@ int main(int argc,char** argv){
         if(profile&&app.game&&frame>=10)frameTimes.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-now).count());
         if(smoke&&frame==0&&app.game){std::cerr<<"Offline menu launched a network session unexpectedly\n";cleanup();return 1;}
         if(smoke&&frame>=155) {
-            bool ok=(touchSmoke?(app.touchVisible&&app.settings.renderScale==70&&(gpu?gpu->didScale():app.sceneTarget!=nullptr)):app.privatePerm)&&!app.perm&&app.selection==0&&app.game&&app.game->position().z>4.f&&app.game->position().z<4.4f&&saved&&app.game->defeats()>0&&(!gpu||gpu->check());
+            bool ok=shadowToggleTest&&shadowTierTest&&(touchSmoke?(app.touchVisible&&app.settings.renderScale==70&&(gpu?gpu->didScale():app.sceneTarget!=nullptr)):app.privatePerm)&&!app.perm&&app.selection==0&&app.game&&app.game->position().z>4.f&&app.game->position().z<4.4f&&saved&&app.game->defeats()>0&&(!gpu||gpu->check());
             if(profile&&!renderMs.empty()){
                 std::sort(renderMs.begin(),renderMs.end());
                 std::sort(meshTimes.begin(),meshTimes.end());
                 std::sort(frameTimes.begin(),frameTimes.end());
                 std::cout<<"Frame work incl present, excl cap delay, ms: median="<<frameTimes[frameTimes.size()/2]<<" p95="<<frameTimes[(frameTimes.size()*95-1)/100]<<" (120 FPS budget 8.33 ms)\n";
                 std::cout<<"Mesh preparation ms: median="<<meshTimes[meshTimes.size()/2]<<" p95="<<meshTimes[(meshTimes.size()*95-1)/100]<<"\n";
+                if(gpu)std::cout<<"Shadow maps updated="<<gpu->updatedShadows()<<" reused="<<gpu->reusedShadows()<<"\n";
                 std::cout<<"CPU draw submission ms: n="<<renderMs.size()<<" median="<<renderMs[renderMs.size()/2]<<" p95="<<renderMs[(renderMs.size()*95-1)/100]<<"\n";
             }
             std::cout<<(ok?"SDL title -> solo selection -> third-person movement/render/combat: PASS":"SDL smoke test failed")<<"\n";

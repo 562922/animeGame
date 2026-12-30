@@ -58,14 +58,18 @@ trigger attack, left shoulder sprint, Y respawn, B back; D-pad/A/X select,
 start and toggle on the title screen. Touch: tap the selected Solo tile to play,
 drag MOVE/ORBIT, hold ATK or SPRINT, use R and MENU. Touch overlay appears on
 touch input (or toggle with T). F1/F2/F3 select 70/85/100% render scale; tap
-the title resolution-scale button to cycle. Focus loss clears held controls. Defeat three enemies to
+the title resolution-scale button to cycle. F4 or the title shadow button
+toggles directional shadows in the GL renderer. Focus loss clears held controls.
+Defeat three enemies to
 clear the original first-floor test region. This is a low-poly development test
 with original low-poly high-tier player armor, boar-like enemies, layered tree
 canopies, masonry arch, roadside grass, and non-traversable distant landscape.
 The simulation remains the original bounded field, not canon terrain.
-High quality (100%) uses textured material shading and detailed meshes;
-medium (85%) uses the same materials with simpler meshes; low (70%) omits
-texture sampling and uses simpler meshes on the GL path.
+High quality (100%) uses textured materials, detailed meshes and four-tap
+filtered 1024×1024 directional shadows. Medium (85%) uses the same materials,
+simpler meshes and a 512×512 single-sample shadow map. Low (70%) omits material
+texture sampling and shadows and uses simpler meshes on the GL path. Shadow
+visibility can be disabled at any preset, with F4 or `--no-shadows`.
 No copyrighted art or music was added.
 
 The current native Linux build was tested using SDL offscreen rendering and
@@ -91,8 +95,9 @@ default to a 120 FPS cap with VSync requested, subject to display/backend.
 Use the native executable's `--smoke --profile` or `--touch-smoke --profile`
 for reproducible offscreen test-path metrics, not representative device benchmarks.
 GL smoke tests include a real color/depth framebuffer readback with near/far
-triangles submitted in both orders and a material-on/off readback. For example, on Linux with SDL's offscreen
-driver:
+triangles submitted in both orders, a material-on/off readback and lit versus
+shadowed receiver samples for both shadow quality levels, plus actual cache
+reuse and invalidation. For example, on Linux with SDL's offscreen driver:
 ```sh
 SDL_VIDEODRIVER=offscreen ./build/cardinal/project-aincrad --gpu --smoke --profile --screenshot field.bmp
 SDL_VIDEODRIVER=offscreen ./build/cardinal/project-aincrad --gpu --touch-smoke --profile
