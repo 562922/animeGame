@@ -2,6 +2,7 @@
 #include <SDL.h>
 #include "material.hpp"
 #include "mesh.hpp"
+#include "visibility.hpp"
 #include "shaders.hpp"
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
 #define SDL_USE_BUILTIN_OPENGL_DEFINITIONS
@@ -61,6 +62,8 @@ class Gpu {
     int shadowSize{},activeShadow{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
+    std::vector<SpatialRange> spatialRanges[2];std::vector<DrawSpan> visible;
+    std::size_t submittedStatic{},totalStatic{},drawsStatic{},submittedActors{},drawsActors{};
     GLint eye{},right{},up{},forward{},projection{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{};
     GLint skyRight{},skyUp{},skyForward{},skyProjection{};
     unsigned activeAttributes{};
@@ -237,7 +240,10 @@ public:
         shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=0;shadowSize=0;cacheValid=false;
     }
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
-              const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast){
+              const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
+              const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges){
+        if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
+        spatialRanges[0]=lowRanges;spatialRanges[1]=highRanges;visible.reserve(std::max(lowRanges.size(),highRanges.size()));
         gl.load();
         GLint currentFramebuffer{};gl.GetIntegerv(GL_FRAMEBUFFER_BINDING,&currentFramebuffer);
         defaultFramebuffer=GLuint(currentFramebuffer);
@@ -288,7 +294,7 @@ public:
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={}){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={}){
         const unsigned i=detailed?1:0;
         upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
         frameVertices=dynamic.size();frameIndices=indices.size();
@@ -323,8 +329,25 @@ public:
         gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);fullscreen(skyProgram);
         gl.UseProgram(program);gl.Enable(GL_DEPTH_TEST);gl.DepthFunc(GL_LEQUAL);
         gl.Uniform1i(detail,textured?1:0);
-        bind(staticMeshes[i]);gl.DrawArrays(GL_TRIANGLES,0,staticCounts[i]);
-        bind(stream);drawDynamic(dynamic.size(),indices);
+        const Frustum frustum(cam,screenW,screenH);visibleSpans(spatialRanges[i],frustum,visible,culling);
+        totalStatic=std::size_t(staticCounts[i]);submittedStatic=0;drawsStatic=visible.size();
+        bind(staticMeshes[i]);
+        for(const auto& span:visible){
+            gl.DrawArrays(GL_TRIANGLES,GLint(span.first),GLsizei(span.count));submittedStatic+=span.count;
+        }
+        bind(stream);
+        submittedActors=0;drawsActors=0;
+        if(!indices.empty()&&!actorRanges.empty()&&completeRanges(actorRanges,indices.size())){
+            // Only the camera scene is culled. The light pass above submitted
+            // every actor, including off-camera casters.
+            visibleSpans(actorRanges,frustum,visible,culling);
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+            for(const auto& span:visible){
+                gl.DrawElements(GL_TRIANGLES,GLsizei(span.count),GL_UNSIGNED_SHORT,
+                    reinterpret_cast<const void*>(span.first*sizeof(Index)));
+                submittedActors+=span.count;++drawsActors;
+            }
+        }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=1;}
         gl.Disable(GL_DEPTH_TEST);
         if(scaleApplied){
             gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
@@ -341,6 +364,11 @@ public:
     unsigned reusedTopologies()const{return indexReuses;}
     std::size_t dynamicVertices()const{return frameVertices;}
     std::size_t dynamicIndices()const{return frameIndices;}
+    std::size_t staticSubmitted()const{return submittedStatic;}
+    std::size_t staticTotal()const{return totalStatic;}
+    std::size_t staticDraws()const{return drawsStatic;}
+    std::size_t actorSubmitted()const{return submittedActors;}
+    std::size_t actorDraws()const{return drawsActors;}
     // A real framebuffer readback: farther green triangle is submitted after
     // nearer red, then in reverse order. The same nearer pixel must win.
     bool depthSmoke(){

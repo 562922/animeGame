@@ -227,8 +227,14 @@ physical-GPU results or a verified 120 FPS minimum. Dynamic actor geometry now e
 16-bit indices directly, with topology-upload caching and index-aware shadow
 cache invalidation. This avoids CPU triangle expansion for GL while retaining
 the same SDL fallback and appearance. Larger future scenes must shard
-batches before exceeding the GLES2 index bound. Next add visibility/LOD
-culling, then assess more detailed materials and assets.
+batches before exceeding the GLES2 index bound. Static terrain is now grouped
+into 16 m spatial cells with triangle-extent AABBs, and actors carry individual
+bounds and contiguous ranges; camera clipping skips wholly outside ranges and
+merges contiguous accepted ranges into fewer draws. The six-plane test matches
+the native camera clip volume, with a conservative numerical margin. The
+shadow pass deliberately uses all casters, not camera visibility. The same
+spatial ranges drive the CPU fallback. Next add distance/LOD selection and
+look at more detailed physically motivated materials and authored assets.
 
 ### Direct indexed actor geometry
 
@@ -250,3 +256,24 @@ improvement; the vertex and topology bandwidth savings are deterministic.
 No-shadows 49.90 / 73.44 ms; mixed 85-to-70% GLES2 touch 50.88 / 88.33 ms;
 auto SDL fallback 18.12 / 29.03 ms. This remains a development-machine,
 software-only benchmark, not a physical-GPU 120 FPS result.
+
+### Conservative spatial visibility pass
+
+The 16 m cell ranges are built once from complete triangle extents; actors
+recompute bounds from their presented geometry. No camera-visibility filter
+is applied to the light pass. A/B captures with culling on/off were exactly
+pixel-identical for the straight and rotated GL camera and SDL software
+camera; grouped GL scene also matches the previous ungrouped capture.
+In the high preset straight view the final static vertex submission dropped
+from 14,373 to 10,089 (about 30%); rotated view from 14,373 to 10,128, with
+actor indices reduced from 11,400 to 8,232. On low-tier touch the static
+submission was 3,228 of 6,138. In the current tiny scene culling can increase
+draw-call count (10 versus one for the straight view), so larger-world
+batch size, LOD and multi-draw strategies need real profiling.
+
+Paired Linux Mesa llvmpipe, 960×600 software-only: straight GPU median/p95
+83.37 / 125.91 ms without culling, 82.36 / 118.12 ms with culling; orbit
+92.08 / 139.91 ms without, 83.72 / 119.15 ms with. Explicit SDL fallback
+at 85% 23.93 / 37.47 ms without, 21.08 / 31.24 ms with. Mixed GLES2 touch
+46.28 / 83.35 ms. These are not physical-GPU or 120 FPS results, and the
+tiny scene is not a floor-scale stress test.

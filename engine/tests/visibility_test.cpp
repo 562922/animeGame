@@ -1,0 +1,38 @@
+#include "../client/visibility.hpp"
+#include <cassert>
+#include <iostream>
+using namespace aincrad_render;
+struct Camera{CullPoint eye,right,up,forward;};
+Bounds box(float x,float y,float z,float r=.1f){
+    Bounds b;b.include({x-r,y-r,z-r});b.include({x+r,y+r,z+r});return b;
+}
+int main(){
+    const Camera cam{{0,0,0},{1,0,0},{0,1,0},{0,0,1}};
+    Frustum f(cam,960,600);
+    assert(f.visible(box(0,0,5)));
+    assert(!f.visible(box(0,0,-5)));
+    assert(!f.visible(box(0,0,190)));
+    assert(!f.visible(box(20,0,10)));
+    assert(!f.visible(box(-20,0,10)));
+    assert(!f.visible(box(0,10,10)));
+    assert(!f.visible(box(0,-10,10)));
+    assert(f.visible(box(0,0,.42f,.2f)));
+    assert(f.visible(box(10.f/(1.72f*600.f/960.f),0,10,.1f)));
+    // A large object straddling the view is not culled by its center.
+    assert(f.visible(box(20,0,10,16)));
+    assert(f.visible(Bounds{})); // fail open for missing extent
+    const Camera turned{{0,0,0},{0,0,-1},{0,1,0},{1,0,0}};
+    Frustum rotated(turned,960,600);
+    assert(rotated.visible(box(10,0,0)));assert(!rotated.visible(box(0,0,10)));
+    const Camera moved{{11,2,4},{1,0,0},{0,1,0},{0,0,1}};
+    Frustum translated(moved,600,960);
+    assert(translated.visible(box(11,2,14)));assert(!translated.visible(box(0,2,14)));
+    const std::vector<SpatialRange> ranges{{0,3,box(0,0,5)},{3,3,box(0,0,6)},{6,3,box(0,0,-6)},{9,3,box(0,0,8)}};
+    assert(completeRanges(ranges,12)&&!completeRanges(ranges,13));
+    auto invalid=ranges;invalid[1].first=4;assert(!completeRanges(invalid,12));
+    std::vector<DrawSpan> spans;
+    visibleSpans(ranges,f,spans,true);
+    assert(spans.size()==2&&spans[0].first==0&&spans[0].count==6&&spans[1].first==9&&spans[1].count==3);
+    visibleSpans(ranges,f,spans,false);assert(spans.size()==1&&spans[0].count==12);
+    std::cout<<"Conservative frustum and contiguous draw-range tests passed\n";
+}

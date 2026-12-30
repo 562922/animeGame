@@ -69,8 +69,12 @@ walking, facing and sword-swing animation from movement and actual combat
 results, without changing movement, range or damage. Model normals and
 object-space UVs are generated from reusable indexed primitive samples.
 On GL, each pose emits shared vertices and 16-bit triangle indices directly;
-the topology buffer is reused until the index sequence changes. SDL software
-fallback retains the equivalent triangle path.
+the topology buffer is reused until the index sequence changes. Static scene
+geometry is organized into conservative spatial bounds, and camera draws omit
+entire off-frustum groups and actors. Shadow passes still submit every caster,
+including off-camera ones. SDL software fallback retains the equivalent
+triangle path and camera visibility test. Use `--no-culling` for a diagnostic
+comparison and `--orbit-smoke` to test camera movement and capture a rotated view.
 The simulation remains the original bounded field, not canon terrain.
 High quality (100%) uses textured materials, detailed meshes and four-tap
 filtered 1024×1024 directional shadows. Medium (85%) uses the same materials,

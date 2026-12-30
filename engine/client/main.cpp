@@ -1,6 +1,9 @@
 #include <SDL.h>
 #include "gpu.hpp"
 #include "pose.hpp"
+#include "visibility.hpp"
+#include <map>
+#include <type_traits>
 #include <memory>
 #include "cardinal/vertical_slice.hpp"
 #include "cardinal/input.hpp"
@@ -183,16 +186,40 @@ std::vector<Triangle> makeStaticWorld(bool detailed){
     }
     return world;
 }
+struct SpatialWorld{
+    std::vector<Triangle> triangles;
+    std::vector<aincrad_render::SpatialRange> ranges;
+};
+SpatialWorld spatialWorld(std::vector<Triangle> source){
+    // Assign by centroid; expand bounds to the full triangle, including
+    // triangles crossing cell boundaries. Stable order within each cell.
+    constexpr float cell=16.f;
+    std::map<std::pair<int,int>,std::vector<Triangle>> cells;
+    for(const auto& t:source){
+        const auto center=(t.a+t.b+t.c)*(1.f/3.f);
+        cells[{int(std::floor(center.x/cell)),int(std::floor(center.z/cell))}].push_back(t);
+    }
+    SpatialWorld result;result.triangles.reserve(source.size());result.ranges.reserve(cells.size());
+    for(const auto& pair:cells){
+        const auto& triangles=pair.second;
+        aincrad_render::SpatialRange range{result.triangles.size(),triangles.size(),{}};
+        for(const auto& t:triangles)for(const auto& p:{t.a,t.b,t.c})range.bounds.include(aincrad_render::cullPoint(p));
+        result.triangles.insert(result.triangles.end(),triangles.begin(),triangles.end());result.ranges.push_back(range);
+    }
+    return result;
+}
 struct RenderScratch {
-    const std::vector<Triangle> lowTerrain=makeStaticWorld(false),highTerrain=makeStaticWorld(true);
+    const SpatialWorld lowTerrain=spatialWorld(makeStaticWorld(false)),highTerrain=spatialWorld(makeStaticWorld(true));
+    std::vector<aincrad_render::DrawSpan> visible;
+    std::vector<aincrad_render::SpatialRange> actorRanges;
     std::vector<Triangle> dynamic;
     std::vector<Projected> projected;
     std::vector<SDL_Vertex> vertices;
     aincrad_render::IndexedMesh gpuDynamic;
     RenderScratch(){
         dynamic.reserve(5000);gpuDynamic.vertices.reserve(5000);gpuDynamic.indices.reserve(16000);
-        projected.reserve((highTerrain.size()+5000)*2);
-        vertices.reserve((highTerrain.size()+5000)*6);
+        projected.reserve((highTerrain.triangles.size()+5000)*2);
+        vertices.reserve((highTerrain.triangles.size()+5000)*6);
     }
 };
 // A small original model library. Unit sphere samples are cached, and
@@ -417,10 +444,27 @@ void boarModel(Mesh& mesh,const EnemyState& enemy,const aincrad_render::ActorPos
     }
 }
 template<class Mesh>
-void makeDynamicWorld(const VerticalSlice& game,const aincrad_render::ScenePose& pose,Mesh& world,bool detailed){
-    world.clear();
-    for(unsigned i=0;i<game.enemies().size();i++)if(game.enemies()[i].hp)boarModel(world,game.enemies()[i],pose.enemies[i],detailed);
-    playerModel(world,game,pose.player,detailed);
+void makeDynamicWorld(const VerticalSlice& game,const aincrad_render::ScenePose& pose,Mesh& world,bool detailed,
+                      std::vector<aincrad_render::SpatialRange>& ranges){
+    world.clear();ranges.clear();
+    const auto actor=[&](auto build){
+        if constexpr(std::is_same_v<Mesh,aincrad_render::IndexedMesh>){
+            const std::size_t first=world.indices.size(),vertexStart=world.vertices.size();
+            build();
+            aincrad_render::SpatialRange range{first,world.indices.size()-first,{}};
+            for(std::size_t i=vertexStart;i<world.vertices.size();i++)range.bounds.include(aincrad_render::cullPoint(world.vertices[i]));
+            if(range.count)ranges.push_back(range);
+        }else{
+            const std::size_t first=world.size();build();
+            aincrad_render::SpatialRange range{first,world.size()-first,{}};
+            for(std::size_t i=first;i<world.size();i++)for(const auto& p:{world[i].a,world[i].b,world[i].c})
+                range.bounds.include(aincrad_render::cullPoint(p));
+            if(range.count)ranges.push_back(range);
+        }
+    };
+    for(unsigned i=0;i<game.enemies().size();i++)if(game.enemies()[i].hp)
+        actor([&](){boarModel(world,game.enemies()[i],pose.enemies[i],detailed);});
+    actor([&](){playerModel(world,game,pose.player,detailed);});
 }
 bool validModelMesh(const std::vector<Triangle>& mesh){
     if(mesh.empty()||mesh.size()>6500)return false;
@@ -448,13 +492,22 @@ void toGpuVertices(const std::vector<Triangle>& mesh,std::vector<aincrad_render:
     vertices.clear();vertices.reserve(mesh.size()*3);
     for(const auto& t:mesh)if(!castersOnly||t.castsShadow)appendGpuTriangle(t,vertices);
 }
-void renderWorld(SDL_Renderer* r,const VerticalSlice& game,const aincrad_render::ScenePose& pose,int w,int h,RenderScratch& scratch,bool detailed){
+void toGpuSpatial(const SpatialWorld& world,std::vector<aincrad_render::Vertex>& vertices,std::vector<aincrad_render::SpatialRange>& ranges){
+    vertices.clear();vertices.reserve(world.triangles.size()*3);ranges.clear();ranges.reserve(world.ranges.size());
+    for(const auto& r:world.ranges){
+        aincrad_render::SpatialRange out{vertices.size(),0,r.bounds};
+        for(std::size_t i=r.first;i<r.first+r.count;i++)appendGpuTriangle(world.triangles[i],vertices);
+        out.count=vertices.size()-out.first;
+        if(out.count)ranges.push_back(out);
+    }
+}
+void renderWorld(SDL_Renderer* r,const VerticalSlice& game,const aincrad_render::ScenePose& pose,int w,int h,RenderScratch& scratch,bool detailed,bool culling){
     const auto meshStart=std::chrono::steady_clock::now();
-    auto& world=scratch.dynamic;makeDynamicWorld(game,pose,world,detailed);
+    auto& world=scratch.dynamic;makeDynamicWorld(game,pose,world,detailed,scratch.actorRanges);
     Camera cam(game.position(),game.yaw(),w,h);
     auto& tris=scratch.projected;tris.clear();
-    const auto projectMesh=[&](const std::vector<Triangle>& mesh){
-    for(const auto& t:mesh){
+    const auto projectMesh=[&](const std::vector<Triangle>& mesh,std::size_t first,std::size_t count){
+    for(std::size_t i=first;i<first+count;i++){const auto& t=mesh[i];
         std::array<Vec3,3> a{cam.local(t.a),cam.local(t.b),cam.local(t.c)};
         std::array<Vec3,4> clipped{};int count=0;constexpr float nearPlane=.42f;
         for(int i=0;i<3;i++){
@@ -472,7 +525,11 @@ void renderWorld(SDL_Renderer* r,const VerticalSlice& game,const aincrad_render:
         }
     }
     };
-    projectMesh(detailed?scratch.highTerrain:scratch.lowTerrain);projectMesh(world);
+    const auto& terrain=detailed?scratch.highTerrain:scratch.lowTerrain;
+    aincrad_render::visibleSpans(terrain.ranges,aincrad_render::Frustum(cam,w,h),scratch.visible,culling);
+    for(const auto& span:scratch.visible)projectMesh(terrain.triangles,span.first,span.count);
+    aincrad_render::visibleSpans(scratch.actorRanges,aincrad_render::Frustum(cam,w,h),scratch.visible,culling);
+    for(const auto& span:scratch.visible)projectMesh(world,span.first,span.count);
     std::sort(tris.begin(),tris.end(),[](auto const& a,auto const& b){return a.depth>b.depth;});
     meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-meshStart).count();
     SDL_SetRenderDrawColor(r,98,145,176,255);SDL_RenderClear(r);
@@ -573,7 +630,7 @@ struct App{
     RenderScratch renderScratch;
     aincrad_render::ScenePose pose;
     std::optional<VerticalSlice> game;
-    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true;
+    bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true;
     bool mouseAttack=false,mouseOrbit=false;
     float mouseTurn{};
     int selection=0,width=960,height=600;
@@ -699,11 +756,11 @@ struct App{
                 targetW=sw;targetH=sh;
             }
             if(sceneTarget&&SDL_SetRenderTarget(r,sceneTarget)==0){
-                renderWorld(r,*game,pose,sw,sh,renderScratch,detailed());
+                renderWorld(r,*game,pose,sw,sh,renderScratch,detailed(),culling);
                 SDL_SetRenderTarget(r,nullptr);SDL_RenderCopy(r,sceneTarget,nullptr,nullptr);return;
             }
         }
-        renderWorld(r,*game,pose,w,h,renderScratch,detailed());
+        renderWorld(r,*game,pose,w,h,renderScratch,detailed(),culling);
     }
     void drawTouch(Ui& ui,int w,int h){
         const Color fill{10,32,50,102},line{97,212,225,210};
@@ -757,9 +814,9 @@ struct App{
             if(gpu){
                 const auto start=std::chrono::steady_clock::now();
                 const bool rich=detailed();
-                makeDynamicWorld(*game,pose,renderScratch.gpuDynamic,rich);
+                makeDynamicWorld(*game,pose,renderScratch.gpuDynamic,rich,renderScratch.actorRanges);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices);
+                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges);
             }else drawScene(r,w,h);
             ui.blend(true);
             panel(ui,{14,14,330,109},{9,20,34,225});
@@ -788,8 +845,8 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false;std::string shot;unsigned startupScale=0;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--scale"&&i+1<argc){
+    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false;std::string shot;unsigned startupScale=0;
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--scale"&&i+1<argc){
         const std::string scale=argv[++i];
         if(scale=="70")startupScale=70;else if(scale=="85")startupScale=85;else if(scale=="100")startupScale=100;
         else{std::cerr<<"--scale must be 70, 85 or 100\n";return 2;}
@@ -798,7 +855,7 @@ int main(int argc,char** argv){
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app;app.shadows=!noShadows;if(startupScale)app.quality(startupScale);
+    App app;app.shadows=!noShadows;app.culling=!noCulling;if(startupScale)app.quality(startupScale);
     SDL_Window* w=nullptr;
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
@@ -815,9 +872,10 @@ int main(int argc,char** argv){
         if(context){
             try{
                 std::vector<aincrad_render::Vertex> low,high,lowCast,highCast;
-                toGpuVertices(app.renderScratch.lowTerrain,low);toGpuVertices(app.renderScratch.highTerrain,high);
-                toGpuVertices(app.renderScratch.lowTerrain,lowCast,true);toGpuVertices(app.renderScratch.highTerrain,highCast,true);
-                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast);
+                std::vector<aincrad_render::SpatialRange> lowRanges,highRanges;
+                toGpuSpatial(app.renderScratch.lowTerrain,low,lowRanges);toGpuSpatial(app.renderScratch.highTerrain,high,highRanges);
+                toGpuVertices(app.renderScratch.lowTerrain.triangles,lowCast,true);toGpuVertices(app.renderScratch.highTerrain.triangles,highCast,true);
+                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast,lowRanges,highRanges);
                 if(gpu->isSoftware()&&!requireGpu){
                     std::cout<<"Software GL detected; using SDL fallback (override with --gpu)\n";
                     gpu.reset();forceSoftware=true;if(!startupScale)app.quality(85);
@@ -872,6 +930,7 @@ int main(int argc,char** argv){
             if(frame==64){pushFinger(SDL_FINGERUP,2,.19f,.60f);pushFinger(SDL_FINGERDOWN,3,.90f,.80f);app.quality(70);}
         }
         else if(smoke){if(frame==0){for(auto key:{SDL_SCANCODE_DOWN,SDL_SCANCODE_DOWN,SDL_SCANCODE_P,SDL_SCANCODE_RETURN,SDL_SCANCODE_UP,SDL_SCANCODE_UP}){pushKey(key,true);pushKey(key,false);}}if(frame==2)pushKey(SDL_SCANCODE_RETURN,true);if(frame==3)pushKey(SDL_SCANCODE_RETURN,false);if(frame==4)pushKey(SDL_SCANCODE_W,true);if(frame==64){pushKey(SDL_SCANCODE_W,false);pushKey(SDL_SCANCODE_SPACE,true);}}
+        if(orbitSmoke){if(frame==90)pushKey(SDL_SCANCODE_RIGHT,true);if(frame==150)pushKey(SDL_SCANCODE_RIGHT,false);}
         if(smoke&&!touchSmoke&&(frame==0||frame==1)){pushKey(SDL_SCANCODE_F4,true);pushKey(SDL_SCANCODE_F4,false);}
         SDL_Event event;while(SDL_PollEvent(&event))app.event(event);
         if(smoke&&frame==0)shadowToggleTest=app.shadows==noShadows;
@@ -885,13 +944,14 @@ int main(int argc,char** argv){
         if(gpu)gpu->begin(width,height);
         app.draw(r,gpu.get(),width,height);
         if(gpu)gpu->flush();
-        if(smoke&&app.game&&(frame==63||frame==65))modelTest=modelTest&&(gpu?validModelMesh(app.renderScratch.gpuDynamic):validModelMesh(app.renderScratch.dynamic));
+        if(smoke&&app.game&&(frame==63||frame==65))modelTest=modelTest&&(gpu?validModelMesh(app.renderScratch.gpuDynamic):validModelMesh(app.renderScratch.dynamic))
+            &&aincrad_render::completeRanges(app.renderScratch.actorRanges,gpu?app.renderScratch.gpuDynamic.indices.size():app.renderScratch.dynamic.size());
         if(smoke&&gpu&&app.game&&(frame==63||frame==65)){
             const int expected=app.shadows&&app.settings.renderScale>70?(app.settings.renderScale==100?2:1):0;
             shadowTierTest=shadowTierTest&&gpu->activeShadowQuality()==expected;
         }
         if(profile&&app.game&&frame>=10){renderMs.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-drawStart).count());meshTimes.push_back(meshMs);}
-        if(!shot.empty()&&(smoke?frame==65:frame==0)){
+        if(!shot.empty()&&(smoke?frame==(orbitSmoke?145:65):frame==0)){
             if(gpu)saved=gpu->screenshot(shot);else{
             SDL_Surface* s=SDL_CreateRGBSurfaceWithFormat(0,width,height,32,SDL_PIXELFORMAT_ARGB8888);
             if(s){saved=SDL_RenderReadPixels(r,nullptr,s->format->format,s->pixels,s->pitch)==0&&SDL_SaveBMP(s,shot.c_str())==0;SDL_FreeSurface(s);}
@@ -901,7 +961,7 @@ int main(int argc,char** argv){
         if(profile&&app.game&&frame>=10)frameTimes.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-now).count());
         if(smoke&&frame==0&&app.game){std::cerr<<"Offline menu launched a network session unexpectedly\n";cleanup();return 1;}
         if(smoke&&frame>=155) {
-            bool ok=modelTest&&shadowToggleTest&&shadowTierTest&&(touchSmoke?(app.touchVisible&&app.settings.renderScale==70&&(gpu?gpu->didScale():app.sceneTarget!=nullptr)):app.privatePerm)&&!app.perm&&app.selection==0&&app.game&&app.game->position().z>4.f&&app.game->position().z<4.4f&&saved&&app.game->defeats()>0&&(!gpu||gpu->check());
+            bool ok=modelTest&&shadowToggleTest&&shadowTierTest&&(!orbitSmoke||(app.game&&std::abs(app.game->yaw())>1.f))&&(touchSmoke?(app.touchVisible&&app.settings.renderScale==70&&(gpu?gpu->didScale():app.sceneTarget!=nullptr)):app.privatePerm)&&!app.perm&&app.selection==0&&app.game&&app.game->position().z>4.f&&app.game->position().z<4.4f&&saved&&app.game->defeats()>0&&(!gpu||gpu->check());
             if(profile&&!renderMs.empty()){
                 std::sort(renderMs.begin(),renderMs.end());
                 std::sort(meshTimes.begin(),meshTimes.end());
@@ -912,6 +972,7 @@ int main(int argc,char** argv){
                     std::cout<<"Shadow maps updated="<<gpu->updatedShadows()<<" reused="<<gpu->reusedShadows()<<"\n";
                     std::cout<<"Dynamic vertices="<<gpu->dynamicVertices()<<" indices="<<gpu->dynamicIndices()
                         <<" index uploads="<<gpu->uploadedTopologies()<<" reused="<<gpu->reusedTopologies()<<"\n";
+                    std::cout<<"Static vertices submitted="<<gpu->staticSubmitted()<<" / "<<gpu->staticTotal()<<" in "<<gpu->staticDraws()<<" draws; actor indices submitted="<<gpu->actorSubmitted()<<" / "<<gpu->dynamicIndices()<<" in "<<gpu->actorDraws()<<" draws\n";
                 }
                 std::cout<<"CPU draw submission ms: n="<<renderMs.size()<<" median="<<renderMs[renderMs.size()/2]<<" p95="<<renderMs[(renderMs.size()*95-1)/100]<<"\n";
             }
