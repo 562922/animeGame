@@ -1,19 +1,22 @@
-# AnimeGame
+# Project: Aincrad
 
-Engine-free native RPG R&D inspired by the game design of Aincrad. The first
-native milestone is a **headless C++17 simulation core**; a previous browser
+Engine-free native RPG R&D inspired by the game design of Aincrad. The current
+native milestone is a **C++17 third-person 3D solo test** with lightweight SDL2
+window/input/rendering; a previous browser
 vertical slice remains playable, and prior Godot/Unreal experiments are retained
 as references, not the target architecture or production-ready builds.
 
-## Native core (new)
+## Native core and playable development test
 
-No game engine, graphical dependency or package download is required for this
-headless milestone. A C++17 compiler is sufficient. With CMake 3.16+:
+No game engine is required. The headless core needs only a C++17 compiler; the
+optional native graphical client needs SDL2 >= 2.0.18 development headers and
+library. With CMake 3.16+:
 
 ```sh
 cmake -S engine -B build/cardinal -DCMAKE_BUILD_TYPE=Release
 cmake --build build/cardinal --config Release
 ctest --test-dir build/cardinal -C Release --output-on-failure
+# Run project-aincrad from the CMake output (if SDL2 was found).
 ```
 
 Alternatively, on a system with GCC/Clang:
@@ -28,17 +31,36 @@ build/cardinal/cardinal-sim --private --permadeath
 build/cardinal/cardinal-sim --public
 ```
 
-The executable simulates session rules locally; it does **not** open sockets or
+The cardinal-sim executable simulates session rules locally; it does **not** open sockets or
 host an actual server. Public multiplayer policy always enables character
 permadeath; private and single-player sessions can choose the rule at creation.
 Defeated permanent characters are marked retired, not physically deleted from
-disk. No real-world consequences. Native graphics, audio, persisted characters,
+disk. No real-world consequences. Native audio, persisted characters,
 network transport, multiplayer security and server deployments are future work.
 
 Implemented in the core: all 100 ordered floor gates, fixed-step simulation
 clock, configurable session policies, defeat/respawn state transitions, character
 XP, skill proficiencies and slots, and validated video/audio/gameplay settings
 data. The XP curve is provisional original tuning; no claim of canonical stats.
+
+### Playable native solo demo
+
+Run `project-aincrad` (the optional SDL2 CMake target; on Linux, typically
+`./build/cardinal/project-aincrad`). The title menu supports solo play and
+previews the intended locked public/private options: network transport is not
+implemented, so these options do not start a server. Public permadeath is fixed;
+private and solo mode preferences toggle independently. Select with Up/Down,
+toggle permadeath with P and press Enter on solo. WASD moves, arrow keys orbit
+the third-person camera, Shift sprints, Space attacks nearby enemies, R respawns
+only with non-permadeath rules, Escape returns to title. Defeat three enemies to
+clear the original first-floor test region. This is a low-poly development test
+with basic geometry and placeholder gameplay and no copyrighted art or music.
+
+The current native Linux build was tested using SDL offscreen rendering and
+injected title/movement/attack events plus a separate deterministic clear-path
+test. It is not a validated Windows/macOS/mobile binary or an MMO server. The
+renderer is a temporary CPU world-transform / SDL geometry pass; performance
+claims require profiling GPU backends and target devices.
 
 ## Lore reference catalog
 

@@ -30,9 +30,9 @@ minimum specifications, profile real workloads and scale fidelity.
 - Source-tagged lore catalog and data validation, no fabricated canon.
 - Test isolation with synthetic sentinel saves and failure cleanup.
 
-## Milestone 1: playable native vertical slice
+## Milestone 1: playable native vertical slice (initial solo test implemented)
 
-Implement a platform window/input abstraction (small OS/platform libraries are
+The SDL2 native client now provides a title menu and a third-person original low-poly solo field test with movement, orbit camera, sprint, melee targeting, three enemies, health, defeat, respawn policy and a clear condition. Tested via an SDL offscreen window, synthetic key events, visible frame capture and deterministic clear-path test. Multiplayer choices only preview unavailable server modes. Next, implement a platform window/input abstraction (small OS/platform libraries are
 acceptable, not a game engine), renderer backends (evaluate Vulkan, D3D12 and
 Metal according to target), scalable scene representation and camera; a small
 original first-floor zone with movement, collisions, combat events, target
