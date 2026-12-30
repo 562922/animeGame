@@ -1073,3 +1073,55 @@ samples each. Scanned peak 36 instances, 4,240 triangles, two draws,
 game state. Comparable average software workload here, but this
 noisy run establishes neither a reliable speedup nor physical
 120 FPS capability.
+
+### Fixed-tick presentation interpolation
+
+The simulation remains authoritative at its existing 60 Hz tick, and the
+render frequency does not change movement, combat, damage, experience,
+enemy AI, respawn or the session's immutable permadeath rules. Each fixed
+tick captures a compact read-only draw snapshot of player position, camera
+yaw, actor positions and display pose, enemy visibility, and wind phase.
+The normal frame loop samples previous/current snapshots using the
+existing `SimulationClock::interpolation()` fraction. Position and stride
+interpolate linearly; headings and cyclic animation/wind phases use the
+shortest angular arc. A newly triggered attack starts at its actual hit
+rather than blending backward from an older completed attack.
+
+One sampled snapshot feeds both the native GLES and SDL fallback camera,
+actor mesh geometry, derived culling bounds and the dynamic shadow path.
+HUD health, level, defeat count and final life/completion remain the
+authoritative latest tick. Scene resets, teleports, defeat/respawn and
+enemy visibility transitions snap the relevant snapshots immediately
+instead of drawing an old position or disappearing actor. Normal
+interpolation can add up to one simulation tick of visual latency, so
+physical input/refresh behavior still needs device testing.
+`--no-interpolation` is a diagnostic latest-tick display path.
+
+The established one-tick-per-frame draw-cost benchmark and legacy smoke
+continue to request exactly the latest snapshot; no route or combat
+behavior changes. A separate `--motion-smoke` drives a deterministic
+synthetic 120 Hz presentation accumulator, two presentations per
+simulation tick, checks actual sampled movement and orbit increments
+on successive renders, then retains the established end-state combat
+checks. Its number of synthetic samples is not a measured monitor
+refresh rate. The pure native test separately verifies 112 monotonic
+half-tick movement samples, shortest-arc yaw and cyclic phase wrapping,
+live hit/death/respawn and retired-character behavior, snapshot reset,
+and equivalent authoritative position, health, experience, level,
+enemy HP and kill count under the same tick inputs.
+
+The final expanded GLES and SDL motion smoke each report 108 smooth
+half-tick movement samples, 108 smooth orbit samples and exactly 156
+simulation ticks, followed by the original movement/combat assertions.
+Strict UBSan core, vertical slice, input, pose, benchmark and presentation
+tests passed, as did all eight Node tests and isolated legacy smoke.
+Locked GLES straight and orbit captures match the previous scanned-rock
+build pixel for pixel; forced GLES2 touch and SDL touch smoke passed.
+The preserved 240-frame draw-cost benchmark ends at x=2.318, z=2.613,
+yaw=1.467, defeated=1, matching the previous version. Its measured
+software cadence was mean/p50/p95 101.12/94.25/192.65 ms; optional GPU
+elapsed-query p50 98.89 ms (239/240 ready). Because that is deliberately
+a latest-tick workload and software driver, no actual 120 Hz display
+or speed improvement is inferred from it. The normal presentation
+quality and actual on-device cadence remain separate qualification
+criteria.

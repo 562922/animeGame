@@ -6,6 +6,7 @@
 #include "vegetation_lod.hpp"
 #include "ground_cover.hpp"
 #include "pose.hpp"
+#include "presentation.hpp"
 #include "benchmark.hpp"
 #include "visibility.hpp"
 #include <map>
@@ -480,9 +481,10 @@ public:
     }
 };
 template<class Mesh>
-void playerModel(Mesh& mesh,const VerticalSlice& game,const aincrad_render::ActorPose& pose,bool detailed){
-    ModelBuilder m(mesh,game.position(),pose.heading,1.f,detailed);
-    const Color cloth=game.player().life==Life::Alive?Color{57,78,88,255}:Color{101,101,103,255};
+void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool detailed){
+    const auto& pose=snapshot.player;
+    ModelBuilder m(mesh,snapshot.position,pose.heading,1.f,detailed);
+    const Color cloth=snapshot.life==Life::Alive?Color{57,78,88,255}:Color{101,101,103,255};
     const Color leather{65,49,36,255},steel{134,153,157,255},trim{158,119,67,255},skin{184,138,104,255};
     const Color trousers{61,64,65,255},darkSteel{82,101,106,255};
     const float l=pose.step(),r=pose.step(3.14159265f),swing=pose.swing();
@@ -549,7 +551,8 @@ void playerModel(Mesh& mesh,const VerticalSlice& game,const aincrad_render::Acto
     }
 }
 template<class Mesh>
-void boarModel(Mesh& mesh,const EnemyState& enemy,const aincrad_render::ActorPose& pose,bool detailed){
+void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed){
+    const auto& pose=enemy.pose;
     const float scale=enemy.maxHp>40?1.32f:1.f;
     const Color fur=enemy.maxHp>40?Color{111,72,59,255}:Color{85,72,57,255};
     const Color dark{45,39,33,255},snout{113,89,77,255},ivory{218,202,161,255};
@@ -594,7 +597,7 @@ void boarModel(Mesh& mesh,const EnemyState& enemy,const aincrad_render::ActorPos
     m.fittedLimb({0,.67f+bob,-.75f},{0,.53f+bob,-.95f},.043f,.040f,dark,Surface::Leather,.34f);
 }
 template<class Mesh>
-void makeDynamicWorld(const VerticalSlice& game,const aincrad_render::ScenePose& pose,Mesh& world,bool detailed,
+void makeDynamicWorld(const aincrad_render::DrawSnapshot& snapshot,Mesh& world,bool detailed,
                       std::vector<aincrad_render::SpatialRange>& ranges){
     world.clear();ranges.clear();
     const auto actor=[&](auto build){
@@ -612,9 +615,9 @@ void makeDynamicWorld(const VerticalSlice& game,const aincrad_render::ScenePose&
             if(range.count)ranges.push_back(range);
         }
     };
-    for(unsigned i=0;i<game.enemies().size();i++)if(game.enemies()[i].hp)
-        actor([&](){boarModel(world,game.enemies()[i],pose.enemies[i],detailed);});
-    actor([&](){playerModel(world,game,pose.player,detailed);});
+    for(const auto& enemy:snapshot.enemies)if(enemy.visible)
+        actor([&](){boarModel(world,enemy,detailed);});
+    actor([&](){playerModel(world,snapshot,detailed);});
 }
 bool validModelMesh(const std::vector<Triangle>& mesh){
     if(mesh.empty()||mesh.size()>8500)return false;
@@ -680,10 +683,10 @@ void appendVegetationCasters(const VegetationWorld& world,std::vector<aincrad_re
         }
     }
 }
-void renderWorld(SDL_Renderer* r,const VerticalSlice& game,const aincrad_render::ScenePose& pose,int w,int h,RenderScratch& scratch,bool detailed,bool culling,bool lod,bool cover){
+void renderWorld(SDL_Renderer* r,const aincrad_render::DrawSnapshot& snapshot,int w,int h,RenderScratch& scratch,bool detailed,bool culling,bool lod,bool cover){
     const auto meshStart=std::chrono::steady_clock::now();
-    auto& world=scratch.dynamic;makeDynamicWorld(game,pose,world,detailed,scratch.actorRanges);
-    Camera cam(game.position(),game.yaw(),w,h);
+    auto& world=scratch.dynamic;makeDynamicWorld(snapshot,world,detailed,scratch.actorRanges);
+    Camera cam(snapshot.position,snapshot.yaw,w,h);
     auto& tris=scratch.projected;tris.clear();
     const auto projectMesh=[&](const std::vector<Triangle>& mesh,std::size_t first,std::size_t count){
     for(std::size_t i=first;i<first+count;i++){const auto& t=mesh[i];
@@ -811,6 +814,8 @@ void panel(Ui& ui,SDL_Rect rect,Color c){ui.rect(rect,c);}
 struct App{
     RenderScratch renderScratch;
     aincrad_render::ScenePose pose;
+    aincrad_render::Presentation presentation;
+    aincrad_render::DrawSnapshot displayed{};
     std::optional<VerticalSlice> game;
     bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true,cover=true,multi=true,photoGround=true,photoMeadow=true,denseGrass=true,grassCache=true,leafCards=true;
     bool mouseAttack=false,mouseOrbit=false;
@@ -835,8 +840,9 @@ struct App{
         }
     }
     void closePad(){if(pad)SDL_GameControllerClose(pad);pad=nullptr;padId=-1;axes.fill(0);buttons.fill(false);}
-    void back(){if(game){game.reset();clearInput();}else running=false;}
-    void activate(){if(!game&&selection==0){game.emplace(perm);pose.reset(*game);clearInput();}}
+    void back(){if(game){game.reset();presentation.clear();clearInput();}else running=false;}
+    void startSolo(bool permadeath){game.emplace(permadeath);pose.reset(*game);presentation.reset(*game,pose);clearInput();}
+    void activate(){if(!game&&selection==0)startSolo(perm);}
     void toggle(){if(selection==0)perm=!perm;else if(selection==2)privatePerm=!privatePerm;}
     void quality(unsigned scale){settings.renderScale=static_cast<std::uint16_t>(scale);settings.quality=scale==100?Quality::High:scale==85?Quality::Medium:Quality::Low;}
     void cycleQuality(){quality(settings.renderScale==100?70:settings.renderScale==70?85:100);}
@@ -930,10 +936,10 @@ struct App{
             ControlFrame controller{-axes[SDL_CONTROLLER_AXIS_LEFTY],axes[SDL_CONTROLLER_AXIS_LEFTX],axes[SDL_CONTROLLER_AXIS_RIGHTX],
                 buttons[SDL_CONTROLLER_BUTTON_X]||axes[SDL_CONTROLLER_AXIS_TRIGGERRIGHT]>.3f,buttons[SDL_CONTROLLER_BUTTON_LEFTSHOULDER],buttons[SDL_CONTROLLER_BUTTON_Y]};
             game->tick(combineControls(combineControls(keyboard,controller),touch.controls()),dt);
-            pose.tick(*game,dt);
+            pose.tick(*game,dt);presentation.advance(*game,pose);
         }
     }
-    void drawScene(SDL_Renderer* r,int w,int h){
+    void drawScene(SDL_Renderer* r,int w,int h,const aincrad_render::DrawSnapshot& snapshot){
         sceneScaled=false;
         int sw=w*settings.renderScale/100,sh=h*settings.renderScale/100;
         if(settings.renderScale<100&&SDL_RenderTargetSupported(r)){
@@ -943,11 +949,11 @@ struct App{
                 targetW=sw;targetH=sh;
             }
             if(sceneTarget&&SDL_SetRenderTarget(r,sceneTarget)==0){
-                renderWorld(r,*game,pose,sw,sh,renderScratch,detailed(),culling,lod,cover);
+                renderWorld(r,snapshot,sw,sh,renderScratch,detailed(),culling,lod,cover);
                 SDL_SetRenderTarget(r,nullptr);SDL_RenderCopy(r,sceneTarget,nullptr,nullptr);sceneScaled=true;return;
             }
         }
-        renderWorld(r,*game,pose,w,h,renderScratch,detailed(),culling,lod,cover);
+        renderWorld(r,snapshot,w,h,renderScratch,detailed(),culling,lod,cover);
     }
     void drawTouch(Ui& ui,int w,int h){
         const Color fill{10,32,50,102},line{97,212,225,210};
@@ -979,7 +985,7 @@ struct App{
         const auto orbit=touch.layout().point(.60f,.38f);
         text(ui,int(orbit[0]),int(orbit[1]),std::max(1,std::min(w,h)/300),"DRAG TO ORBIT",line);
     }
-    void draw(SDL_Renderer* r,aincrad_render::Gpu* gpu,int w,int h){
+    void draw(SDL_Renderer* r,aincrad_render::Gpu* gpu,int w,int h,float alpha){
         Ui ui{r,gpu};
         width=w;height=h;touch.setLayout(TouchLayout(w,h));
         const Color white{232,240,247,255},accent{100,211,226,255},dim{141,161,180,255};
@@ -1001,13 +1007,14 @@ struct App{
             panel(ui,{x+260,y+305,180,29},{39,86,108,255});
             text(ui,x+268,y+312,1,gpu?(gpu->supportsShadows()?(shadows?"SHADOWS ON - F4":"SHADOWS OFF - F4"):"SHADOWS UNAVAILABLE"):"SHADOWS - GPU ONLY",white);
         }else{
+            displayed=presentation.sample(alpha);
             if(gpu){
                 const auto start=std::chrono::steady_clock::now();
                 const bool rich=detailed();
-                makeDynamicWorld(*game,pose,renderScratch.gpuDynamic,rich,renderScratch.actorRanges);
+                makeDynamicWorld(displayed,renderScratch.gpuDynamic,rich,renderScratch.actorRanges);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround,photoMeadow,denseGrass,pose.windPhase,grassCache,leafCards);
-            }else drawScene(r,w,h);
+                gpu->world(Camera(displayed.position,displayed.yaw,w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround,photoMeadow,denseGrass,displayed.windPhase,grassCache,leafCards);
+            }else drawScene(r,w,h,displayed);
             ui.blend(true);
             panel(ui,{14,14,330,109},{9,20,34,225});
             text(ui,26,24,2,"FLOOR 001 - FIELD TEST",accent);
@@ -1086,7 +1093,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
         if(width!=expectedW||height!=expectedH){std::cerr<<"Benchmark drawable size changed; no completed result\n";return 1;}
         const auto simulationStart=BenchClock::now();
         if(route%benchmarkRouteLength==0){
-            app.game.emplace(false);app.pose.reset(*app.game);app.clearInput();
+            app.startSolo(false);
         }
         const auto control=benchmarkControl(route);
         app.keys[SDL_SCANCODE_W]=control.forward>0;
@@ -1102,7 +1109,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
         }
         const auto drawStart=BenchClock::now();
         if(gpu)gpu->begin(width,height);
-        app.draw(renderer,gpu,width,height);
+        app.draw(renderer,gpu,width,height,1.f);
         if(gpu)gpu->flush();
         const auto drawEnd=BenchClock::now();
         if(measured&&timer&&options.gpuTimer)timer->end();
@@ -1147,7 +1154,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     const char* video=SDL_GetCurrentVideoDriver();
     std::cout<<std::fixed<<std::setprecision(3);
     std::cout<<"Benchmark route v1: "<<options.warmup<<" warm-up, "<<options.frames
-        <<" measured frames; "<<benchmarkRouteLength<<"-tick synthetic route, one fixed 60Hz tick per frame\n";
+        <<" measured frames; "<<benchmarkRouteLength<<"-tick synthetic route, one fixed 60Hz tick per frame (latest-tick draw snapshot)\n";
     std::cout<<"Backend="<<(gpu?(gpu->isSoftware()?"GLES software driver":"GLES hardware/unknown driver"):"SDL renderer")
         <<"; video="<<(video?video:"unknown")<<"; requested window="<<options.width<<"x"<<options.height<<"; output="<<expectedW<<"x"<<expectedH<<" scene="<<sceneW<<"x"<<sceneH
         <<"; preset="<<app.settings.renderScale<<"%; scale applied="<<measuredScale<<"; touch UI="<<app.touchVisible<<"\n";
@@ -1196,9 +1203,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],60,3600);
         if(!v){std::cerr<<"--benchmark expects 60..3600 frames\n";return 2;}bench.frames=*v;
     }else if(a=="--benchmark-warmup"&&i+1<argc){
@@ -1222,6 +1229,7 @@ int main(int argc,char** argv){
     if((bench.frames&&(smoke||profile||!shot.empty()))||(!bench.frames&&benchOption)){
         std::cerr<<"Benchmark options require --benchmark and cannot be mixed with smoke/profile/screenshot\n";return 2;
     }
+    if(motionSmoke&&(touchSmoke||orbitSmoke||noInterpolation)){std::cerr<<"--motion-smoke requires interpolated keyboard smoke\n";return 2;}
     if(profile&&!smoke){std::cerr<<"--profile requires --smoke\n";return 2;}
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS,"0");
@@ -1369,44 +1377,62 @@ int main(int argc,char** argv){
     if(bench.frames){const int result=runBenchmark(app,w,r,gpu.get(),bench,swapSetResult);cleanup();return result;}
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
     std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=true;
+    bool motionTrace=true;unsigned smoothSamples=0,turnSamples=0;float previousPresentedZ=0,previousPresentedYaw=0;
     while(app.running){
+        const int scripted=motionSmoke?frame/2:frame;
+        const bool issue=!motionSmoke||frame%2==0;
+        if(issue){
         if(touchSmoke){
-            if(frame==0)pushFinger(SDL_FINGERDOWN,4,.58f,.75f);
-            if(frame==1){pushFinger(SDL_FINGERUP,4,.58f,.75f);pushFinger(SDL_FINGERDOWN,5,.58f,.75f);}
-            if(frame==2)pushFinger(SDL_FINGERUP,5,.58f,.75f);
-            if(frame==2)pushFinger(SDL_FINGERDOWN,1,.40f,.38f);
-            if(frame==3)pushFinger(SDL_FINGERUP,1,.40f,.38f);
-            if(frame==4){pushFinger(SDL_FINGERDOWN,2,.19f,.78f);pushFinger(SDL_FINGERMOTION,2,.19f,.60f);}
-            if(frame==10)pushFinger(SDL_FINGERDOWN,6,.20f,.79f);
-            if(frame==30)pushFinger(SDL_FINGERUP,6,.20f,.79f);
-            if(frame==32)pushFinger(SDL_FINGERDOWN,7,.89f,.16f);
-            if(frame==33)pushFinger(SDL_FINGERUP,7,.89f,.16f);
-            if(frame==34){SDL_Event synthetic{};synthetic.type=SDL_FINGERDOWN;synthetic.tfinger.touchId=SDL_MOUSE_TOUCHID;synthetic.tfinger.fingerId=8;synthetic.tfinger.x=.94f;synthetic.tfinger.y=.09f;SDL_PushEvent(&synthetic);}
-            if(frame==64){pushFinger(SDL_FINGERUP,2,.19f,.60f);pushFinger(SDL_FINGERDOWN,3,.90f,.80f);app.quality(70);}
+            if(scripted==0)pushFinger(SDL_FINGERDOWN,4,.58f,.75f);
+            if(scripted==1){pushFinger(SDL_FINGERUP,4,.58f,.75f);pushFinger(SDL_FINGERDOWN,5,.58f,.75f);}
+            if(scripted==2)pushFinger(SDL_FINGERUP,5,.58f,.75f);
+            if(scripted==2)pushFinger(SDL_FINGERDOWN,1,.40f,.38f);
+            if(scripted==3)pushFinger(SDL_FINGERUP,1,.40f,.38f);
+            if(scripted==4){pushFinger(SDL_FINGERDOWN,2,.19f,.78f);pushFinger(SDL_FINGERMOTION,2,.19f,.60f);}
+            if(scripted==10)pushFinger(SDL_FINGERDOWN,6,.20f,.79f);
+            if(scripted==30)pushFinger(SDL_FINGERUP,6,.20f,.79f);
+            if(scripted==32)pushFinger(SDL_FINGERDOWN,7,.89f,.16f);
+            if(scripted==33)pushFinger(SDL_FINGERUP,7,.89f,.16f);
+            if(scripted==34){SDL_Event synthetic{};synthetic.type=SDL_FINGERDOWN;synthetic.tfinger.touchId=SDL_MOUSE_TOUCHID;synthetic.tfinger.fingerId=8;synthetic.tfinger.x=.94f;synthetic.tfinger.y=.09f;SDL_PushEvent(&synthetic);}
+            if(scripted==64){pushFinger(SDL_FINGERUP,2,.19f,.60f);pushFinger(SDL_FINGERDOWN,3,.90f,.80f);app.quality(70);}
         }
-        else if(smoke){if(frame==0){for(auto key:{SDL_SCANCODE_DOWN,SDL_SCANCODE_DOWN,SDL_SCANCODE_P,SDL_SCANCODE_RETURN,SDL_SCANCODE_UP,SDL_SCANCODE_UP}){pushKey(key,true);pushKey(key,false);}}if(frame==2)pushKey(SDL_SCANCODE_RETURN,true);if(frame==3)pushKey(SDL_SCANCODE_RETURN,false);if(frame==4)pushKey(SDL_SCANCODE_W,true);if(frame==64){pushKey(SDL_SCANCODE_W,false);pushKey(SDL_SCANCODE_SPACE,true);}}
-        if(orbitSmoke){if(frame==90)pushKey(SDL_SCANCODE_RIGHT,true);if(frame==150)pushKey(SDL_SCANCODE_RIGHT,false);}
-        if(smoke&&!touchSmoke&&(frame==0||frame==1)){pushKey(SDL_SCANCODE_F4,true);pushKey(SDL_SCANCODE_F4,false);}
+        else if(smoke){if(scripted==0){for(auto key:{SDL_SCANCODE_DOWN,SDL_SCANCODE_DOWN,SDL_SCANCODE_P,SDL_SCANCODE_RETURN,SDL_SCANCODE_UP,SDL_SCANCODE_UP}){pushKey(key,true);pushKey(key,false);}}if(scripted==2)pushKey(SDL_SCANCODE_RETURN,true);if(scripted==3)pushKey(SDL_SCANCODE_RETURN,false);if(scripted==4)pushKey(SDL_SCANCODE_W,true);if(scripted==64){pushKey(SDL_SCANCODE_W,false);pushKey(SDL_SCANCODE_SPACE,true);}}
+        if(orbitSmoke||motionSmoke){if(scripted==90)pushKey(SDL_SCANCODE_RIGHT,true);if(scripted==150)pushKey(SDL_SCANCODE_RIGHT,false);}
+        if(smoke&&!touchSmoke&&(scripted==0||scripted==1)){pushKey(SDL_SCANCODE_F4,true);pushKey(SDL_SCANCODE_F4,false);}
+        }
         SDL_Event event;while(SDL_PollEvent(&event))app.event(event);
-        if(smoke&&frame==0)shadowToggleTest=app.shadows==noShadows;
-        if(smoke&&frame==1)shadowToggleTest=shadowToggleTest&&(app.shadows==!noShadows);
+        if(smoke&&issue&&scripted==0)shadowToggleTest=app.shadows==noShadows;
+        if(smoke&&issue&&scripted==1)shadowToggleTest=shadowToggleTest&&(app.shadows==!noShadows);
         auto now=std::chrono::steady_clock::now();auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(now-old).count();old=now;
-        const auto ticks=smoke?1:clock.advance(std::uint64_t(std::max<std::int64_t>(0,elapsed)));
+        const auto ticks=motionSmoke?clock.advance(frame%2?SimulationClock::tickNs-SimulationClock::tickNs/2:SimulationClock::tickNs/2):
+            smoke?1:clock.advance(std::uint64_t(std::max<std::int64_t>(0,elapsed)));
         for(unsigned i=0;i<ticks;i++)app.step(1.f/60.f);
         int width,height;if(gpu)SDL_GL_GetDrawableSize(w,&width,&height);else SDL_GetRendererOutputSize(r,&width,&height);
         if(width<=0||height<=0){SDL_Delay(10);continue;}
         const auto drawStart=std::chrono::steady_clock::now();
         if(gpu)gpu->begin(width,height);
-        app.draw(r,gpu.get(),width,height);
+        const float alpha=(motionSmoke||(!smoke&&!noInterpolation))?float(clock.interpolation()):1.f;
+        app.draw(r,gpu.get(),width,height,alpha);
+        if(motionSmoke&&app.game){
+            if(scripted>=7&&scripted<=60){
+                const float delta=app.displayed.position.z-previousPresentedZ;
+                motionTrace=motionTrace&&delta>.03f&&delta<.04f;++smoothSamples;
+            }
+            if(scripted>=93&&scripted<=146){
+                const float delta=std::remainder(app.displayed.yaw-previousPresentedYaw,aincrad_render::poseTau);
+                motionTrace=motionTrace&&delta>.016f&&delta<.021f;++turnSamples;
+            }
+            previousPresentedZ=app.displayed.position.z;previousPresentedYaw=app.displayed.yaw;
+        }
         if(gpu)gpu->flush();
-        if(smoke&&app.game&&(frame==63||frame==65)){std::cout<<"Actor sample triangles="<<(gpu?app.renderScratch.gpuDynamic.indices.size()/3:app.renderScratch.dynamic.size())<<"\n";modelTest=modelTest&&(gpu?validModelMesh(app.renderScratch.gpuDynamic):validModelMesh(app.renderScratch.dynamic))
+        if(smoke&&issue&&app.game&&(scripted==63||scripted==65)){std::cout<<"Actor sample triangles="<<(gpu?app.renderScratch.gpuDynamic.indices.size()/3:app.renderScratch.dynamic.size())<<"\n";modelTest=modelTest&&(gpu?validModelMesh(app.renderScratch.gpuDynamic):validModelMesh(app.renderScratch.dynamic))
             &&aincrad_render::completeRanges(app.renderScratch.actorRanges,gpu?app.renderScratch.gpuDynamic.indices.size():app.renderScratch.dynamic.size());}
-        if(smoke&&gpu&&app.game&&(frame==63||frame==65)){
+        if(smoke&&issue&&gpu&&app.game&&(scripted==63||scripted==65)){
             const int expected=app.shadows&&app.settings.renderScale>70?(app.settings.renderScale==100?2:1):0;
             shadowTierTest=shadowTierTest&&gpu->activeShadowQuality()==expected;
         }
         if(profile&&app.game&&frame>=10){renderMs.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-drawStart).count());meshTimes.push_back(meshMs);}
-        if(!shot.empty()&&(smoke?frame==(orbitSmoke?145:65):frame==0)){
+        if(!shot.empty()&&(smoke?(issue&&scripted==(orbitSmoke?145:65)):frame==0)){
             if(gpu)saved=gpu->screenshot(shot);else{
             SDL_Surface* s=SDL_CreateRGBSurfaceWithFormat(0,width,height,32,SDL_PIXELFORMAT_ARGB8888);
             if(s){saved=SDL_RenderReadPixels(r,nullptr,s->format->format,s->pixels,s->pitch)==0&&SDL_SaveBMP(s,shot.c_str())==0;SDL_FreeSurface(s);}
@@ -1414,9 +1440,10 @@ int main(int argc,char** argv){
         }
         if(gpu){if(profile)gpu->finish();SDL_GL_SwapWindow(w);}else SDL_RenderPresent(r);
         if(profile&&app.game&&frame>=10)frameTimes.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-now).count());
-        if(smoke&&frame==0&&app.game){std::cerr<<"Offline menu launched a network session unexpectedly\n";cleanup();return 1;}
-        if(smoke&&frame>=155) {
-            bool ok=modelTest&&shadowToggleTest&&shadowTierTest&&(!orbitSmoke||(app.game&&std::abs(app.game->yaw())>1.f))&&(touchSmoke?(app.touchVisible&&app.settings.renderScale==70&&(gpu?gpu->didScale():app.sceneTarget!=nullptr)):app.privatePerm)&&!app.perm&&app.selection==0&&app.game&&app.game->position().z>4.f&&app.game->position().z<4.4f&&saved&&app.game->defeats()>0&&(!gpu||gpu->check());
+        if(smoke&&issue&&scripted==0&&app.game){std::cerr<<"Offline menu launched a network session unexpectedly\n";cleanup();return 1;}
+        if(smoke&&frame>=(motionSmoke?311:155)) {
+            bool ok=(!motionSmoke||(motionTrace&&smoothSamples==108&&turnSamples==108&&clock.ticks()==156))&&modelTest&&shadowToggleTest&&shadowTierTest&&(!orbitSmoke||(app.game&&std::abs(app.game->yaw())>1.f))&&(touchSmoke?(app.touchVisible&&app.settings.renderScale==70&&(gpu?gpu->didScale():app.sceneTarget!=nullptr)):app.privatePerm)&&!app.perm&&app.selection==0&&app.game&&app.game->position().z>4.f&&app.game->position().z<4.4f&&saved&&app.game->defeats()>0&&(!gpu||gpu->check());
+            if(motionSmoke)std::cout<<"120 Hz synthetic presentation: "<<smoothSamples<<" half-tick moving samples, "<<turnSamples<<" orbit samples, "<<clock.ticks()<<" simulation ticks; "<<(motionTrace&&smoothSamples==108&&turnSamples==108&&clock.ticks()==156?"PASS":"FAIL")<<"\n";
             if(profile&&!renderMs.empty()){
                 std::sort(renderMs.begin(),renderMs.end());
                 std::sort(meshTimes.begin(),meshTimes.end());
