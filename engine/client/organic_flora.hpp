@@ -1,0 +1,117 @@
+#pragma once
+#include "flora.hpp"
+
+namespace aincrad_render::flora {
+// A second original broadleaf kit with smoothly tapered wood, uneven
+// branch lengths, nested crown lobes and fine peripheral leaf geometry.
+// LODs retain the same principal branch/crown positions and envelope.
+inline constexpr std::size_t organicHighBudget=1800,organicLowBudget=480,organicFarBudget=240;
+
+inline void smoothTube(std::vector<Face>& out,Point a,Point b,float ra,float rb,int sides,Rgb color,std::uint32_t seed){
+    const auto d=b-a;const float length=std::sqrt(dot(d,d));if(length<.001f)return;
+    const Point axis=d*(1.f/length),helper=std::abs(axis.y)<.93f?Point{0,1,0}:Point{0,0,1};
+    const Point x=unit(cross(axis,helper)),z=cross(x,axis);
+    const float slope=(rb-ra)/length;
+    for(int i=0;i<sides;i++){
+        const float u=2*pi*i/sides,v=2*pi*(i+1)/sides;
+        const Point r=x*std::cos(u)+z*std::sin(u),s=x*std::cos(v)+z*std::sin(v);
+        const Point nr=unit(r-axis*slope),ns=unit(s-axis*slope);
+        const Point p=a+r*ra,q=a+s*ra,R=b+r*rb,S=b+s*rb;
+        const Rgb c=tint(color,.94f+.10f*random(seed+unsigned(i)));
+        // Use a local planar UV projection per face pair, consistent with
+        // the material's existing dominant-axis relief convention.
+        const auto n=unit(nr+ns);
+        const auto uv=[&](Point k){
+            if(std::abs(n.y)>=std::max(std::abs(n.x),std::abs(n.z)))return std::array<float,2>{k.x,k.z};
+            if(std::abs(n.x)>=std::abs(n.z))return std::array<float,2>{k.z,k.y};
+            return std::array<float,2>{k.x,k.y};
+        };
+        out.push_back({{p,q,S},c,Surface::Bark,true,true,{nr,ns,ns},{uv(p),uv(q),uv(S)}});
+        out.push_back({{p,S,R},c,Surface::Bark,true,true,{nr,ns,nr},{uv(p),uv(S),uv(R)}});
+    }
+}
+
+inline void organicLobe(std::vector<Face>& out,Point center,Point radius,Rgb base,std::uint32_t seed,int sides,int rings){
+    const float phase=2*pi*random(seed+3);
+    const auto sample=[&](int ring,int i){
+        const float az=2*pi*float(i%sides)/sides,el=-pi*.5f+pi*ring/rings;
+        const Point sphere{std::cos(el)*std::cos(az),std::sin(el),std::cos(el)*std::sin(az)};
+        const float modulation=.08f*std::sin(3*az+phase)*std::cos(el)+.04f*std::cos(5*az-2*el+.7f*phase);
+        const float jitter=ring==0||ring==rings?1.f:1.f+modulation+.045f*(random(seed+unsigned(ring*97+i%sides))-.5f);
+        return CrownSample{center+Point{sphere.x*radius.x,sphere.y*radius.y,sphere.z*radius.z}*jitter,
+            unit({sphere.x/radius.x,sphere.y/radius.y,sphere.z/radius.z}),{float(i)/sides,float(ring)/rings}};
+    };
+    const auto face=[&](const CrownSample& a,const CrownSample& b,const CrownSample& c,Rgb col){
+        out.push_back({{a.p,b.p,c.p},col,Surface::Canopy,true,true,{a.n,b.n,c.n},{a.uv,b.uv,c.uv}});
+    };
+    for(int ring=0;ring<rings;ring++)for(int i=0;i<sides;i++){
+        const auto a=sample(ring,i),b=sample(ring,i+1),c=sample(ring+1,i+1),d=sample(ring+1,i);
+        const Rgb color=tint(base,.77f+.31f*float(ring)/rings+.07f*random(seed+unsigned(ring*sides+i)*13u));
+        if(ring==0)face(a,c,d,color);
+        else if(ring==rings-1)face(a,b,c,color);
+        else{face(a,b,c,color);face(a,c,d,color);}
+    }
+}
+inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail){
+    const bool high=detail==Detail::High,far=detail==Detail::Distant;
+    std::vector<Face> out;out.reserve(high?organicHighBudget:far?organicFarBudget:organicLowBudget);
+    const float height=.88f+.25f*random(seed+1),spread=.84f+.32f*random(seed+2);
+    const float turn=2*pi*random(seed+4),lean=.29f+.32f*random(seed+7);
+    const Point leanDir{std::cos(turn),0,std::sin(turn)};
+    const Point bend=leanDir*(lean*.46f)+Point{0,1.45f*height,0};
+    const Point fork=leanDir*lean+Point{0,2.86f*height,0};
+    const Point tip=fork+leanDir*.20f+Point{0,1.12f*height,0};
+    const Rgb bark=tint({93,70,46},.89f+.18f*random(seed+8));
+    const Rgb leaf=tint({71,112,49},.90f+.22f*random(seed+9));
+    const int trunkSides=high?10:far?5:6,branchSides=high?6:far?3:4;
+    smoothTube(out,{0,0,0},bend,.33f,.23f,trunkSides,bark,seed+20);
+    smoothTube(out,bend,fork,.23f,.145f,trunkSides,bark,seed+21);
+    smoothTube(out,fork,tip,.145f,.046f,trunkSides,bark,seed+22);
+    if(high)for(unsigned i=0;i<5;i++){
+        const float a=turn+2*pi*i/5.f+.20f*(random(seed+i+36)-.5f);
+        const Point root{.50f*std::cos(a),.012f,.50f*std::sin(a)};
+        smoothTube(out,root,bend*.42f,.105f,.18f,6,bark,seed+i*19+45);
+    }
+    const int sides=high?9:far?5:7,rings=high?4:3;
+    const auto clusterMain=[&](Point p,Point r,Rgb c,std::uint32_t h){
+        organicLobe(out,p,r,c,h,sides,rings);
+        if(high)fringe(out,p,r,c,h+481,9);
+    };
+    const auto clusterSmall=[&](Point p,Point r,Rgb c,std::uint32_t h){
+        if(far)return;
+        organicLobe(out,p,r,c,h,high?7:6,high?4:3);
+        if(high)fringe(out,p,r,c,h+781,5);
+    };
+    // A principal elevated crown; small offset lobes create irregular
+    // leaf edges rather than one geometric sphere.
+    const Point central=tip+Point{0,.52f*height,0},centralRadius{1.10f*spread,1.04f*height,1.02f*spread};
+    clusterMain(central,centralRadius,leaf,seed+113);
+    for(unsigned i=0;i<(high?2u:far?0u:1u);i++){
+        const float a=turn+pi*(i+.20f),r=.74f*spread;
+        const Point p=central+Point{std::cos(a)*r,.35f*height,std::sin(a)*r};
+        clusterSmall(p,{.63f*spread,.68f*height,.65f*spread},tint(leaf,1.06f),seed+171+i*67);
+    }
+    for(unsigned i=0;i<5;i++){
+        const auto h=seed+i*197u+311;
+        const float a=turn+2*pi*i/5.f+.35f*(random(h+1)-.5f);
+        const Point dir{std::cos(a),0,std::sin(a)},side{-dir.z,0,dir.x};
+        const float reach=(1.40f+.66f*random(h+2))*spread;
+        const Point begin=bend+Point{0,(.22f+.18f*i)*height,0};
+        const Point elbow=begin+dir*(reach*.56f)+Point{0,.88f*height,0};
+        const Point end=fork+dir*reach+Point{0,(.11f+.82f*random(h+3))*height,0};
+        smoothTube(out,begin,elbow,.115f,.079f,branchSides,bark,h+11);
+        smoothTube(out,elbow,end,.079f,.032f,branchSides,bark,h+12);
+        const Rgb c=tint(leaf,.86f+.27f*random(h+4));
+        const Point center=end+dir*.10f+Point{0,.30f*height,0};
+        const Point radius{(.91f+.22f*random(h+5))*spread,(.78f+.17f*random(h+6))*height,(.92f+.15f*random(h+7))*spread};
+        clusterMain(center,radius,c,h+15);
+        for(unsigned j=0;j<(high?2u:far?0u:1u);j++){
+            const float s=high?(j?1.f:-1.f):0.f;
+            const Point lobe=center+side*(s*.61f*spread)+dir*(.34f*spread)+Point{0,(.22f+.21f*random(h+30+j))*height,0};
+            if(high)smoothTube(out,end,lobe,.035f,.014f,5,bark,h+30+j);
+            clusterSmall(lobe,{(high?.52f+.12f*random(h+82+j):.80f)*spread,.58f*height,(high?.56f:.80f)*spread},tint(c,.96f+.10f*random(h+101+j)),h+60+j*13);
+        }
+    }
+    return out;
+}
+} // namespace aincrad_render::flora

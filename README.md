@@ -112,7 +112,10 @@ with spatial LOD, root/tip shade and fixed-tick wind. Unsupported contexts,
 medium/low and SDL retain their previous bounded grass geometry. Use
 `--no-dense-grass` for that legacy comparison, `--no-grass-cache`
 to force instance uploads for an identical-geometry benchmark, and
-`--no-ground-cover` to disable both grass-detail paths. The GPU path
+`--no-ground-cover` to disable both grass-detail paths. Trees use an original
+branched, nested-lobe tree kit with a fixed compact shadow representation;
+`--legacy-trees` restores the earlier kit, and `--full-tree-shadows` selects
+the detailed high-tier shadow casters for the new kit. The GPU path
 is a foundation for richer materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target
 (8.33 ms total frame budget), not a verified universal minimum. The settings

@@ -785,3 +785,65 @@ geometry/wind route. Actual medium/low benchmarks report dense
 inactive and zero dense writes. Real hardware, substantially richer
 trees/terrain dressing and platform-specific performance qualification
 remain needed.
+
+### Nested broadleaf crown and branch kit
+
+The test field now defaults to a second original organic tree kit, with
+five uneven radial branches, multiple nested crown lobes, swept tapered
+trunks, smooth wood normals, exposed forks, root flare and high-tier
+compound leaf fringe. Principal branch/crown locations and overall
+character are shared across LODs. A deterministic height/spread choice
+and smoothly modulated ellipsoid radii vary each seed; UVs for smooth
+wood are local dominant-axis projections, while crowns retain the
+existing original repeat canopy texture. The legacy four-lobe kit
+remains independently selectable with `--legacy-trees`.
+
+An initial larger 1,878/688/210-triangle high/low/distant revision
+improved the silhouette but was expensive in the software renderer.
+The refined kit uses 1,624/428/210 triangles (high/low/distant): fewer
+low sublobes and lower tessellation preserve the principal crown
+structure and support the existing projected-size LOD and enclosing
+AABB culling. Near high trees use the finer secondary lobes and fringe;
+backdrop trees retain their bounded low/distant tiers. High-tier
+foliage fringe remains non-casting; by default a fixed low-tier
+organic tree mesh is its shadow proxy, independent of camera visibility.
+The high shadow map still uses the high resolution; the proxy reduces
+static shadow triangle submissions. `--full-tree-shadows` restores
+full high-tree shadow geometry if desired. The proxy affects shadows
+only and never changes collision, player movement or the visible tree
+mesh.
+
+Actual straight screenshot legacy selection exactly matched the prior
+dense-grass build. The new trees changed mean RGB by 2.82/255 and
+39,558 pixels by over five levels; the trees show more layered crown
+silhouettes, smooth bark and branches. Proxy versus full-tree-shadow
+captures differed by mean 0.134/255 and 4,604 pixels over five levels.
+The silhouette proxy is an approximation, not a claim of identical
+lighting. These remain stylized opaque crown shapes and not
+photorealistic leaf cards; more nuanced canopy silhouettes, dedicated
+fine leaf geometry, shrubs, rock outcrops and terrain art remain
+priorities. No source-game assets or canonical geography are used.
+
+The refined straight view submits 18,732 tree vertices versus the prior
+tree kit's 5,496; the new full-shadow configuration uploads 51,972
+static caster vertices while the compact proxy uses 27,552 (47.0%
+fewer than full shadow; legacy high used 16,212). Low-preset static
+casters are 26,112 in the new art kit. That tradeoff is explicit:
+the new trees add visible detail, not fewer primitives than legacy.
+Orbit culling on/off is pixel-identical. High, legacy, full-shadow,
+forced GLES2/touch and SDL/touch smoke passed with all 16 native
+UBSan tests and the isolated Node unit/smoke suite. The new pure
+tree test covers bounded 1,624/428/210 topology, finite normalized
+wood/crown/fringe normals, nondegenerate faces, deterministic positions,
+and material/caster policy.
+
+Normal-presentation 960 × 600 software-only Mesa llvmpipe 60 warm-up/
+240-frame route, VSync and cap off: legacy trees mean/p50/p95
+112.07/49.73/322.72 ms, organic proxy 134.15/68.80/377.96 ms,
+organic full shadows 132.12/101.29/337.33 ms. Elapsed-query p50
+120.10/137.92/134.68 ms, 238–239/240 ready samples. Same final route
+state in all runs. The smaller shadow geometry did not establish a
+software timing improvement in this noisy run; the new visible kit
+also costs more than legacy on this software renderer. Test real
+hardware and continue improving visual detail and pipeline efficiency
+rather than claim either a speedup or a 120 FPS milestone.
