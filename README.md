@@ -106,8 +106,14 @@ independent procedural fallbacks when either asset is unavailable.
 See [native asset provenance](engine/assets/README.md).
 For visual or timing comparisons, `--no-photo-ground` disables gravel and
 `--no-photo-meadow` disables mossy meadow. Use both to restore the original
-procedural terrain materials. The GPU path is a foundation for richer
-materials and lighting, not final art;
+procedural terrain materials. The high preset uses a denser original
+instanced grass pass on GLES3 or a verified GLES2 instancing extension,
+with spatial LOD, root/tip shade and fixed-tick wind. Unsupported contexts,
+medium/low and SDL retain their previous bounded grass geometry. Use
+`--no-dense-grass` for that legacy comparison, `--no-grass-cache`
+to force instance uploads for an identical-geometry benchmark, and
+`--no-ground-cover` to disable both grass-detail paths. The GPU path
+is a foundation for richer materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target
 (8.33 ms total frame budget), not a verified universal minimum. The settings
 default to a 120 FPS cap with VSync requested, subject to display/backend.
@@ -143,7 +149,7 @@ one 60 Hz simulation step per rendered frame. The requested window size is
 bounded to 640–3840 × 420–2160; actual drawable and scene resolutions are
 reported. The cap defaults to 120 (0 uncapped), requested VSync defaults on,
 and `--benchmark-touch` enables touch UI for a same-route comparison.
-The existing `--scale 70|85|100` and renderer toggles (including `--no-photo-ground` and `--no-photo-meadow`) stay fixed throughout
+The existing `--scale 70|85|100` and renderer toggles (including `--no-photo-ground`, `--no-photo-meadow` and `--no-dense-grass`) stay fixed throughout
 the run. Resize/minimize/quit abort the benchmark rather than combine presets
 or silently report a partial successful result. Smoke, screenshots and
 `--profile` cannot be combined with benchmark mode.

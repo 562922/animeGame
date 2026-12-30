@@ -709,3 +709,79 @@ variable; the lower averages do not establish a hardware speedup or
 120 FPS qualification. The field still needs substantially denser and
 more natural geometry, better tree silhouettes, terrain relief and
 authored characters, along with physical GPU testing.
+
+### Dense original, wind-animated instanced meadow
+
+The high preset now uses an original compact, opaque tuft renderer on
+contexts with verified instancing support. Capability selection uses
+the current GLES3-or-newer version string and both core entry points, or
+advertised [EXT_instanced_arrays](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_instanced_arrays.txt)
+/ [ANGLE_instanced_arrays](https://registry.khronos.org/OpenGL/extensions/ANGLE/ANGLE_instanced_arrays.txt)
+with both corresponding extension entry points. Optional initialization
+failure leaves the previous bounded grass geometry available, as does
+`--no-dense-grass`. Medium, low, SDL, absent support, and the existing
+`--no-ground-cover`/LOD fallback retain their prior behavior. No new
+dependencies, protected assets, collision, traversal or floor changes.
+
+A 144-cell meadow field holds 11,035 deterministic original tuft anchors
+(32 bytes per anchor, about 345 KiB actual instances, plus reserved
+capacity). Each patch has a spatially stratified coarse prefix of at
+most 24 anchors and up to 96 dense anchors. Additional anchors are
+shuffled deterministically across the patch. The high tier renders a
+seven-blade curved tapered template; low reuses the first four dominant
+blade roots/tips with single triangles. Near low-tier patches retain
+most extras and gradually thin a stable distributed prefix as projected
+size decreases, reducing visible square density boundaries. Per-patch
+hysteresis and conservative wind-inflated world bounds reuse the
+existing frustum logic. The road exclusion remains; distant patches
+do not submit dense grass. This is a bounded test field, not a
+large-world foliage streaming system or cross-faded LOD.
+
+Two shared static tuft templates and at most two instanced draw calls
+replace submitting expanded dense meshes for this path. Original
+legacy fallback geometry is still allocated for compatibility and
+diagnostics. Per-tier selected patch/range lists, instance lists and
+GPU buffers are reusable: unchanged lists do not rebuild or upload.
+The `--no-grass-cache` diagnostic always uploads the same visible
+instances, providing an identical-geometry comparison. Divisors are
+reset to zero immediately after each draw, before other renderer
+programs use the shared vertex attribute locations. The dedicated
+foliage shader performs only root/tip diffuse color, directional
+shadow reception and atmospheric haze, not the general PBR/material
+branches. Grass remains non-casting. A bounded fixed-tick wind phase
+drives at most 5 cm displacement of the blades; roots are unchanged
+and the culling envelope includes the maximum wind extent.
+
+The prior renderer, instancing disabled, and forced GLES2 with both
+instancing extensions hidden produced identical straight screenshots.
+Actual GLES3 core and forced GLES2 EXT produced identical dense
+screenshots. Cache on/off and orbit culling on/off were pixel-identical.
+The dense straight scene changed mean absolute RGB 3.17/255 with
+47,173 pixels changing by more than five levels. Compared with the
+older 32 low/2 high grass patches and 6,363 submitted expanded vertices,
+the dense straight sample has 40 low/7 high patches, 2,139 instances,
+17,345 triangles, two extra dedicated draw calls and no upload on the
+sample's unchanged cached frame. This adds detail, not fewer GPU
+primitives. Actual framebuffer instancing smoke checks two independently
+positioned/color-coded instances, identical cached redraw and changed
+pixels under a different wind phase; the subsequent ordinary depth and
+material readbacks validate restored state. Forced GLES2/touch, SDL
+touch and orbit tests passed. No ANGLE-specific device was available.
+
+Same-build 960 × 600 normal-presentation benchmark, 60 warm-up and
+240 measured frames, uncapped/VSync off: legacy grass mean/p50/p95
+101.20/38.35/387.48 ms; dense cached 120.58/64.44/348.95 and repeat
+110.36/39.53/345.67; dense forced uncached 122.75/56.03/360.40.
+Elapsed-query p50 legacy108.05, dense cached125.48/117.04,
+uncached129.74 ms (237–238/240 ready samples). These highly variable
+CPU-rendered Mesa llvmpipe numbers show a material visual workload
+cost, not evidence of 120 FPS on a physical GPU. All routes end at
+the same simulation state. Peak dense route 2,469 instances,
+22,813 triangles, two calls; a forced uncached route uploads
+16,302,592 bytes in 480 instance-buffer writes. Both cached runs
+upload exactly 9,956,800 bytes in 210 writes and reuse 270 draws:
+38.9% fewer instance bytes and 56.25% fewer writes for the identical
+geometry/wind route. Actual medium/low benchmarks report dense
+inactive and zero dense writes. Real hardware, substantially richer
+trees/terrain dressing and platform-specific performance qualification
+remain needed.

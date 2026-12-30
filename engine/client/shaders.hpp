@@ -208,6 +208,70 @@ void main(){
     }
     gl_FragColor=vec4(mix(srgb,horizon,haze),1.0);
 })GLSL";}
+// Compact instanced opaque foliage. Only the shared tuft geometry is
+// per-vertex; the four standard attributes carry local position, origin,
+// rotation/size and normalized per-instance color. No material sampling.
+inline std::string grassVertex(){return std::string(R"GLSL(attribute vec3 aPosition;
+attribute vec3 aNormal;
+attribute vec4 aColor;
+attribute vec4 aMaterial;
+uniform mediump vec3 uEye,uRight,uUp,uForward;
+uniform mediump vec2 uProjection;
+uniform mediump float uWind;
+uniform mediump int uPhotoMeadow;
+varying mediump vec3 vGrass;
+varying mediump float vDepth;
+)GLSL")+lightVarying+lightCoordinates+R"GLSL(void main(){
+    vec2 local=aPosition.xz*aColor.z;
+    vec2 rotated=vec2(aColor.x*local.x+aColor.y*local.y,-aColor.y*local.x+aColor.x*local.y);
+    float bend=aPosition.y*aPosition.y;
+    float wave=uWind+aNormal.x*.43+aNormal.z*.31;
+    vec2 wind=vec2(.042*sin(wave),.022*cos(wave))*bend;
+    vec3 p=aNormal+vec3(rotated.x+wind.x,aPosition.y*aColor.w,rotated.y+wind.y);
+    vShadow=lightCoordinates(p);
+    vGrass=aMaterial.rgb*mix(.60,1.13,clamp(aPosition.y,0.0,1.0));
+    if(uPhotoMeadow>0)vGrass*=vec3(.83,.87,.80);
+    vec3 d=p-uEye;float z=dot(d,uForward);
+    const float n=.42,f=180.0;
+    gl_Position=vec4(dot(d,uRight)*uProjection.x,dot(d,uUp)*uProjection.y-z*.04,
+        (f+n)/(f-n)*z-2.0*f*n/(f-n),z);
+    vDepth=z;
+})GLSL";}
+inline std::string grassFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uShadowMap;
+uniform mediump int uShadowQuality,uAtmosphere;
+uniform mediump vec2 uShadowTexel;
+varying mediump vec3 vGrass;
+varying mediump float vDepth;
+)GLSL"+lightVarying+R"GLSL(float tap(vec2 p,float receiver){
+    vec2 d=texture2D(uShadowMap,p).rg;
+    return step(receiver,d.r+d.g/255.0);
+}
+float visibility(vec3 L){
+    if(uShadowQuality==0||vShadow.z<=0.0||vShadow.z>=1.0||vShadow.x<=0.0||vShadow.x>=1.0||vShadow.y<=0.0||vShadow.y>=1.0)return 1.0;
+    vec3 R=normalize(cross(vec3(0.0,1.0,0.0),L));
+    vec3 U=cross(L,R);vec2 grad=(68.0/120.0)*vec2(R.y,U.y)/max(L.y,.1);
+    float receiver=vShadow.z-(.00115+.00085*(1.0-L.y));
+    vec2 o=uShadowTexel*.75;
+    float v;
+    if(uShadowQuality==2){
+        vec2 a=vec2(-o.x,-o.y),b=vec2(o.x,-o.y),c=vec2(-o.x,o.y),d=o;
+        v=.25*(tap(vShadow.xy+a,receiver+dot(grad,a))+tap(vShadow.xy+b,receiver+dot(grad,b))+
+            tap(vShadow.xy+c,receiver+dot(grad,c))+tap(vShadow.xy+d,receiver+dot(grad,d)));
+    }else v=tap(vShadow.xy,receiver);
+    return mix(v,1.0,smoothstep(.45,.50,max(abs(vShadow.x-.5),abs(vShadow.y-.5))));
+}
+void main(){
+    vec3 L=normalize(vec3(-.42,.82,-.27));
+    vec3 base=vGrass*vGrass;
+    float direct=L.y*visibility(L);
+    // Leaf roots and tips have original tonal variation; a softly
+    // upward diffuse normal avoids metallic specular and extra samplers.
+    vec3 srgb=sqrt(max(base*(vec3(.42,.53,.65)+direct*vec3(.94,.85,.64)),vec3(0.0)));
+    float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
+    vec3 horizon=vec3(.64,.76,.81);
+    if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
+    gl_FragColor=vec4(mix(srgb,horizon,haze),1.0);
+})GLSL";}
 inline std::string shadowVertex(){return std::string(R"GLSL(attribute vec3 aPosition;
 )GLSL")+lightVarying+lightCoordinates+R"GLSL(void main(){vShadow=lightCoordinates(aPosition);gl_Position=vec4(vShadow*2.0-1.0,1.0);}
 )GLSL";}

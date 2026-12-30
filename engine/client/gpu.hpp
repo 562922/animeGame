@@ -7,6 +7,7 @@
 #include "mesh.hpp"
 #include "visibility.hpp"
 #include "vegetation_lod.hpp"
+#include "dense_grass.hpp"
 #include "shaders.hpp"
 #include "gpu_timer.hpp"
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
@@ -38,7 +39,7 @@ namespace aincrad_render {
  X(PFNGLCREATEPROGRAMPROC,CreateProgram) X(PFNGLATTACHSHADERPROC,AttachShader) X(PFNGLBINDATTRIBLOCATIONPROC,BindAttribLocation) \
  X(PFNGLLINKPROGRAMPROC,LinkProgram) X(PFNGLGETPROGRAMIVPROC,GetProgramiv) X(PFNGLGETPROGRAMINFOLOGPROC,GetProgramInfoLog) \
  X(PFNGLDELETEPROGRAMPROC,DeleteProgram) X(PFNGLUSEPROGRAMPROC,UseProgram) X(PFNGLGETUNIFORMLOCATIONPROC,GetUniformLocation) \
- X(PFNGLUNIFORM1IPROC,Uniform1i) X(PFNGLUNIFORM2FPROC,Uniform2f) X(PFNGLUNIFORM3FPROC,Uniform3f) \
+ X(PFNGLUNIFORM1IPROC,Uniform1i) X(PFNGLUNIFORM1FPROC,Uniform1f) X(PFNGLUNIFORM2FPROC,Uniform2f) X(PFNGLUNIFORM3FPROC,Uniform3f) \
  X(PFNGLGENBUFFERSPROC,GenBuffers) X(PFNGLDELETEBUFFERSPROC,DeleteBuffers) X(PFNGLBINDBUFFERPROC,BindBuffer) \
  X(PFNGLBUFFERDATAPROC,BufferData) X(PFNGLENABLEVERTEXATTRIBARRAYPROC,EnableVertexAttribArray) X(PFNGLDISABLEVERTEXATTRIBARRAYPROC,DisableVertexAttribArray) \
  X(PFNGLVERTEXATTRIBPOINTERPROC,VertexAttribPointer) X(PFNGLDRAWARRAYSPROC,DrawArrays) X(PFNGLDRAWELEMENTSPROC,DrawElements) \
@@ -56,12 +57,30 @@ struct Gl {
 #undef MEMBER
     PFNGLMULTIDRAWARRAYSEXTPROC MultiDrawArrays{};
     PFNGLMULTIDRAWELEMENTSEXTPROC MultiDrawElements{};
+    using DrawInstancedProc=void (GL_APIENTRYP)(GLenum,GLint,GLsizei,GLsizei);
+    using DivisorProc=void (GL_APIENTRYP)(GLuint,GLuint);
+    DrawInstancedProc DrawInstanced{};DivisorProc Divisor{};
+    const char* instancePath{"unavailable"};
     void load(){
 #define LOAD(type,name) name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));if(!name)throw std::runtime_error("Missing GL function " #name);
         AINCRAD_GL_FUNCTIONS(LOAD)
 #undef LOAD
         // Optional extension: a non-null proc alone does not imply that
         // the current GLES context supports it.
+        const auto* version=GetString(GL_VERSION);
+        const auto* v=version?reinterpret_cast<const char*>(version):"";
+        const bool core=std::strncmp(v,"OpenGL ES ",10)==0&&v[10]>='3'&&v[10]<='9';
+        const auto instancing=[&](const char* draw,const char* divisor,const char* path){
+            const auto d=reinterpret_cast<DrawInstancedProc>(SDL_GL_GetProcAddress(draw));
+            const auto a=reinterpret_cast<DivisorProc>(SDL_GL_GetProcAddress(divisor));
+            if(d&&a){DrawInstanced=d;Divisor=a;instancePath=path;return true;}
+            return false;
+        };
+        if(!(core&&instancing("glDrawArraysInstanced","glVertexAttribDivisor","GLES3 core"))){
+            if(!(SDL_GL_ExtensionSupported("GL_EXT_instanced_arrays")&&instancing("glDrawArraysInstancedEXT","glVertexAttribDivisorEXT","EXT"))&&
+                SDL_GL_ExtensionSupported("GL_ANGLE_instanced_arrays"))
+                instancing("glDrawArraysInstancedANGLE","glVertexAttribDivisorANGLE","ANGLE");
+        }
         if(SDL_GL_ExtensionSupported("GL_EXT_multi_draw_arrays")){
             MultiDrawArrays=reinterpret_cast<PFNGLMULTIDRAWARRAYSEXTPROC>(SDL_GL_GetProcAddress("glMultiDrawArraysEXT"));
             MultiDrawElements=reinterpret_cast<PFNGLMULTIDRAWELEMENTSEXTPROC>(SDL_GL_GetProcAddress("glMultiDrawElementsEXT"));
@@ -76,6 +95,14 @@ class Gpu {
     GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},treeMesh{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
     GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{},canopyTexture{},cloudTexture{},photoTextures[2]{},meadowTextures[2]{};
     int shadowSize{},activeShadow{},activePhoto{},activeMeadow{};
+    GLuint grassProgram{},grassTufts[2]{},grassStream[2]{};
+    std::array<GLsizei,2> grassVertices{};
+    std::array<std::uint64_t,2> uploadedGrassRevision{UINT64_MAX,UINT64_MAX};
+    struct GrassUniforms{GLint eye,right,up,forward,projection,wind,shadowQuality,shadowTexel,atmosphere,meadow;} grassU{};
+    dense_grass::Field grassField;
+    dense_grass::Selection grassSelection;
+    bool grassReady{},activeDense{};
+    std::size_t grassDraws{},grassInstances{},grassTriangles{},grassBytes{},grassUploads{},grassReuses{};
     bool photoReady{},meadowReady{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
@@ -189,6 +216,79 @@ class Gpu {
         for(const auto& x:v)p.push_back({x.x,x.y,x.z});
         gl.BindBuffer(GL_ARRAY_BUFFER,b);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(p.size()*sizeof(p[0])),p.data(),GL_STATIC_DRAW);
     }
+    void releaseDense(){
+        if(gl.DeleteBuffers){gl.DeleteBuffers(2,grassTufts);gl.DeleteBuffers(2,grassStream);}
+        if(grassProgram&&gl.DeleteProgram)gl.DeleteProgram(grassProgram);
+        grassTufts[0]=grassTufts[1]=grassStream[0]=grassStream[1]=grassProgram=0;grassReady=activeDense=false;
+        grassField={};grassSelection={};uploadedGrassRevision={UINT64_MAX,UINT64_MAX};
+    }
+    void initDense(){
+        if(!gl.DrawInstanced||!gl.Divisor)return;
+        try{
+            grassField=dense_grass::makeField();
+            if(!dense_grass::validField(grassField))throw std::runtime_error("Invalid dense grass field");
+            grassSelection.initialize(grassField.instances.size());
+            grassProgram=link(shaders::grassVertex(),shaders::grassFragment());
+            gl.UseProgram(grassProgram);
+            const auto location=[&](const char* name){return gl.GetUniformLocation(grassProgram,name);};
+            grassU={location("uEye"),location("uRight"),location("uUp"),location("uForward"),location("uProjection"),
+                location("uWind"),location("uShadowQuality"),location("uShadowTexel"),location("uAtmosphere"),location("uPhotoMeadow")};
+            gl.Uniform1i(location("uShadowMap"),2);
+            gl.GenBuffers(2,grassTufts);gl.GenBuffers(2,grassStream);
+            for(unsigned i=0;i<2;i++){
+                const auto mesh=dense_grass::tuft(i==1);
+                grassVertices[i]=GLsizei(mesh.size());
+                gl.BindBuffer(GL_ARRAY_BUFFER,grassTufts[i]);
+                gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh.size()*sizeof(mesh[0])),mesh.data(),GL_STATIC_DRAW);
+            }
+            if(!grassTufts[0]||!grassTufts[1]||!grassStream[0]||!grassStream[1]||gl.GetError()!=GL_NO_ERROR)
+                throw std::runtime_error("Dense grass buffer initialization failed");
+            grassReady=true;
+        }catch(const std::exception& e){
+            std::cerr<<"Dense grass optional fallback: "<<e.what()<<"\n";releaseDense();
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        }
+        gl.UseProgram(program);
+    }
+    void grassBatch(unsigned tier,const std::vector<dense_grass::Instance>& instances,bool upload=true){
+        if(instances.empty())return;
+        using dense_grass::Instance;
+        attributes(15);gl.BindBuffer(GL_ARRAY_BUFFER,grassTufts[tier]);
+        gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(dense_grass::Point),nullptr);
+        gl.Divisor(0,0);
+        gl.BindBuffer(GL_ARRAY_BUFFER,grassStream[tier]);
+        if(upload)gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(instances.size()*sizeof(Instance)),instances.data(),GL_STREAM_DRAW);
+        gl.VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(Instance),nullptr);
+        gl.VertexAttribPointer(2,4,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(offsetof(Instance,cs)));
+        gl.VertexAttribPointer(3,4,GL_UNSIGNED_BYTE,GL_TRUE,sizeof(Instance),reinterpret_cast<void*>(offsetof(Instance,r)));
+        for(unsigned i=1;i<4;i++)gl.Divisor(i,1);
+        gl.DrawInstanced(GL_TRIANGLES,0,grassVertices[tier],GLsizei(instances.size()));
+        // Divisors are vertex-array state, not program state. Restore them
+        // even when the following draw uses a different shader/layout.
+        for(unsigned i=1;i<4;i++)gl.Divisor(i,0);
+    }
+    template<class Camera>
+    void drawDense(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,float wind,bool atmosphere,bool cache){
+        dense_grass::select(grassField,frustum,cullPoint(cam.eye),sceneHeight,culling,grassSelection);
+        gl.UseProgram(grassProgram);
+        gl.Uniform3f(grassU.eye,cam.eye.x,cam.eye.y,cam.eye.z);
+        gl.Uniform3f(grassU.right,cam.right.x,cam.right.y,cam.right.z);
+        gl.Uniform3f(grassU.up,cam.up.x,cam.up.y,cam.up.z);
+        gl.Uniform3f(grassU.forward,cam.forward.x,cam.forward.y,cam.forward.z);
+        gl.Uniform2f(grassU.projection,1.72f*screenH/screenW,1.72f);
+        gl.Uniform1f(grassU.wind,wind);
+        gl.Uniform1i(grassU.shadowQuality,activeShadow);
+        gl.Uniform2f(grassU.shadowTexel,1.f/std::max(1,shadowSize),1.f/std::max(1,shadowSize));
+        gl.Uniform1i(grassU.atmosphere,atmosphere?1:0);gl.Uniform1i(grassU.meadow,activeMeadow);
+        for(unsigned i=0;i<2;i++){
+            const auto& list=grassSelection.visible[i];
+            if(list.empty())continue;
+            const bool upload=!cache||uploadedGrassRevision[i]!=grassSelection.revision[i];
+            grassBatch(i,list,upload);
+            if(upload){uploadedGrassRevision[i]=grassSelection.revision[i];grassBytes+=list.size()*sizeof(dense_grass::Instance);++grassUploads;}else ++grassReuses;
+            ++grassDraws;grassInstances+=list.size();grassTriangles+=list.size()*std::size_t(grassVertices[i])/3;
+        }
+    }
     void fullscreen(GLuint p){
         gl.UseProgram(p);bindPosition(quad,2,2*sizeof(float));gl.DrawArrays(GL_TRIANGLES,0,6);
     }
@@ -282,7 +382,7 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        timer.release();
+        timer.release();releaseDense();
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
@@ -425,16 +525,18 @@ public:
         uploadCasters(shadowMeshes[1],highCast);shadowCounts[1]=GLsizei(highCast.size());
         overlay.reserve(16000);
         if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("GL buffer initialization failed");
+        initDense();
         std::cout<<"Depth renderer: "<<gl.GetString(GL_VERSION)<<" / "<<gl.GetString(GL_RENDERER)<<"\n";
+        std::cout<<"Dense grass instancing: "<<(grassReady?gl.instancePath:"legacy geometry fallback")<<"\n";
     }
     void begin(int w,int h){
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeDense=false;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true,bool denseGrass=true,float windPhase=0,bool grassCache=true){
         const unsigned i=detailed?1:0;
         upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
         frameVertices=dynamic.size();frameIndices=indices.size();
@@ -490,7 +592,8 @@ public:
         bind(staticMeshes[i]);
         for(const auto& span:visible)submittedStatic+=span.count;
         staticApiDraws=drawSpans(visible,false,multi);
-        vegetationSpans(trees,frustum,cullPoint(cam.eye),scaleApplied?h:screenH,detailed,lod,culling,vegetation,visible,cover);
+        activeDense=denseGrass&&cover&&lod&&detailed&&grassReady;
+        vegetationSpans(trees,frustum,cullPoint(cam.eye),scaleApplied?h:screenH,detailed,lod,culling,vegetation,visible,cover&&!activeDense);
         totalStatic+=vegetation.baseline;submittedStatic+=vegetation.submitted;drawsStatic+=visible.size();
         bind(treeMesh);
         staticApiDraws+=drawSpans(visible,false,multi);
@@ -503,6 +606,7 @@ public:
             for(const auto& span:visible)submittedActors+=span.count;
             drawsActors=visible.size();actorApiDraws=drawSpans(visible,true,multi);
         }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=actorApiDraws=1;}
+        if(activeDense)drawDense(cam,frustum,scaleApplied?h:screenH,culling,windPhase,atmosphere,grassCache);
         if(skyLast){
             gl.DepthMask(GL_FALSE);drawSky();gl.DepthMask(GL_TRUE);
         }
@@ -517,6 +621,16 @@ public:
     std::size_t staticSubmissions()const{return staticApiDraws;}
     std::size_t actorSubmissions()const{return actorApiDraws;}
     GpuTimer& benchmarkTimer(){return timer;}
+    bool denseGrassAvailable()const{return grassReady;}
+    bool denseGrassActive()const{return activeDense;}
+    const char* denseGrassPath()const{return grassReady?gl.instancePath:"legacy";}
+    std::size_t denseGrassDraws()const{return grassDraws;}
+    std::size_t denseGrassInstances()const{return grassInstances;}
+    std::size_t denseGrassTriangles()const{return grassTriangles;}
+    std::size_t denseGrassBytes()const{return grassBytes;}
+    std::size_t denseGrassUploads()const{return grassUploads;}
+    std::size_t denseGrassReuses()const{return grassReuses;}
+    const std::array<std::size_t,2>& denseGrassPatches()const{return grassSelection.patches;}
     bool groundPhotoAvailable()const{return photoReady;}
     int groundPhotoTier()const{return activePhoto;}
     bool meadowPhotoAvailable()const{return meadowReady;}
@@ -543,6 +657,39 @@ public:
     std::size_t actorDraws()const{return drawsActors;}
     // A real framebuffer readback: farther green triangle is submitted after
     // nearer red, then in reverse order. The same nearer pixel must win.
+    bool denseGrassSmoke(){
+        if(!grassReady)return false;
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        gl.UseProgram(grassProgram);
+        gl.Uniform3f(grassU.eye,0,.30f,0);gl.Uniform3f(grassU.right,1,0,0);
+        gl.Uniform3f(grassU.up,0,1,0);gl.Uniform3f(grassU.forward,0,0,1);gl.Uniform2f(grassU.projection,1.72f,1.72f);
+        gl.Uniform1f(grassU.wind,0);gl.Uniform1i(grassU.shadowQuality,0);
+        gl.Uniform1i(grassU.atmosphere,0);gl.Uniform1i(grassU.meadow,0);
+        const std::vector<dense_grass::Instance> sample{
+            {-.60f,0,2,1,0,.65f,.95f,220,20,25,255},
+            {.60f,0,2,0,1,.65f,.95f,20,220,25,255}
+        };
+        gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        grassBatch(1,sample);
+        std::array<unsigned char,64*64*4> image{};gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,image.data());
+        unsigned red=0,green=0,wrong=0;
+        for(unsigned y=0;y<64;y++)for(unsigned x=0;x<64;x++){
+            const auto i=(y*64+x)*4;
+            if(int(image[i])>int(image[i+1])+30){if(x<32)++red;else ++wrong;}
+            if(int(image[i+1])>int(image[i])+30){if(x>=32)++green;else ++wrong;}
+        }
+        std::array<unsigned char,64*64*4> reused{},windy{};
+        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);grassBatch(1,sample,false);
+        gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,reused.data());
+        gl.Uniform1f(grassU.wind,3.14159265f);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);grassBatch(1,sample,false);
+        gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,windy.data());
+        unsigned changed=0;
+        for(std::size_t i=0;i<image.size();i+=4)if(image[i]!=windy[i]||image[i+1]!=windy[i+1]||image[i+2]!=windy[i+2])++changed;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
+        return red>10&&green>10&&wrong==0&&image==reused&&changed>10&&check();
+    }
     bool depthSmoke(){
         begin(64,64);gl.Viewport(0,0,64,64);
         if(!scaledTarget(64,64))return false;

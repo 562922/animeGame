@@ -1,0 +1,146 @@
+#pragma once
+#include "flora.hpp"
+#include "vegetation_lod.hpp"
+#include <cstdint>
+#include <cstddef>
+
+namespace aincrad_render::dense_grass {
+using flora::Point;
+using flora::Rgb;
+using flora::random;
+
+// Original shared tuft silhouette. The local dimensions are normalized;
+// the instance chooses horizontal spread, height, yaw and leaf color.
+inline constexpr float localRadius=.55f,windRadius=.05f;
+inline constexpr unsigned highBlades=7,lowBlades=4;
+inline std::vector<Point> tuft(bool detailed){
+    std::vector<Point> out;out.reserve((detailed?highBlades*9:lowBlades*3));
+    for(unsigned i=0;i<(detailed?highBlades:lowBlades);i++){
+        const float a=2*flora::pi*float(i)/highBlades+.29f*random(i*97+8);
+        const Point along{std::cos(a),0,std::sin(a)},side{-along.z,0,along.x};
+        const float height=.68f+.30f*random(i*71+11),lean=.18f+.18f*random(i*71+21);
+        const float width=.035f+.030f*random(i*71+31);
+        const Point root=along*(.035f+.075f*random(i*71+41));
+        const Point mid=root+Point{0,height*.58f,0}+along*(lean*.28f);
+        const Point tip=root+Point{0,height,0}+along*lean;
+        const Point left=root-side*width,right=root+side*width;
+        const Point ml=mid-side*(width*.55f),mr=mid+side*(width*.55f);
+        if(detailed)out.insert(out.end(),{left,right,mr,left,mr,ml,ml,mr,tip});
+        else out.insert(out.end(),{left,right,tip});
+    }
+    return out;
+}
+struct Instance {
+    float x{},y{},z{},cs{},sn{},width{},height{};
+    std::uint8_t r{},g{},b{},a{255};
+};
+static_assert(sizeof(Instance)==32&&offsetof(Instance,r)==28,"Dense grass instance layout");
+struct Patch {std::size_t first{},low{},high{}; Bounds bounds;};
+struct Field {std::vector<Instance> instances;std::vector<Patch> patches;};
+inline constexpr unsigned cells=24,maxLow=cells,maxHigh=cells*4,patchCount=144;
+inline CullPoint transformed(const Instance& i,Point p){
+    return {i.x+i.width*(i.cs*p.x+i.sn*p.z),i.y+i.height*p.y,i.z+i.width*(-i.sn*p.x+i.cs*p.z)};
+}
+inline void addInstance(Field& f,Patch& patch,float x0,float x1,float z0,float z1,unsigned cell,unsigned sub,std::uint32_t seed){
+    const auto h=seed+cell*409u+sub*71u;
+    constexpr float inset=.32f;
+    const float xSpan=x1-x0-2*inset,zSpan=z1-z0-2*inset;
+    const unsigned ix=cell%4*2+sub%2,iz=cell/4*2+sub/2;
+    const float angle=2*flora::pi*random(h+3),dry=random(h+13),shade=.87f+.24f*random(h+29);
+    const Rgb palette=dry>.84f?Rgb{126,132,70}:dry<.2f?Rgb{67,105,46}:Rgb{88,128,55};
+    const auto col=flora::tint(palette,shade);
+    Instance i{x0+inset+xSpan*(ix+.14f+.72f*random(h+9))/8.f,.008f,
+        z0+inset+zSpan*(iz+.14f+.72f*random(h+19))/12.f,
+        std::cos(angle),std::sin(angle),.32f+.16f*random(h+5),.21f+.29f*random(h+7),
+        col[0],col[1],col[2],255};
+    f.instances.push_back(i);
+    const float r=localRadius*i.width+windRadius;
+    patch.bounds.include({i.x-r,i.y,i.z-r});patch.bounds.include({i.x+r,i.y+i.height,i.z+r});
+}
+inline Field makeField(){
+    Field f;f.patches.reserve(patchCount);f.instances.reserve(patchCount*maxHigh);
+    for(int sign:{-1,1})for(int ix=0;ix<6;ix++)for(int iz=0;iz<12;iz++){
+        const float lo=4.05f+ix*3.2f,hi=lo+3.2f,x0=sign>0?lo:-hi,x1=sign>0?hi:-lo;
+        const float z0=-23.6f+iz*3.92f,z1=z0+3.92f;
+        const auto seed=hash(197u+unsigned(ix*127+iz*23+(sign>0?10031:0)));
+        Patch p;p.first=f.instances.size();
+        std::array<int,cells> preferred{};preferred.fill(-1);
+        const float density=.70f+.28f*random(seed+113u);
+        // One randomly chosen subcell per coarser cell, followed by the
+        // additional dense anchors. The low tier is literally a prefix.
+        for(unsigned c=0;c<cells;c++){
+            if(c&&random(seed+c*313u+17)>density)continue;
+            preferred[c]=int(hash(seed+c*313u)%4u);
+            addInstance(f,p,x0,x1,z0,z1,c,unsigned(preferred[c]),seed);
+        }
+        p.low=f.instances.size()-p.first;
+        std::array<unsigned,maxHigh-maxLow> extras{};unsigned extraCount=0;
+        for(unsigned c=0;c<cells;c++){
+            if(preferred[c]<0)continue;
+            for(unsigned sub=0;sub<4;sub++)if(sub!=unsigned(preferred[c])&&random(seed+c*251u+sub*47u+3)<.72f+.24f*density)
+                extras[extraCount++]=c*4+sub;
+        }
+        // A deterministic shuffled prefix keeps progressively added low
+        // anchors dispersed across the patch, not in a strip along one edge.
+        std::sort(extras.begin(),extras.begin()+extraCount,[&](unsigned a,unsigned b){
+            const auto ha=hash(seed+a*971u+173),hb=hash(seed+b*971u+173);
+            return ha==hb?a<b:ha<hb;
+        });
+        for(unsigned i=0;i<extraCount;i++)addInstance(f,p,x0,x1,z0,z1,extras[i]/4,extras[i]%4,seed);
+        p.high=f.instances.size()-p.first;f.patches.push_back(p);
+    }
+    return f;
+}
+inline bool validField(const Field& f){
+    if(f.patches.size()!=patchCount||f.instances.size()>patchCount*maxHigh)return false;
+    std::size_t next=0;
+    for(const auto& p:f.patches){
+        if(p.first!=next||!p.bounds.valid()||!p.low||p.low>maxLow||p.high<p.low||p.high>maxHigh||p.high>f.instances.size()-next)return false;
+        next+=p.high;
+    }
+    return next==f.instances.size();
+}
+struct Selection{
+    std::vector<VegetationTier> previous;
+    std::array<std::vector<Instance>,2> visible;
+    std::array<std::vector<DrawSpan>,2> selected,scratch;
+    std::array<std::uint64_t,2> revision{};
+    std::array<std::size_t,2> patches{};
+    void initialize(std::size_t capacity){
+        previous.assign(patchCount,VegetationTier::Distant);
+        for(auto& list:visible){list.clear();list.reserve(capacity);}
+        for(auto* pair:{&selected,&scratch})for(auto& list:*pair){list.clear();list.reserve(patchCount);}
+        revision={};patches={};
+    }
+};
+inline void select(const Field& field,const Frustum& frustum,CullPoint eye,int sceneHeight,bool culling,Selection& state){
+    if(state.previous.size()!=field.patches.size())state.initialize(field.instances.size());
+    state.patches={};for(auto& list:state.scratch)list.clear();
+    for(std::size_t i=0;i<field.patches.size();i++){
+        const auto& p=field.patches[i];
+        VegetationObject object;object.bounds=p.bounds;object.groundCover=true;
+        const float pixels=projectedExtent(p.bounds,eye,sceneHeight);
+        const auto tier=selectTier(object,pixels,true,state.previous[i]);
+        state.previous[i]=tier;
+        if(tier==VegetationTier::Distant||(culling&&!frustum.visible(p.bounds)))continue;
+        const unsigned kind=tier==VegetationTier::High?1u:0u;
+        // Near low-tier patches retain all or nearly all anchors; distant
+        // low-tier patches thin a stable shuffled subset. This reduces the
+        // obvious rectangles at the high/low border without adding geometry
+        // to the distant preset.
+        const float extra=std::clamp((pixels-65.f)/85.f,0.f,1.f);
+        const auto count=kind?p.high:p.low+std::size_t(extra*float(p.high-p.low));
+        state.scratch[kind].push_back({p.first,count});++state.patches[kind];
+    }
+    for(unsigned i=0;i<2;i++){
+        const auto same=[](const DrawSpan& a,const DrawSpan& b){return a.first==b.first&&a.count==b.count;};
+        if(state.selected[i].size()==state.scratch[i].size()&&
+            std::equal(state.selected[i].begin(),state.selected[i].end(),state.scratch[i].begin(),same))continue;
+        state.selected[i].swap(state.scratch[i]);
+        auto& list=state.visible[i];list.clear();
+        for(const auto& span:state.selected[i])
+            list.insert(list.end(),field.instances.begin()+span.first,field.instances.begin()+span.first+span.count);
+        ++state.revision[i];
+    }
+}
+} // namespace aincrad_render::dense_grass

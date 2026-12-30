@@ -34,9 +34,10 @@ class ScenePose {
     }
 public:
     ActorPose player;
+    float windPhase{};
     std::array<ActorPose,3> enemies{};
     void reset(const cardinal::VerticalSlice& game){
-        player={};player.heading=game.yaw();lastPlayer=game.position();life=game.player().life;
+        windPhase=0;player={};player.heading=game.yaw();lastPlayer=game.position();life=game.player().life;
         for(unsigned i=0;i<enemies.size();i++){
             const auto& e=game.enemies()[i];
             enemies[i]={};enemies[i].heading=std::atan2(lastPlayer.x-e.position.x,lastPlayer.z-e.position.z);
@@ -48,6 +49,7 @@ public:
         if(!initialized){reset(game);return;}
         if(!(dt>0.f)||!std::isfinite(dt))return;
         dt=std::min(dt,.05f);
+        windPhase=std::fmod(windPhase+dt*1.8f,poseTau);
         if(life!=game.player().life&&game.player().life==cardinal::Life::Alive){reset(game);return;}
         move(player,lastPlayer,game.position(),dt,1.5f);
         player.attackAge=std::min(1.f,player.attackAge+dt);
