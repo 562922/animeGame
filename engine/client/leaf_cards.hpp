@@ -139,19 +139,20 @@ inline std::vector<Image> mipChain(Image source= spray(),bool photographic=false
 }
 // Tangential sprays over a crown lobe. Their outward normal is adjusted
 // upward in the shader for diffuse foliage rather than planar plastic.
-inline void cluster(std::vector<flora::Face>& out,flora::Point center,flora::Point radius,flora::Rgb base,std::uint32_t seed,unsigned count){
+inline void cluster(std::vector<flora::Face>& out,flora::Point center,flora::Point radius,flora::Rgb base,std::uint32_t seed,unsigned count,bool porous=false){
     using namespace flora;
     for(unsigned i=0;i<count;i++){
         const auto h=seed+i*193u;
         const float angle=2*pi*(float(i)+.5f*random(h+1))/count;
         const float y=-.40f+1.28f*random(h+2),r=std::sqrt(1-y*y);
         const Point outward{r*std::cos(angle),y,r*std::sin(angle)};
-        const Point p=center+Point{radius.x*outward.x,radius.y*outward.y,radius.z*outward.z}*(.97f+.16f*random(h+3));
+        const float shell=porous?(i%3==0?.67f+.20f*random(h+3):.88f+.18f*random(h+3)):(.97f+.16f*random(h+3));
+        const Point p=center+Point{radius.x*outward.x,radius.y*outward.y,radius.z*outward.z}*shell;
         const Point normal=unit(outward+Point{0,.22f,0});
         const Point u=unit(cross(normal,Point{0,1,0})),v=unit(cross(u,normal));
         const float turn=(random(h+4)-.5f)*1.4f;
         const Point right=u*std::cos(turn)+v*std::sin(turn),up=v*std::cos(turn)-u*std::sin(turn);
-        const float extent=(.58f+.25f*random(h+5))*std::max({radius.x,radius.y,radius.z});
+        const float extent=(porous?.60f+.27f*random(h+5):.58f+.25f*random(h+5))*std::max({radius.x,radius.y,radius.z});
         const auto a=p-right*extent-up*extent,b=p+right*extent-up*extent,c=p+right*extent+up*extent,d=p-right*extent+up*extent;
         const auto color=tint(base,1.01f+.23f*random(h+6));
         out.push_back({{a,b,c},color,Surface::Foliage,false,true,{normal,normal,normal},{{{0,0},{1,0},{1,1}}}});

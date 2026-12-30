@@ -106,7 +106,11 @@ class Gpu {
     struct RockUniforms{GLint eye,right,up,forward,projection,shadow,shadowTexel,relief,atmosphere;} rockU{};
     bool rockReady{},activeRock{};
     std::size_t rockInstances{},rockTriangles{},rockDraws{},rockBytes{};
-    GLuint leafProgram{},leafMesh{},leafTexture{};
+    GLuint leafProgram{},leafMesh{},leafTexture{},airyTreeMesh{},airyLeafMesh{};
+    std::vector<VegetationObject> airyTrees;
+    std::vector<leaf_cards::Object> airyLeafRanges;
+    VegetationSelection coverOnlySelection;
+    bool airyReady{},activeAiry{};
     std::vector<leaf_cards::Object> leafRanges;
     struct LeafUniforms{GLint eye,right,up,forward,projection,shadow,atmosphere;} leafU{};
     std::size_t leafVertices{},leafDraws{};
@@ -278,7 +282,14 @@ class Gpu {
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);gl.UseProgram(program);
     }
+    void releaseAiry(){
+        if(airyTreeMesh&&gl.DeleteBuffers)gl.DeleteBuffers(1,&airyTreeMesh);
+        if(airyLeafMesh&&gl.DeleteBuffers)gl.DeleteBuffers(1,&airyLeafMesh);
+        airyTreeMesh=airyLeafMesh=0;airyReady=activeAiry=false;
+        airyTrees.clear();airyLeafRanges.clear();coverOnlySelection.reset();
+    }
     void releaseLeaves(){
+        releaseAiry();
         if(leafMesh&&gl.DeleteBuffers)gl.DeleteBuffers(1,&leafMesh);
         if(leafTexture&&gl.DeleteTextures)gl.DeleteTextures(1,&leafTexture);
         if(leafProgram&&gl.DeleteProgram)gl.DeleteProgram(leafProgram);
@@ -325,7 +336,7 @@ class Gpu {
     }
     template<class Camera>
     void drawLeaves(const Camera& cam,const Frustum& frustum,bool culling,bool multi,bool atmosphere){
-        leaf_cards::spans(leafRanges,vegetation,frustum,culling,visible);
+        leaf_cards::spans(activeAiry?airyLeafRanges:leafRanges,vegetation,frustum,culling,visible);
         if(visible.empty())return;
         gl.UseProgram(leafProgram);
         gl.Uniform3f(leafU.eye,cam.eye.x,cam.eye.y,cam.eye.z);
@@ -335,7 +346,7 @@ class Gpu {
         gl.Uniform2f(leafU.projection,1.72f*screenH/screenW,1.72f);
         gl.Uniform1i(leafU.shadow,activeShadow);gl.Uniform1i(leafU.atmosphere,atmosphere?1:0);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,leafTexture);
-        bind(leafMesh);for(const auto s:visible)leafVertices+=s.count;
+        bind(activeAiry?airyLeafMesh:leafMesh);for(const auto s:visible)leafVertices+=s.count;
         leafDraws=drawSpans(visible,false,multi);
         gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);gl.UseProgram(program);
     }
@@ -652,6 +663,23 @@ public:
         std::cout<<"Depth renderer: "<<gl.GetString(GL_VERSION)<<" / "<<gl.GetString(GL_RENDERER)<<"\n";
         std::cout<<"Dense grass instancing: "<<(grassReady?gl.instancePath:"legacy geometry fallback")<<"\n";
     }
+    void initAiryCanopy(const std::vector<Vertex>& opaque,const std::vector<VegetationObject>& objects,
+                        const std::vector<Vertex>& cards,const std::vector<leaf_cards::Object>& cardObjects){
+        if(!leafReady||!leafPhotoReady||opaque.empty()||cards.empty())return;
+        try{
+            if(objects.size()!=cardObjects.size()||!completeVegetation(objects,opaque.size())||!leaf_cards::valid(cardObjects,cards.size())||
+               std::any_of(objects.begin(),objects.end(),[](const auto& o){return o.groundCover;}))
+                throw std::runtime_error("Invalid airy canopy ranges");
+            airyTrees=objects;airyLeafRanges=cardObjects;
+            gl.GenBuffers(1,&airyTreeMesh);gl.GenBuffers(1,&airyLeafMesh);
+            upload(airyTreeMesh,opaque,GL_STATIC_DRAW);upload(airyLeafMesh,cards,GL_STATIC_DRAW);
+            if(!airyTreeMesh||!airyLeafMesh||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Airy canopy upload failed");
+            airyReady=true;
+        }catch(const std::exception& e){
+            std::cerr<<"Optional airy canopy fallback: "<<e.what()<<"\n";releaseAiry();
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        }
+    }
     void initScannedRock(const scanned_rock::Asset& asset,const std::vector<scanned_rock::Placement>& rocks,
                          const std::vector<Vertex>& filtered,const std::vector<SpatialRange>& ranges,const std::vector<Vertex>& casters){
         if(!gl.DrawInstanced||!gl.Divisor||rocks.empty())return;
@@ -689,7 +717,7 @@ public:
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
     }
     void begin(int w,int h){
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeDense=false;activeRock=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -754,10 +782,21 @@ public:
         staticApiDraws=drawSpans(visible,false,multi);
         if(activeRock)drawRocks(cam,frustum,scaleApplied?h:screenH,culling,lod,relief,atmosphere);
         activeDense=denseGrass&&cover&&lod&&detailed&&grassReady;
-        vegetationSpans(trees,frustum,cullPoint(cam.eye),scaleApplied?h:screenH,detailed,lod,culling,vegetation,visible,cover&&!activeDense);
+        activeAiry=detailed&&leafCards&&airyReady&&leafPhotoReady;
+        const int sceneHeight=scaleApplied?h:screenH;
+        vegetationSpans(activeAiry?airyTrees:trees,frustum,cullPoint(cam.eye),sceneHeight,detailed,lod,culling,vegetation,visible,cover&&!activeDense);
         totalStatic+=vegetation.baseline;submittedStatic+=vegetation.submitted;drawsStatic+=visible.size();
-        bind(treeMesh);
+        bind(activeAiry?airyTreeMesh:treeMesh);
         staticApiDraws+=drawSpans(visible,false,multi);
+        // The alternate buffer contains only trees. Preserve the separately
+        // stored original ground cover on devices with no dense instancing.
+        if(activeAiry&&cover&&!activeDense){
+            vegetationSpans(trees,frustum,cullPoint(cam.eye),sceneHeight,detailed,lod,culling,coverOnlySelection,visible,true,false);
+            totalStatic+=coverOnlySelection.baseline;submittedStatic+=coverOnlySelection.submitted;drawsStatic+=visible.size();
+            vegetation.baseline+=coverOnlySelection.baseline;vegetation.submitted+=coverOnlySelection.submitted;
+            vegetation.coverSubmitted=coverOnlySelection.coverSubmitted;vegetation.coverByTier=coverOnlySelection.coverByTier;
+            bind(treeMesh);staticApiDraws+=drawSpans(visible,false,multi);
+        }
         bind(stream);
         submittedActors=0;drawsActors=0;actorApiDraws=0;
         if(!indices.empty()&&!actorRanges.empty()&&completeRanges(actorRanges,indices.size())){
@@ -787,6 +826,8 @@ public:
     std::size_t leafCardDraws()const{return leafDraws;}
     bool leafCardAvailable()const{return leafReady;}
     bool photoLeafAvailable()const{return leafPhotoReady;}
+    bool airyCanopyAvailable()const{return airyReady;}
+    bool airyCanopyActive()const{return activeAiry;}
     bool scannedRockAvailable()const{return rockReady;}
     bool scannedRockActive()const{return activeRock;}
     std::size_t scannedRockInstances()const{return rockInstances;}

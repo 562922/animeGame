@@ -53,8 +53,9 @@ inline void organicLobe(std::vector<Face>& out,Point center,Point radius,Rgb bas
         else{face(a,b,c,color);face(a,c,d,color);}
     }
 }
-inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::vector<Face>* cards=nullptr){
+inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::vector<Face>* cards=nullptr,bool airy=false){
     const bool high=detail==Detail::High,far=detail==Detail::Distant;
+    const bool porous=airy&&cards&&!far;
     std::vector<Face> out;out.reserve(high?organicHighBudget:far?organicFarBudget:organicLowBudget);
     const float height=.88f+.25f*random(seed+1),spread=.84f+.32f*random(seed+2);
     const float turn=2*pi*random(seed+4),lean=.29f+.32f*random(seed+7);
@@ -75,15 +76,18 @@ inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::
     }
     const int sides=high?9:far?5:7,rings=high?4:3;
     const auto clusterMain=[&](Point p,Point r,Rgb c,std::uint32_t h){
-        organicLobe(out,p,r,c,h,sides,rings);
-        if(high)fringe(out,p,r,c,h+481,9);
-        if(cards&&!far)leaf_cards::cluster(*cards,p,r,c,h+991,high?leaf_cards::highSprays:leaf_cards::lowSprays);
+        // The photo-only variant uses a smaller interior scaffold and
+        // additional offset leaf sprays in the inner/outer crown shell.
+        organicLobe(out,p,porous?r*(high?.62f:.80f):r,c,h,porous&&!high?5:sides,porous&&high?3:rings);
+        if(high&&!porous)fringe(out,p,r,c,h+481,9);
+        if(cards&&!far)leaf_cards::cluster(*cards,p,r,c,h+991,
+            porous?(high?18u:8u):(high?leaf_cards::highSprays:leaf_cards::lowSprays),porous);
     };
     const auto clusterSmall=[&](Point p,Point r,Rgb c,std::uint32_t h){
         if(far)return;
-        organicLobe(out,p,r,c,h,high?7:6,high?4:3);
-        if(high)fringe(out,p,r,c,h+781,5);
-        if(cards&&high)leaf_cards::cluster(*cards,p,r,c,h+971,leaf_cards::smallSprays);
+        organicLobe(out,p,porous?r*(high?.57f:.77f):r,c,h,high?7:porous?5:6,high&&!porous?4:3);
+        if(high&&!porous)fringe(out,p,r,c,h+781,5);
+        if(cards&&(high||porous))leaf_cards::cluster(*cards,p,r,c,h+971,porous?(high?8u:3u):leaf_cards::smallSprays,porous);
     };
     // A principal elevated crown; small offset lobes create irregular
     // leaf edges rather than one geometric sphere.

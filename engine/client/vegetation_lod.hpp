@@ -68,7 +68,7 @@ struct VegetationSelection {
 };
 inline void vegetationSpans(const std::vector<VegetationObject>& objects,const Frustum& frustum,
                             CullPoint eye,int sceneHeight,bool high,bool lod,bool culling,
-                            VegetationSelection& state,std::vector<DrawSpan>& spans,bool cover=true){
+                            VegetationSelection& state,std::vector<DrawSpan>& spans,bool cover=true,bool treesEnabled=true){
     spans.clear();state.visibleByTier.fill(0);state.coverByTier.fill(0);state.submitted=state.baseline=state.coverSubmitted=0;
     if(state.tiers.size()!=objects.size()){
         state.tiers.clear();state.tiers.reserve(objects.size());
@@ -76,6 +76,7 @@ inline void vegetationSpans(const std::vector<VegetationObject>& objects,const F
     }
     for(std::size_t i=0;i<objects.size();i++){
         const auto& o=objects[i];
+        if(!treesEnabled&&!o.groundCover)continue;
         const auto base=baselineTier(o,high);
         state.baseline+=o.levels[tierIndex(base)].count;
         const auto selected=lod&&(!o.groundCover||cover)?selectTier(o,projectedExtent(o.bounds,eye,sceneHeight),high,state.tiers[i]):base;

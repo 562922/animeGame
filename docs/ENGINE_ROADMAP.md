@@ -1180,3 +1180,84 @@ off mean/p50/p95 104.02/92.86/194.30 ms, photo on
 2,988 in one draw and same other scene counts. No reliable
 performance change established from this noisy software comparison,
 and no real-device 120 fps qualification.
+
+### More open photo canopy geometry with a bounded alternate buffer
+
+When the photo leaf texture and its optional alternate mesh upload are
+available, the high preset uses a more open original broadleaf
+geometry kit. The original tree placement, trunk and branch anchors
+are retained. Smaller interior scaffold lobes and irregular inner/outer
+shell photo sprays replace much of the original dense opaque fringe.
+The distant tree tier remains the old opaque silhouette. Intermediate
+trees use simpler five-sided supports and reduced card counts,
+whereas near trees keep the finer branch kit and denser photo sprays.
+This noticeably reduces the repeated opaque-sphere appearance and
+creates layered leaf silhouettes and exposed branches. It remains a
+stylized approximation, not a scanned complete tree or AAA art.
+
+The separate tree-only VBO and card VBO are uploaded once, containing
+all three bounded tiers for the 29 trees but no duplicate grass
+patches. The selected tiers use bounds including the full card and
+opaque geometry; existing hysteretic projected LOD and conservative
+frustum culling apply. If dense grass instancing is absent or disabled,
+a cover-only filter submits the original ground-cover ranges instead
+of also resubmitting the old trees. Medium/low, SDL fallback,
+`--solid-canopy`, `--no-photo-leaves`, missing asset or optional
+upload failure preserve the original tree geometry. `--no-leaf-cards`
+also retains original opaque trees instead of leaving a reduced
+interior scaffold exposed. `--solid-canopy` retains the same photo
+texture for apples-to-apples geometry comparisons.
+
+Original distant, low and high opaque counts were 210/428/1624
+triangles, with 0/48/204 extra spray triangles. The alternate tiers
+have 210/356/892 opaque triangles and 0/132/408 photo-card triangles:
+distant unchanged, low 488 combined instead of 476, near 1,300
+instead of 1,828 (28.9% fewer triangles). The final straight view
+submits 12,828 opaque tree vertices plus 5,220 card vertices,
+18,048 combined versus 20,964 before (13.9% fewer). More alpha
+coverage introduces possible fragment overdraw; this geometry
+reduction alone does not establish a frame-rate improvement.
+The previous fixed original tree shadow proxy approximates overall
+leaf volume and remains independent of camera-facing detail; the
+photo sprays do not cast shadows. `--full-tree-shadows` still chooses
+the original full opaque caster diagnostic. No collision, floor
+data or gameplay changes.
+
+The pure canopy test verifies per-tier budgets, finite normal and
+nondegenerate geometry, conservative enclosing bounds, no-card original
+fallback, non-casting sprays, and a cover-only range that does not
+draw trees. Final straight screenshot mean RGB difference from
+solid 1.293/255, 28,650 pixels above five levels; the solid capture
+exactly matches the previous source-photo foliage build. The final
+airy crown preserves the first experimental version's appearance
+while further reducing intermediate support meshes and cards.
+
+The alternate tree-only resident mesh contains 78,678 opaque and
+24,948 card vertices across all 29 instances and tiers (the original
+14-float vertex layout, approximately 5.8 MB combined base VBO data).
+The fallback buffers are intentionally retained for this bounded scene;
+future large streamed regions should share instanced prototypes or load
+only needed chunks rather than duplicate full-region fallback meshes.
+
+Compact intermediate tuning differs from the first airy experiment by
+mean RGB 0.660/255, 15,695 pixels above five levels, retaining the more
+open crown silhouette with fewer triangles. Final orbit culling on/off
+is pixel-identical. The missing-photo capture matches the original
+procedural leaf/solid crown scene exactly. The explicit legacy-grass
+test reports airy canopy active and 32 low/2 high ground-cover patches
+with 6,363 vertices, no dense instances; it does not submit old trees
+again. Actual GLES3 high/orbit, forced GLES2 high and touch, and SDL
+touch smoke passed. All 22 strict native UBSan tests, eight Node unit
+tests and isolated legacy smoke passed.
+
+Normal latest-tick workload at 960 × 600, 60 warm-up and 240 measured
+frames uncapped/no-VSync on Mesa llvmpipe: solid mean/p50/p95
+107.33/107.85/167.22 ms, airy 110.09/115.07/164.26 ms. Elapsed
+query p50 105.91/106.57 ms, 239/238 of 240 samples. Peak opaque tree
+vertices 23,868 versus 18,708, and peak leaf card vertices 2,988
+versus 7,632, one leaf API draw in both; these separately reported
+maxima need not occur in the same frame. Same route end and other
+scene counts. Comparable software workload in this paired run,
+with lower straight-view aggregate geometry but increased cutout
+coverage; no reliable timing improvement or physical-device
+qualification is established.
