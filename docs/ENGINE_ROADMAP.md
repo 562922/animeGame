@@ -112,7 +112,10 @@ periodic UVs, mipmapping, explicit surface types and roughness, plus simple
 terrain silhouettes, foliage and an original segmental stone arch. High and
 medium use surface detail; medium and low use simplified meshes. The playable
 geometry is still bounded and flat; surrounding hills are visual only. Original
-low-poly geometric models are not final authored art. The directional shadow
+procedurally assembled character and creature meshes have smooth analytic
+normals, object-local surface coordinates, reusable indexed sphere samples,
+and independent presentation-only fixed-tick movement and damage-triggered
+poses. These are still not final authored art. The directional shadow
 pass uses a fixed test-field light projection, explicit static caster meshes,
 a shared streamed dynamic mesh, portable RGBA8-packed depth and 16-bit depth
 renderbuffer, low/medium/high quality, slope-corrected PCF and edge fade.
@@ -122,7 +125,7 @@ movement beyond that tolerance invalidate it.
 Decorative distant terrain and grass receive shadows but do not cast them in
 this specific flat-field test. Frustum-aware and large-world shadow design
 remain future work. Next add physically motivated material shading, normal
-maps, character animation, dense foliage, terrain chunks, LOD, culling and
+maps, authored mesh and animation assets, dense foliage, terrain chunks, LOD, culling and
 measured resource budgets. Profile frame
 work including presentation, median/p95 and CPU/GPU timings at each hardware tier;
 avoid overclaiming from cloud/offscreen runs. Increase detail only after
@@ -182,3 +185,20 @@ pixels changed by more than 15 color levels with shadows enabled; the lit
 and shadowed test receivers are verified by actual GL framebuffer readbacks.
 Profile a physical GPU, shader variants and static/dynamic caster budgets
 before increasing shadow quality or world scale.
+
+### Animated model pass
+
+Presentation-only fixed-step poses follow actual actor displacement; walking
+cycles are distance-driven and fade to idle, heading follows movement, and
+the sword recovery swing faces the observed damaged target. Rounded original
+models use cached indexed unit samples transformed once per part, inverse-scale
+smooth normals and object-local UVs. A two-pass comparison of the same scene
+before/after indexing was pixel-identical. Mesh preparation median on the
+software machine changed from 0.463 to 0.330 ms in that comparison; cloud
+timings vary and are not target hardware results. The finished model pass
+measured 106.58 ms median / 170.59 ms p95 on forced high software GL, with
+0.338 ms median mesh preparation, 62.68 / 122.65 ms on the mixed medium/low
+GLES2 touch path, and 25.34 / 40.47 ms on automatic SDL software fallback.
+The new models increase geometry cost. Keep performance presets, seek actual
+GPU measurements, and move static part topology to reusable GPU buffers or
+a hardware-supported instancing path before scaling character complexity.

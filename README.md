@@ -62,8 +62,12 @@ the title resolution-scale button to cycle. F4 or the title shadow button
 toggles directional shadows in the GL renderer. Focus loss clears held controls.
 Defeat three enemies to
 clear the original first-floor test region. This is a low-poly development test
-with original low-poly high-tier player armor, boar-like enemies, layered tree
-canopies, masonry arch, roadside grass, and non-traversable distant landscape.
+with original rounded player and boar-like creature meshes, layered armor
+and clothing, a beveled blade, tree canopies, masonry arch, roadside grass,
+and non-traversable distant landscape. Fixed-tick presentation poses derive
+walking, facing and sword-swing animation from movement and actual combat
+results, without changing movement, range or damage. Model normals and
+object-space UVs are generated from reusable indexed primitive samples.
 The simulation remains the original bounded field, not canon terrain.
 High quality (100%) uses textured materials, detailed meshes and four-tap
 filtered 1024×1024 directional shadows. Medium (85%) uses the same materials,

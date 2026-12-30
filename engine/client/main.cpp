@@ -1,5 +1,6 @@
 #include <SDL.h>
 #include "gpu.hpp"
+#include "pose.hpp"
 #include <memory>
 #include "cardinal/vertical_slice.hpp"
 #include "cardinal/input.hpp"
@@ -15,13 +16,16 @@
 using namespace cardinal;
 namespace {
 struct Vec3 {float x,y,z;};
+Vec3 operator+(Vec3 a,Vec3 b){return {a.x+b.x,a.y+b.y,a.z+b.z};}
+Vec3 operator*(Vec3 a,float k){return {a.x*k,a.y*k,a.z*k};}
 Vec3 operator-(Vec3 a,Vec3 b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
 Vec3 cross(Vec3 a,Vec3 b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
 float dot(Vec3 a,Vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 Vec3 norm(Vec3 v){float l=std::sqrt(dot(v,v));return {v.x/l,v.y/l,v.z/l};}
 using Color=SDL_Color;
 using aincrad_render::Surface;
-struct Triangle{Vec3 a,b,c;Color color;Surface surface{Surface::Flat};bool castsShadow{true};};
+struct Triangle{Vec3 a,b,c;Color color;Surface surface{Surface::Flat};bool castsShadow{true};
+    std::array<Vec3,3> smoothNormals{};std::array<std::array<float,2>,3> localUv{};bool smooth{};};
 struct Projected{std::array<SDL_Vertex,3> v;float depth;};
 struct Camera {
     Vec3 eye,forward,right,up;float w,h;
@@ -186,46 +190,211 @@ struct RenderScratch {
     std::vector<SDL_Vertex> vertices;
     std::vector<aincrad_render::Vertex> gpuDynamic;
     RenderScratch(){
-        dynamic.reserve(400);
-        projected.reserve((highTerrain.size()+400)*2);
-        vertices.reserve((highTerrain.size()+400)*6);
+        dynamic.reserve(5000);
+        projected.reserve((highTerrain.size()+5000)*2);
+        vertices.reserve((highTerrain.size()+5000)*6);
     }
 };
-void makeDynamicWorld(const VerticalSlice& game,std::vector<Triangle>& world,bool detailed){
-    world.clear();
-    for(const auto& e:game.enemies())if(e.hp){
-        const Color c=e.maxHp>40?Color{196,90,77,255}:Color{150,85,49,255};
-        if(detailed){
-            float sz=e.maxHp>40?1.3f:1.f;
-            taper(world,e.position.x,.25f,e.position.z,.58f*sz,.84f*sz,.68f*sz,.72f,c,8,Surface::Leather);
-            taper(world,e.position.x,.31f,e.position.z+.72f*sz,.36f*sz,.47f*sz,.52f*sz,.82f,shade(c,.87f),8,Surface::Leather);
-            for(float dx:{-.32f,.32f})for(float dz:{-.5f,.46f})
-                box(world,e.position.x+dx*sz,0,e.position.z+dz*sz,.18f*sz,.33f*sz,.24f*sz,shade(c,.66f),Surface::Leather);
-            for(float dx:{-.22f,.22f}){
-                taper(world,e.position.x+dx*sz,.78f*sz,e.position.z+.43f*sz,.12f*sz,.19f*sz,.3f*sz,.08f,shade(c,.78f),4,Surface::Leather);
-                taper(world,e.position.x+dx*sz,.24f*sz,e.position.z+.98f*sz,.065f*sz,.09f*sz,.24f*sz,.1f,{232,219,179,255},4);
-            }
-        }else{
-            box(world,e.position.x,0,e.position.z,1.0f,e.maxHp>40?1.5f:.85f,1.5f,c);
-            box(world,e.position.x,0.7f,e.position.z+.55f,.65f,.5f,.6f,shade(c,1.f));
+// A small original model library. Unit sphere samples are cached, and
+// ellipsoids are instanced as transformed vertices with inverse-scale normals.
+// This provides rounded silhouettes and stable object-space material UVs.
+struct UnitSample{Vec3 p;std::array<float,2> uv;};
+struct UnitSphere {
+    std::vector<UnitSample> samples;
+    std::vector<std::array<unsigned,3>> faces;
+};
+UnitSphere unitSphere(int sectors,int rings){
+    UnitSphere result;
+    result.samples.reserve((rings+1)*(sectors+1));result.faces.reserve(2*sectors*(rings-1));
+    constexpr float pi=3.14159265359f;
+    for(int i=0;i<=rings;i++)for(int j=0;j<=sectors;j++){
+        const float u=float(j)/sectors,v=float(i)/rings;
+        if(i==0)result.samples.push_back({{0,-1,0},{u,v}});
+        else if(i==rings)result.samples.push_back({{0,1,0},{u,v}});
+        else{
+            const float a=2*pi*u,latitude=pi*(v-.5f),c=std::cos(latitude);
+            result.samples.push_back({{std::cos(a)*c,std::sin(latitude),std::sin(a)*c},{u,v}});
         }
     }
-    const auto p=game.position();const auto c=game.player().life==Life::Alive?Color{64,162,226,255}:Color{121,133,145,255};
+    for(int i=0;i<rings;i++)for(int j=0;j<sectors;j++){
+        const unsigned a=unsigned(i*(sectors+1)+j),b=a+1,d=a+unsigned(sectors+1),c=d+1;
+        if(i==0)result.faces.push_back({a,c,d});
+        else if(i==rings-1)result.faces.push_back({a,b,c});
+        else{result.faces.push_back({a,b,c});result.faces.push_back({a,c,d});}
+    }
+    return result;
+}
+struct Basis{Vec3 x{1,0,0},y{0,1,0},z{0,0,1};};
+Vec3 transform(Basis b,Vec3 p){return b.x*p.x+b.y*p.y+b.z*p.z;}
+Basis limbBasis(Vec3 from,Vec3 to){
+    Vec3 y=norm(to-from);
+    Vec3 helper=std::abs(y.z)<.93f?Vec3{0,0,1}:Vec3{1,0,0};
+    Vec3 x=norm(cross(y,helper)),z=cross(x,y);return {x,y,z};
+}
+class ModelBuilder {
+    std::vector<Triangle>& mesh;
+    Vec3 origin;
+    float size,c,s;
+    bool detailed;
+    Vec3 rotate(Vec3 p)const{return {c*p.x+s*p.z,p.y,-s*p.x+c*p.z};}
+    Vec3 point(Vec3 p)const{return origin+rotate(p)*size;}
+public:
+    ModelBuilder(std::vector<Triangle>& target,Vec2 base,float heading,float scale,bool high):
+        mesh(target),origin{base.x,0,base.z},size(scale),c(std::cos(heading)),s(std::sin(heading)),detailed(high){}
+    void oval(Vec3 center,Vec3 radii,Color color,Surface material,Basis basis={},bool feature=false){
+        static const auto low=unitSphere(6,3),medium=unitSphere(8,4),high=unitSphere(12,6);
+        const auto& sphere=detailed?(feature?high:medium):low;
+        // At most 91 samples at the current tiers; shared positions and
+        // normals are transformed once per instance, not once per face.
+        std::array<Vec3,128> positions{},normals{};
+        for(std::size_t i=0;i<sphere.samples.size();i++){
+            const auto v=sphere.samples[i].p;
+            positions[i]=point(center+transform(basis,{v.x*radii.x,v.y*radii.y,v.z*radii.z}));
+            normals[i]=rotate(norm(transform(basis,{v.x/radii.x,v.y/radii.y,v.z/radii.z})));
+        }
+        for(const auto& f:sphere.faces){
+            mesh.push_back({positions[f[0]],positions[f[1]],positions[f[2]],color,material,true,
+                {normals[f[0]],normals[f[1]],normals[f[2]]},
+                {sphere.samples[f[0]].uv,sphere.samples[f[1]].uv,sphere.samples[f[2]].uv},true});
+        }
+    }
+    void limb(Vec3 from,Vec3 to,float width,float depth,Color color,Surface material){
+        const Vec3 d=to-from;
+        const float length=std::sqrt(dot(d,d));
+        if(length<.001f)return;
+        oval((from+to)*.5f,{width,length*.58f,depth},color,material,limbBasis(from,to));
+    }
+    void flat(Vec3 a,Vec3 b,Vec3 c,Color color,Surface material){
+        mesh.push_back({point(a),point(b),point(c),color,material});
+    }
+    void armor(float sign,float bob,Color color){
+        // Shaped cuirass over the cloth body; center ridge and scalloped
+        // lower edge are deliberately distinct from the spherical joints.
+        const float z=sign*.14f;
+        const std::array<Vec3,8> rim{{{-.24f,1.42f+bob,z},{0,1.50f+bob,z},{.24f,1.42f+bob,z},
+            {.27f,1.28f+bob,z},{.19f,1.04f+bob,z},{0,1.00f+bob,z},{-.19f,1.04f+bob,z},{-.27f,1.28f+bob,z}}};
+        const Vec3 center{0,1.26f+bob,sign*.245f};
+        for(unsigned i=0;i<rim.size();i++){
+            const auto a=rim[i],b=rim[(i+1)%rim.size()];
+            if(sign>0)flat(center,a,b,color,Surface::Steel);
+            else flat(center,b,a,color,Surface::Steel);
+        }
+    }
+    void sword(Vec3 hand,Vec3 direction){
+        const Vec3 d=norm(direction),side=norm(cross(d,std::abs(d.y)<.85f?Vec3{0,1,0}:Vec3{0,0,1}));
+        const Vec3 edge=norm(cross(side,d));
+        const Vec3 base=hand+d*.16f,tip=base+d*.94f;
+        const auto a=base+side*.052f,b=base+edge*.018f,c=base-side*.052f,e=base-edge*.018f;
+        const Vec3 mid=base+d*.78f;
+        const auto ma=mid+side*.043f,mb=mid+edge*.014f,mc=mid-side*.043f,me=mid-edge*.014f;
+        const Color bright{197,215,224,255},dark{119,143,159,255};
+        flat(a,b,mb,bright,Surface::Steel);flat(a,mb,ma,bright,Surface::Steel);
+        flat(b,c,mc,dark,Surface::Steel);flat(b,mc,mb,dark,Surface::Steel);
+        flat(c,e,me,bright,Surface::Steel);flat(c,me,mc,bright,Surface::Steel);
+        flat(e,a,ma,dark,Surface::Steel);flat(e,ma,me,dark,Surface::Steel);
+        flat(ma,mb,tip,bright,Surface::Steel);flat(mb,mc,tip,dark,Surface::Steel);
+        flat(mc,me,tip,bright,Surface::Steel);flat(me,ma,tip,dark,Surface::Steel);
+        limb(hand-d*.10f,base,.037f,.037f,{65,54,44,255},Surface::Leather);
+        limb(base-side*.16f,base+side*.16f,.035f,.035f,{191,147,62,255},Surface::Steel);
+    }
+};
+void playerModel(std::vector<Triangle>& mesh,const VerticalSlice& game,const aincrad_render::ActorPose& pose,bool detailed){
+    ModelBuilder m(mesh,game.position(),pose.heading,1.f,detailed);
+    const Color cloth=game.player().life==Life::Alive?Color{47,105,143,255}:Color{107,111,115,255};
+    const Color leather{56,53,49,255},steel{145,170,182,255},trim{192,150,74,255},skin{205,154,116,255};
+    const float l=pose.step(),r=pose.step(3.14159265f),swing=pose.swing();
+    const float bob=.025f*std::abs(l);
+    m.oval({0,.82f+bob,0},{.25f,.24f,.19f},cloth,Surface::Cloth);
+    m.oval({0,1.23f+bob,0},{.31f,.35f,.20f},cloth,Surface::Cloth,{},true);
+    m.armor(-1.f,bob,{100,130,146,255});
     if(detailed){
-        taper(world,p.x,.6f,p.z,.30f,.21f,1.f,1.25f,c,8,Surface::Cloth);
-        taper(world,p.x,1.6f,p.z,.25f,.24f,.43f,.8f,{237,191,145,255},8,Surface::Skin);
-        taper(world,p.x,1.96f,p.z,.27f,.25f,.16f,.6f,{44,56,67,255},8,Surface::Leather);
-        for(float side:{-.43f,.43f}){
-            taper(world,p.x+side,1.27f,p.z,.20f,.22f,.25f,.8f,{153,185,210,255},6,Surface::Steel);
-            box(world,p.x+side,.61f,p.z,.23f,.68f,.24f,shade(c,.8f),Surface::Cloth);
-        }
-        box(world,p.x+.46f,.78f,p.z,.35f,.09f,.11f,{182,145,75,255});
-    }else{
-        box(world,p.x,.5f,p.z,.65f,1.1f,.42f,c);
-        box(world,p.x,1.6f,p.z,.49f,.48f,.49f,{237,191,145,255});
+        m.armor(1.f,bob,steel);
+        m.oval({0,.99f+bob,-.17f},{.25f,.07f,.06f},trim,Surface::Steel);
     }
-    for(float delta:{-.19f,.19f})box(world,p.x+delta,0,p.z,.26f,.7f,.29f,{35,55,85,255},Surface::Leather);
-    box(world,p.x+.46f,.55f,p.z,.14f,1.25f,.15f,{204,223,237,255},Surface::Steel);
+    m.oval({0,.84f+bob,0},{.28f,.07f,.205f},leather,Surface::Leather);
+    m.oval({0,.84f+bob,-.20f},{.075f,.055f,.035f},trim,Surface::Steel);
+    if(detailed){
+        for(float side:{-1.f,1.f}){
+            const Vec3 a{side*.025f,.80f+bob,-.205f},b{side*.23f,.80f+bob,-.18f};
+            const Vec3 c{side*.26f,.53f+bob,-.205f},d{side*.045f,.55f+bob,-.245f};
+            m.flat(a,b,c,cloth,Surface::Cloth);m.flat(a,c,d,cloth,Surface::Cloth);
+        }
+    }
+
+    m.oval({0,1.55f+bob,0},{.085f,.14f,.08f},skin,Surface::Skin);
+    m.oval({0,1.76f+bob,0},{.175f,.225f,.175f},skin,Surface::Skin,{},true);
+    // Original short swept hair and forehead band. No copied character model.
+    m.oval({0,1.88f+bob,-.026f},{.185f,.13f,.187f},{49,43,39,255},Surface::Leather,{},true);
+    if(detailed){
+        m.oval({0,1.76f+bob,-.13f},{.161f,.17f,.065f},{58,48,40,255},Surface::Leather);
+        m.oval({0,1.75f+bob,.171f},{.044f,.055f,.027f},skin,Surface::Skin);
+        for(float x:{-.066f,.066f})m.oval({x,1.79f+bob,.158f},{.019f,.013f,.016f},{41,47,50,255},Surface::Flat);
+    }
+    for(int i=0;i<2;i++){
+        const float side=i==0?-1.f:1.f,step=i==0?l:r;
+        const Vec3 hip{side*.14f,.75f+bob,0},knee{side*.14f,.42f+std::max(0.f,step)*.065f,step*.155f};
+        const Vec3 foot{side*.14f,.12f+std::max(0.f,step)*.08f,step*.27f};
+        m.limb(hip,knee,.112f,.115f,{40,55,68,255},Surface::Cloth);
+        m.limb(knee,foot,.093f,.097f,leather,Surface::Leather);
+        m.oval(foot+Vec3{0,-.035f,.055f},{.105f,.088f,.17f},leather,Surface::Leather);
+        const Vec3 shoulder{side*.31f,1.39f+bob,0};
+        Vec3 elbow{side*.37f,1.12f+bob,-step*.13f},hand{side*.38f,.88f+bob,-step*.23f};
+        Vec3 weaponDir{.12f,-.52f,.62f};
+        if(i==1&&pose.attackAge<.36f){
+            const float a=1.7f-3.0f*(pose.attackAge/.36f);
+            elbow={.42f,1.30f+bob,.15f+swing*.12f};
+            hand={.42f+.20f*std::sin(a),1.16f+bob+.16f*swing,.25f+.36f*swing};
+            weaponDir={std::sin(a),.15f,std::cos(a)};
+        }
+        m.oval(shoulder,{.145f,.115f,.167f},steel,Surface::Steel);
+        m.limb(shoulder,elbow,.09f,.105f,cloth,Surface::Cloth);
+        m.limb(elbow,hand,.085f,.085f,leather,Surface::Leather);
+        if(detailed)m.oval((elbow+hand)*.5f,{.089f,.11f,.09f},steel,Surface::Steel,limbBasis(elbow,hand));
+        m.oval(hand,{.076f,.086f,.077f},leather,Surface::Leather);
+        if(i==1)m.sword(hand,weaponDir);
+    }
+}
+void boarModel(std::vector<Triangle>& mesh,const EnemyState& enemy,const aincrad_render::ActorPose& pose,bool detailed){
+    const float scale=enemy.maxHp>40?1.32f:1.f;
+    const Color fur=enemy.maxHp>40?Color{133,72,58,255}:Color{111,78,54,255};
+    const Color dark{66,48,38,255},snout{157,108,85,255},ivory{232,219,181,255};
+    ModelBuilder m(mesh,enemy.position,pose.heading,scale,detailed);
+    const float bob=.022f*std::abs(pose.step());
+    m.oval({0,.59f+bob,-.12f},{.45f,.43f,.70f},fur,Surface::Leather,{},true);
+    m.oval({0,.70f+bob,.46f},{.39f,.42f,.37f},shade(fur,.87f),Surface::Leather,{},true);
+    m.oval({0,.49f+bob,.83f},{.235f,.22f,.36f},snout,Surface::Leather);
+    m.oval({0,.48f+bob,1.13f},{.195f,.125f,.09f},dark,Surface::Leather);
+    if(detailed){
+        m.oval({0,.96f+bob,-.04f},{.17f,.12f,.47f},dark,Surface::Leather);
+        for(float side:{-.32f,.32f})m.oval({side,.72f+bob,.70f},{.036f,.034f,.036f},{27,23,22,255},Surface::Flat);
+        for(float side:{-.24f,.24f})m.limb({side,.88f+bob,.38f},{side*1.32f,1.18f+bob,.31f},.085f,.061f,dark,Surface::Leather);
+        for(float side:{-.22f,.22f})m.limb({side,.35f+bob,.95f},{side*.99f,.52f+bob,1.21f},.047f,.043f,ivory,Surface::Flat);
+    }
+    for(int i=0;i<4;i++){
+        const float side=i%2==0?-1.f:1.f,front=i<2?1.f:-1.f;
+        const float step=pose.step(i==0||i==3?0.f:3.14159265f);
+        const Vec3 shoulder{side*.30f,.48f+bob,front*.39f},foot{side*.30f,.11f+std::max(0.f,step)*.055f,front*.39f+step*.21f};
+        m.limb(shoulder,foot,.10f,.115f,shade(fur,.72f),Surface::Leather);
+        m.oval(foot,{.106f,.09f,.13f},dark,Surface::Leather);
+    }
+}
+void makeDynamicWorld(const VerticalSlice& game,const aincrad_render::ScenePose& pose,std::vector<Triangle>& world,bool detailed){
+    world.clear();
+    for(unsigned i=0;i<game.enemies().size();i++)if(game.enemies()[i].hp)boarModel(world,game.enemies()[i],pose.enemies[i],detailed);
+    playerModel(world,game,pose.player,detailed);
+}
+bool validModelMesh(const std::vector<Triangle>& mesh){
+    if(mesh.empty()||mesh.size()>6500)return false;
+    unsigned smoothFaces=0;
+    for(const auto& t:mesh){
+        for(const auto& p:{t.a,t.b,t.c})if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))return false;
+        if(t.smooth){
+            ++smoothFaces;
+            for(auto n:t.smoothNormals)if(!std::isfinite(dot(n,n))||std::abs(dot(n,n)-1.f)>.002f)return false;
+            for(auto uv:t.localUv)if(uv[0]<0||uv[0]>1||uv[1]<0||uv[1]>1)return false;
+        }
+    }
+    return smoothFaces>100;
 }
 void toGpuVertices(const std::vector<Triangle>& mesh,std::vector<aincrad_render::Vertex>& vertices,bool castersOnly=false){
     vertices.clear();vertices.reserve(mesh.size()*3);
@@ -237,19 +406,22 @@ void toGpuVertices(const std::vector<Triangle>& mesh,std::vector<aincrad_render:
         if(length<1e-8f)continue;
         n={n.x/length,n.y/length,n.z/length};
         const auto material=aincrad_render::mapping(t.surface);
-        for(const auto& p:{t.a,t.b,t.c}){
+        const std::array<Vec3,3> positions{t.a,t.b,t.c};
+        for(unsigned i=0;i<3;i++){
+            const auto p=positions[i];const auto normal=t.smooth?t.smoothNormals[i]:n;
             float u,v;
             if(std::abs(n.y)>=std::max(std::abs(n.x),std::abs(n.z))){u=p.x;v=p.z;}
             else if(std::abs(n.x)>=std::abs(n.z)){u=p.z;v=p.y;}
             else{u=p.x;v=p.y;}
-            vertices.push_back({p.x,p.y,p.z,n.x,n.y,n.z,t.color.r/255.f,t.color.g/255.f,t.color.b/255.f,t.color.a/255.f,
+            if(t.smooth){u=t.localUv[i][0];v=t.localUv[i][1];}
+            vertices.push_back({p.x,p.y,p.z,normal.x,normal.y,normal.z,t.color.r/255.f,t.color.g/255.f,t.color.b/255.f,t.color.a/255.f,
                 u*material.repeats,v*material.repeats,float(t.surface),material.roughness});
         }
     }
 }
-void renderWorld(SDL_Renderer* r,const VerticalSlice& game,int w,int h,RenderScratch& scratch,bool detailed){
+void renderWorld(SDL_Renderer* r,const VerticalSlice& game,const aincrad_render::ScenePose& pose,int w,int h,RenderScratch& scratch,bool detailed){
     const auto meshStart=std::chrono::steady_clock::now();
-    auto& world=scratch.dynamic;makeDynamicWorld(game,world,detailed);
+    auto& world=scratch.dynamic;makeDynamicWorld(game,pose,world,detailed);
     Camera cam(game.position(),game.yaw(),w,h);
     auto& tris=scratch.projected;tris.clear();
     const auto projectMesh=[&](const std::vector<Triangle>& mesh){
@@ -266,7 +438,8 @@ void renderWorld(SDL_Renderer* r,const VerticalSlice& game,int w,int h,RenderScr
         }
         for(int i=1;i+1<count;i++){
             auto v=clipped[0],b=clipped[i],c=clipped[i+1];
-            tris.push_back({{cam.project(v,t.color),cam.project(b,t.color),cam.project(c,t.color)},(v.z+b.z+c.z)/3});
+            const auto col=t.smooth?shade(t.color,.68f+.32f*std::max(0.f,t.smoothNormals[0].y)):t.color;
+            tris.push_back({{cam.project(v,col),cam.project(b,col),cam.project(c,col)},(v.z+b.z+c.z)/3});
         }
     }
     };
@@ -369,6 +542,7 @@ void text(Ui& ui,int x,int y,int scale,std::string const& s,Color col){
 void panel(Ui& ui,SDL_Rect rect,Color c){ui.rect(rect,c);}
 struct App{
     RenderScratch renderScratch;
+    aincrad_render::ScenePose pose;
     std::optional<VerticalSlice> game;
     bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true;
     bool mouseAttack=false,mouseOrbit=false;
@@ -392,7 +566,7 @@ struct App{
     }
     void closePad(){if(pad)SDL_GameControllerClose(pad);pad=nullptr;padId=-1;axes.fill(0);buttons.fill(false);}
     void back(){if(game){game.reset();clearInput();}else running=false;}
-    void activate(){if(!game&&selection==0){game.emplace(perm);clearInput();}}
+    void activate(){if(!game&&selection==0){game.emplace(perm);pose.reset(*game);clearInput();}}
     void toggle(){if(selection==0)perm=!perm;else if(selection==2)privatePerm=!privatePerm;}
     void quality(unsigned scale){settings.renderScale=static_cast<std::uint16_t>(scale);settings.quality=scale==100?Quality::High:scale==85?Quality::Medium:Quality::Low;}
     void cycleQuality(){quality(settings.renderScale==100?70:settings.renderScale==70?85:100);}
@@ -484,6 +658,7 @@ struct App{
             ControlFrame controller{-axes[SDL_CONTROLLER_AXIS_LEFTY],axes[SDL_CONTROLLER_AXIS_LEFTX],axes[SDL_CONTROLLER_AXIS_RIGHTX],
                 buttons[SDL_CONTROLLER_BUTTON_X]||axes[SDL_CONTROLLER_AXIS_TRIGGERRIGHT]>.3f,buttons[SDL_CONTROLLER_BUTTON_LEFTSHOULDER],buttons[SDL_CONTROLLER_BUTTON_Y]};
             game->tick(combineControls(combineControls(keyboard,controller),touch.controls()),dt);
+            pose.tick(*game,dt);
         }
     }
     void drawScene(SDL_Renderer* r,int w,int h){
@@ -495,11 +670,11 @@ struct App{
                 targetW=sw;targetH=sh;
             }
             if(sceneTarget&&SDL_SetRenderTarget(r,sceneTarget)==0){
-                renderWorld(r,*game,sw,sh,renderScratch,detailed());
+                renderWorld(r,*game,pose,sw,sh,renderScratch,detailed());
                 SDL_SetRenderTarget(r,nullptr);SDL_RenderCopy(r,sceneTarget,nullptr,nullptr);return;
             }
         }
-        renderWorld(r,*game,w,h,renderScratch,detailed());
+        renderWorld(r,*game,pose,w,h,renderScratch,detailed());
     }
     void drawTouch(Ui& ui,int w,int h){
         const Color fill{10,32,50,102},line{97,212,225,210};
@@ -553,7 +728,7 @@ struct App{
             if(gpu){
                 const auto start=std::chrono::steady_clock::now();
                 const bool rich=detailed();
-                makeDynamicWorld(*game,renderScratch.dynamic,rich);
+                makeDynamicWorld(*game,pose,renderScratch.dynamic,rich);
                 toGpuVertices(renderScratch.dynamic,renderScratch.gpuDynamic);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
                 gpu->world(Camera(game->position(),game->yaw(),w,h),renderScratch.gpuDynamic,rich,settings.quality!=Quality::Low,settings.renderScale,shadows);
@@ -653,7 +828,7 @@ int main(int argc,char** argv){
         SDL_DestroyWindow(w);SDL_Quit();
     };
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
-    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true;
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=true;
     while(app.running){
         if(touchSmoke){
             if(frame==0)pushFinger(SDL_FINGERDOWN,4,.58f,.75f);
@@ -678,6 +853,7 @@ int main(int argc,char** argv){
         if(gpu)gpu->begin(width,height);
         app.draw(r,gpu.get(),width,height);
         if(gpu)gpu->flush();
+        if(smoke&&app.game&&(frame==63||frame==65))modelTest=modelTest&&validModelMesh(app.renderScratch.dynamic);
         if(smoke&&gpu&&app.game&&(frame==63||frame==65)){
             const int expected=app.shadows&&app.settings.renderScale>70?(app.settings.renderScale==100?2:1):0;
             shadowTierTest=shadowTierTest&&gpu->activeShadowQuality()==expected;
@@ -693,7 +869,7 @@ int main(int argc,char** argv){
         if(profile&&app.game&&frame>=10)frameTimes.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-now).count());
         if(smoke&&frame==0&&app.game){std::cerr<<"Offline menu launched a network session unexpectedly\n";cleanup();return 1;}
         if(smoke&&frame>=155) {
-            bool ok=shadowToggleTest&&shadowTierTest&&(touchSmoke?(app.touchVisible&&app.settings.renderScale==70&&(gpu?gpu->didScale():app.sceneTarget!=nullptr)):app.privatePerm)&&!app.perm&&app.selection==0&&app.game&&app.game->position().z>4.f&&app.game->position().z<4.4f&&saved&&app.game->defeats()>0&&(!gpu||gpu->check());
+            bool ok=modelTest&&shadowToggleTest&&shadowTierTest&&(touchSmoke?(app.touchVisible&&app.settings.renderScale==70&&(gpu?gpu->didScale():app.sceneTarget!=nullptr)):app.privatePerm)&&!app.perm&&app.selection==0&&app.game&&app.game->position().z>4.f&&app.game->position().z<4.4f&&saved&&app.game->defeats()>0&&(!gpu||gpu->check());
             if(profile&&!renderMs.empty()){
                 std::sort(renderMs.begin(),renderMs.end());
                 std::sort(meshTimes.begin(),meshTimes.end());
