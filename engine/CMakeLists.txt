@@ -235,3 +235,22 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME cardinal-presentation COMMAND cardinal-presentation-tests)
 endif()
+if(TARGET project-aincrad)
+  set_property(TARGET project-aincrad APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/tree_small_02.spray")
+  add_custom_command(TARGET project-aincrad POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:project-aincrad>/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/tree_small_02.spray"
+      "$<TARGET_FILE_DIR:project-aincrad>/assets/tree_small_02.spray"
+    VERBATIM)
+endif()
+if(BUILD_TESTING)
+  add_executable(cardinal-photo-leaf-tests tests/photo_leaf_test.cpp)
+  if(MSVC)
+    target_compile_options(cardinal-photo-leaf-tests PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(cardinal-photo-leaf-tests PRIVATE -UNDEBUG)
+  endif()
+  add_test(NAME cardinal-photo-leaf COMMAND cardinal-photo-leaf-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/tree_small_02.spray")
+endif()

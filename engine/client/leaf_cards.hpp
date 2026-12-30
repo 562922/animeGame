@@ -1,6 +1,7 @@
 #pragma once
 #include "flora.hpp"
 #include "mesh.hpp"
+#include "ground_asset.hpp"
 #include "vegetation_lod.hpp"
 
 namespace aincrad_render::leaf_cards {
@@ -8,7 +9,9 @@ namespace aincrad_render::leaf_cards {
 // download. Transparent texels carry a neutral green multiplier to avoid
 // dark fringes when sampling the cutout's bilinear edge.
 struct Image {int size{};std::vector<std::uint8_t> rgba;};
-inline constexpr int textureSize=128;
+inline constexpr int textureSize=128,photoSize=256;
+inline constexpr std::size_t photoBytes=std::size_t(photoSize)*photoSize*4;
+inline constexpr std::array<std::uint8_t,8> photoMagic{'A','I','N','C','L','E','T','1'};
 inline constexpr unsigned highSprays=9,lowSprays=4,smallSprays=4;
 inline Image spray(){
     using flora::random;
@@ -58,9 +61,46 @@ inline std::size_t coverage(const Image& image){
     std::size_t count=0;for(std::size_t i=3;i<image.rgba.size();i+=4)if(image.rgba[i]>=128)++count;
     return count;
 }
-inline std::vector<Image> mipChain(){
-    std::vector<Image> result{spray()};
-    const auto baseCoverage=double(coverage(result.front()))/(textureSize*textureSize);
+inline std::optional<Image> decodePhoto(const std::vector<std::uint8_t>& bytes){
+    if(bytes.size()!=photoBytes+12||!std::equal(photoMagic.begin(),photoMagic.end(),bytes.begin()))return std::nullopt;
+    const auto expected=std::uint32_t(bytes[8])|(std::uint32_t(bytes[9])<<8)|(std::uint32_t(bytes[10])<<16)|(std::uint32_t(bytes[11])<<24);
+    if(groundChecksum(bytes.data()+12,photoBytes)!=expected)return std::nullopt;
+    Image out{photoSize,{bytes.begin()+12,bytes.end()}};
+    const double c=double(coverage(out))/(photoSize*photoSize);
+    if(c<.18||c>.58)return std::nullopt;
+    return out;
+}
+inline std::optional<Image> loadPhoto(const std::string& path){
+    std::ifstream f(path,std::ios::binary);if(!f)return std::nullopt;
+    std::vector<std::uint8_t> bytes(photoBytes+12);
+    if(!f.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()))||f.peek()!=std::char_traits<char>::eof()||f.bad())return std::nullopt;
+    return decodePhoto(bytes);
+}
+// Fill only completely transparent RGB from its nearest retained color
+// (4-connected multi-source BFS). Prevent pale halos in photo mips.
+// Alpha and the alpha-weighted nonzero colors never change.
+inline void dilateRgb(Image& image){
+    const std::size_t pixels=std::size_t(image.size)*image.size;
+    std::vector<unsigned char> seen(pixels);std::vector<std::size_t> queue;queue.reserve(pixels);
+    for(std::size_t i=0;i<pixels;i++)if(image.rgba[i*4+3]){seen[i]=1;queue.push_back(i);}
+    for(std::size_t head=0;head<queue.size();head++){
+        const auto i=queue[head];const auto n=std::size_t(image.size);
+        const auto copy=[&](std::size_t j){
+            if(seen[j])return;
+            seen[j]=1;queue.push_back(j);
+            for(unsigned c=0;c<3;c++)image.rgba[j*4+c]=image.rgba[i*4+c];
+        };
+        if(i%n)copy(i-1);
+        if(i%n+1<n)copy(i+1);
+        if(i>=n)copy(i-n);
+        if(i+n<pixels)copy(i+n);
+    }
+}
+inline std::vector<Image> mipChain(Image source= spray(),bool photographic=false){
+    if(source.size<=0||source.size>photoSize||(source.size&(source.size-1))||
+        source.rgba.size()!=std::size_t(source.size)*source.size*4)return {};
+    std::vector<Image> result{std::move(source)};
+    const auto baseCoverage=double(coverage(result.front()))/(result.front().size*result.front().size);
     // Downsample an unadjusted alpha chain so mip correction never compounds.
     Image raw=result.front();
     while(raw.size>1){
@@ -76,6 +116,7 @@ inline std::vector<Image> mipChain(){
             for(unsigned k=0;k<3;k++)next.rgba[at+k]=std::uint8_t(totalAlpha?weighted[k]/totalAlpha:214);
             next.rgba[at+3]=std::uint8_t((totalAlpha+2)/4);
         }
+        if(photographic)dilateRgb(next);
         raw=next;
         // Find the alpha scale whose thresholded coverage most closely
         // matches the source. Keep very tiny mips unamplified: these cards

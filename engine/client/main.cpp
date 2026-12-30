@@ -1167,7 +1167,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
         <<"; peak triangles="<<maxGrassTriangles<<"; peak instance upload bytes="<<maxGrassBytes<<"; peak draws="<<maxGrassDraws
         <<"; cache="<<app.grassCache<<"; total uploaded bytes="<<sumGrassBytes<<"; upload/reuse draws="<<sumGrassUploads<<"/"<<sumGrassReuses<<"\n";
     std::cout<<"Scanned rock active="<<(maxRockDraws>0)<<"; peak instances="<<maxRockInstances<<"; peak triangles="<<maxRockTriangles<<"; peak draws="<<maxRockDraws<<"; total instance bytes="<<sumRockBytes<<"\n";
-    std::cout<<"Leaf cards requested="<<app.leafCards<<"; peak vertices="<<maxLeafVertices<<"; peak draws="<<maxLeafDraws<<"\n";
+    std::cout<<"Leaf cards requested="<<app.leafCards<<"; photo source="<<(gpu&&gpu->photoLeafAvailable())<<"; peak vertices="<<maxLeafVertices<<"; peak draws="<<maxLeafDraws<<"\n";
     std::cout<<"Cap requested="<<options.cap<<" (0 uncapped); VSync requested="<<options.vsync;
     if(gpu)std::cout<<" actual swap interval="<<SDL_GL_GetSwapInterval()<<" set result="<<swapSetResult;
     else{
@@ -1203,9 +1203,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],60,3600);
         if(!v){std::cerr<<"--benchmark expects 60..3600 frames\n";return 2;}bench.frames=*v;
     }else if(a=="--benchmark-warmup"&&i+1<argc){
@@ -1267,6 +1267,7 @@ int main(int argc,char** argv){
                 std::cout<<"Static shadow caster vertices low/high="<<lowCast.size()<<"/"<<highCast.size()<<"\n";
                 std::optional<aincrad_render::GroundAsset> asset,meadowAsset;
                 std::optional<aincrad_render::scanned_rock::Asset> rockAsset;
+                std::optional<aincrad_render::leaf_cards::Image> photoLeaves;
                 // The asset is installed beside the binary, independent of its
                 // working directory and never fetched during game execution.
                 if(char* base=SDL_GetBasePath()){
@@ -1274,8 +1275,9 @@ int main(int argc,char** argv){
                     asset=aincrad_render::loadGroundAsset(path+"rock_ground_02.ground");
                     meadowAsset=aincrad_render::loadGroundAsset(path+"ground037.ground");
                     if(!noScannedRock&&!noScenery)rockAsset=aincrad_render::scanned_rock::load(path+"boulder_01.rock");
+                    if(!noPhotoLeaves&&!legacyTrees)photoLeaves=aincrad_render::leaf_cards::loadPhoto(path+"tree_small_02.spray");
                 }
-                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast,lowRanges,highRanges,trees,treeRanges,asset?&*asset:nullptr,meadowAsset?&*meadowAsset:nullptr,app.renderScratch.vegetation.cards,app.renderScratch.vegetation.cardRanges);
+                gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast,lowRanges,highRanges,trees,treeRanges,asset?&*asset:nullptr,meadowAsset?&*meadowAsset:nullptr,app.renderScratch.vegetation.cards,app.renderScratch.vegetation.cardRanges,photoLeaves?&*photoLeaves:nullptr);
                 if(rockAsset){
                     // Preserve original static buffers as an exact fallback
                     // if the optional instanced material path cannot start.
@@ -1297,6 +1299,7 @@ int main(int argc,char** argv){
                     std::cout<<"Scanned rock templates="<<rockAsset->tiers[0].size()/3<<"/"<<rockAsset->tiers[1].size()/3<<"/"<<rockAsset->tiers[2].size()/3
                         <<" triangles; "<<rocks.size()<<" placements; static scanned caster vertices="<<scannedCast.size()<<"\n";
                 }
+                std::cout<<"CC0 leaf spray: "<<(gpu->photoLeafAvailable()?"photo-derived":"original procedural fallback")<<"\n";
                 std::cout<<"Scanned CC0 rock: "<<(gpu->scannedRockAvailable()?"instanced":"original procedural fallback")<<"\n";
                 std::cout<<"CC0 ground texture: "<<(gpu->groundPhotoAvailable()?"loaded":"missing or invalid; procedural fallback")<<"\n";
                 std::cout<<"CC0 meadow texture: "<<(gpu->meadowPhotoAvailable()?"loaded":"unavailable; procedural fallback")<<"\n";

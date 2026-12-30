@@ -135,3 +135,43 @@ Final derived asset is 685,592 bytes, SHA-256
 `c1e76231d958658b3185d82ffc7837521a0e9e649b3ec424111501c8b59e75a9`.
 An independent conversion with the exact inputs and Blender version
 produced a byte-identical asset.
+
+## Tree Small 02 leaf spray (Poly Haven, CC0)
+
+- Source: [Tree Small 02](https://polyhaven.com/a/tree_small_02), by Rico
+  Cilliers. [CC0 license](https://polyhaven.com/license). The original
+  photo-derived leaf atlas maps, not the five-million-triangle tree
+  model or any anime/game art, are used.
+- Retrieved December 30, 2026 from the provider's
+  [official file listing](https://api.polyhaven.com/files/tree_small_02).
+  Verified exact provider sizes and MD5 and recorded SHA-256 below.
+  No runtime fetch or live API.
+
+| Source map | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [tree_small_02_leaves_alpha_1k.png](https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_alpha_1k.png) | 264,711 | `4f143e2dda8a6a572f427ac378b92255d21761e4611de0d26e21816c01aa533b` |
+| [tree_small_02_leaves_diff_1k.jpg](https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/tree_small_02/tree_small_02_leaves_diff_1k.jpg) | 340,003 | `261e7d7a5ac7d2e16ea8823ff8510be8f3f615999724232994039ad2885e5c36` |
+
+The derived spray is a new deterministic arrangement of 70 individually
+cropped photo leaves on ten fine radial twigs, excluding the source
+atlas's solid material islands and stray narrow atlas triangles.
+It uses the 16-bit source mask, connected blade isolation, actual
+vein-bearing source RGB, alpha-aware resizing/rotation, and transparent
+RGB dilation before row orientation conversion. It is not an unmodified
+copy of the entire source atlas. The engine constructs explicit
+alpha-coverage-preserving photo mips with alpha-weighted RGB and nearest
+nonzero source color for transparent texels. Procedural leaf generation
+remains independent. No source normal or ARM map is used in this
+small albedo/alpha payload.
+
+Reproduce using the exact two source maps, Pillow, NumPy and SciPy:
+
+```sh
+python3 engine/asset_tools/prepare_photo_leaves.py /path/to/verified/source engine/assets/tree_small_02.spray
+```
+
+Final derived asset `tree_small_02.spray`: 262,156 bytes (eight-byte
+magic, FNV checksum, 256² RGBA), SHA-256
+`0f18b8156066b297225d21643c0b847d55726d128a417f1303251ed37eac8f40`.
+Photo leaf alpha coverage at the 0.5 threshold is 33.884%. No model,
+copyrighted game asset, or offline DCC runtime dependency is required.

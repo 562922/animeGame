@@ -1125,3 +1125,58 @@ a latest-tick workload and software driver, no actual 120 Hz display
 or speed improvement is inferred from it. The normal presentation
 quality and actual on-device cadence remain separate qualification
 criteria.
+
+### Photo-derived broadleaf sprays
+
+The existing independent alpha-tested tree-spray pass now optionally
+uses actual CC0 broadleaf imagery rather than solely analytic color
+and silhouettes. The source is the leaf alpha and diffuse maps of
+Poly Haven Tree Small 02 (Rico Cilliers); exact license, file hashes
+and offline recipe are in `engine/assets/README.md`. No source tree
+geometry or protected game art was imported. The new original spray
+arranges 70 isolated source leaves with true vein-bearing color and
+trimmed masks; a coarser 35-leaf prototype was rejected on visual
+inspection because individual leaves appeared oversized.
+
+The 256² RGBA asset is 262,156 bytes, uses an exact fixed size,
+version magic and payload integrity check, and rejects implausible
+coverage as well as missing/corrupt data. The 33.884% base alpha
+coverage is higher than the procedural 29.09% baseline. Nine
+explicit mip levels retain thresholded coverage, alpha-weighted
+color and photo-only transparent-texel RGB dilation to avoid pale
+edges; the previous eight-level procedural path is unchanged.
+Photo albedo is tinted modestly by the existing authored tree color
+instead of multiplying two already-dark albedos. All changes are
+isolated to the dedicated leaf shader and texture, with no added
+whole-world sampler, additional geometry, or additional per-frame
+buffer upload.
+
+High detail uses the optional source texture with the existing
+conservative card bounds/LOD and fixed non-casting foliage policy.
+`--no-photo-leaves` or a missing/invalid asset selects the previous
+procedural spray, while `--no-leaf-cards` disables all sprays.
+Optional photo texture upload failure retries the procedural texture;
+medium/low and SDL geometry remain unchanged. Runtime performs
+no download. The underlying opaque tree lobe geometry still needs
+replacement/softening for much more realistic foliage silhouettes.
+
+Actual high straight capture differs from disabled by mean RGB
+0.704/255 and 16,483 pixels above five levels. The disabled and
+missing-file captures exactly match the preceding build; high
+orbit culling on/off is pixel-identical. Current straight card
+submission remains 2,232 vertices in one draw. Tests verify real
+asset integrity, malformed checksum/length/coverage rejection,
+deterministic alpha coverage and mip generation, color dilation
+without changing alpha, invalid mip input and unchanged original
+procedural path. All 21 strict native UBSan tests, eight Node unit
+tests and isolated legacy smoke passed. Actual GLES3 and forced
+GLES2 touch depth-cutout readback, high orbit and SDL touch passed.
+
+Normal latest-tick presentation workload at 960 × 600, 60 warm-up,
+240 measured frames, uncapped/no-VSync on Mesa llvmpipe: procedural
+off mean/p50/p95 104.02/92.86/194.30 ms, photo on
+102.23/96.08/184.14 ms; elapsed-query p50 103.51/98.67 ms with
+239/240 ready in each. Same route end, same peak card vertices
+2,988 in one draw and same other scene counts. No reliable
+performance change established from this noisy software comparison,
+and no real-device 120 fps qualification.

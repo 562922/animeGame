@@ -285,7 +285,7 @@ void main(){
 // Alpha testing is deliberately isolated from the opaque world and grass.
 inline std::string leafFragment(){return std::string(precision)+R"GLSL(
 uniform sampler2D uLeaves,uShadowMap;
-uniform mediump int uShadowQuality,uAtmosphere;
+uniform mediump int uShadowQuality,uAtmosphere,uPhotoLeaf;
 varying mediump vec4 vColor,vMaterial;
 varying mediump vec3 vNormal;
 varying mediump float vDepth;
@@ -302,7 +302,9 @@ varying mediump float vDepth;
         shadow=mix(.45,1.0,step(vShadow.z-.002,d.r+d.g/255.0));
         shadow=mix(shadow,1.0,smoothstep(.45,.50,max(abs(vShadow.x-.5),abs(vShadow.y-.5))));
     }
-    vec3 base=vColor.rgb*leaf.rgb;
+    // Photo RGB is actual foliage albedo; the old RGB texture is a
+    // relative multiplier. Keep their color spaces independent.
+    vec3 base=uPhotoLeaf!=0?leaf.rgb*clamp(vColor.rgb/vec3(.30,.43,.20),vec3(0.0),vec3(1.25))*.91:vColor.rgb*leaf.rgb;
     vec3 rgb=base*sqrt(vec3(.54,.65,.67)+shadow*(diffuse+transmission)*vec3(.85,.83,.55));
     float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
     vec3 horizon=vec3(.64,.76,.81);

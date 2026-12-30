@@ -110,7 +110,7 @@ class Gpu {
     std::vector<leaf_cards::Object> leafRanges;
     struct LeafUniforms{GLint eye,right,up,forward,projection,shadow,atmosphere;} leafU{};
     std::size_t leafVertices{},leafDraws{};
-    bool leafReady{};
+    bool leafReady{},leafPhotoReady{};
     GLuint grassProgram{},grassTufts[2]{},grassStream[2]{};
     std::array<GLsizei,2> grassVertices{};
     std::array<std::uint64_t,2> uploadedGrassRevision{UINT64_MAX,UINT64_MAX};
@@ -282,9 +282,9 @@ class Gpu {
         if(leafMesh&&gl.DeleteBuffers)gl.DeleteBuffers(1,&leafMesh);
         if(leafTexture&&gl.DeleteTextures)gl.DeleteTextures(1,&leafTexture);
         if(leafProgram&&gl.DeleteProgram)gl.DeleteProgram(leafProgram);
-        leafProgram=leafMesh=leafTexture=0;leafReady=false;leafRanges.clear();
+        leafProgram=leafMesh=leafTexture=0;leafReady=leafPhotoReady=false;leafRanges.clear();
     }
-    void initLeaves(const std::vector<Vertex>& mesh,const std::vector<leaf_cards::Object>& ranges){
+    void initLeaves(const std::vector<Vertex>& mesh,const std::vector<leaf_cards::Object>& ranges,const leaf_cards::Image* photo){
         if(mesh.empty())return;
         try{
             if(ranges.size()>trees.size()||!leaf_cards::valid(ranges,mesh.size()))throw std::runtime_error("Invalid leaf card ranges");
@@ -293,16 +293,27 @@ class Gpu {
             const auto loc=[&](const char* name){return gl.GetUniformLocation(leafProgram,name);};
             leafU={loc("uEye"),loc("uRight"),loc("uUp"),loc("uForward"),loc("uProjection"),loc("uShadowQuality"),loc("uAtmosphere")};
             gl.Uniform1i(loc("uLeaves"),0);gl.Uniform1i(loc("uShadowMap"),2);
-            gl.GenTextures(1,&leafTexture);gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,leafTexture);
-            const auto mips=leaf_cards::mipChain();
-            for(std::size_t i=0;i<mips.size();i++){
-                const auto& image=mips[i];
-                gl.TexImage2D(GL_TEXTURE_2D,GLint(i),GL_RGBA,image.size,image.size,0,GL_RGBA,GL_UNSIGNED_BYTE,image.rgba.data());
-            }
-            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
-            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-            gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+            const auto uploadMips=[&](const std::vector<leaf_cards::Image>& mips){
+                if(mips.empty())return false;
+                gl.GenTextures(1,&leafTexture);gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,leafTexture);
+                for(std::size_t i=0;i<mips.size();i++){
+                    const auto& image=mips[i];
+                    gl.TexImage2D(GL_TEXTURE_2D,GLint(i),GL_RGBA,image.size,image.size,0,GL_RGBA,GL_UNSIGNED_BYTE,image.rgba.data());
+                }
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+                const bool ok=leafTexture&&gl.GetError()==GL_NO_ERROR;
+                if(!ok){
+                    gl.DeleteTextures(1,&leafTexture);leafTexture=0;
+                    for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+                }
+                return ok;
+            };
+            leafPhotoReady=photo&&uploadMips(leaf_cards::mipChain(*photo,true));
+            if(!leafPhotoReady&&!uploadMips(leaf_cards::mipChain()))throw std::runtime_error("Leaf texture initialization failed");
+            gl.Uniform1i(loc("uPhotoLeaf"),leafPhotoReady?1:0);
             gl.GenBuffers(1,&leafMesh);upload(leafMesh,mesh,GL_STATIC_DRAW);
             if(!leafMesh||!leafTexture||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Leaf cutout initialization failed");
             leafReady=true;
@@ -506,7 +517,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={}){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -637,7 +648,7 @@ public:
         uploadCasters(shadowMeshes[1],highCast);shadowCounts[1]=GLsizei(highCast.size());
         overlay.reserve(16000);
         if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("GL buffer initialization failed");
-        initDense();initLeaves(leafMeshVertices,leafObjects);
+        initDense();initLeaves(leafMeshVertices,leafObjects,photoLeaves);
         std::cout<<"Depth renderer: "<<gl.GetString(GL_VERSION)<<" / "<<gl.GetString(GL_RENDERER)<<"\n";
         std::cout<<"Dense grass instancing: "<<(grassReady?gl.instancePath:"legacy geometry fallback")<<"\n";
     }
@@ -775,6 +786,7 @@ public:
     std::size_t leafCardVertices()const{return leafVertices;}
     std::size_t leafCardDraws()const{return leafDraws;}
     bool leafCardAvailable()const{return leafReady;}
+    bool photoLeafAvailable()const{return leafPhotoReady;}
     bool scannedRockAvailable()const{return rockReady;}
     bool scannedRockActive()const{return activeRock;}
     std::size_t scannedRockInstances()const{return rockInstances;}
