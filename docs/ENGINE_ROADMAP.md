@@ -901,3 +901,44 @@ query p50 142.53/141.21 ms with 239/236 ready samples respectively.
 Peak card submission 2,988 vertices in one API draw, same route
 end state. No reliable software speedup or slowdown established
 in this noisy paired run.
+
+### Touch control ownership and shared hit layout
+
+The first active finger in each analog control (Move or Orbit) owns that
+control until release. Subsequent touches in its region are tracked as
+unassigned; they do not overwrite motion, inherit the control after the
+owner is lifted, or become active when they slide into another button.
+Duplicate down events do not reset an active finger. Attack, sprint and
+respawn retain their independent button semantics. Focus loss or a
+changed touch layout clears the held inputs.
+
+Both GLES and SDL paint the same `TouchLayout` circles used by the
+normalized finger hit tests. The menu and respawn no longer accept a
+finger outside their painted circle; movement/attack/sprint have modest
+deliberate padding. The orbit drag zone excludes the actual buttons,
+and the orbit label uses the same layout. Labels scale with output size
+while fitting the painted circles, including Menu and Sprint. The layout accepts asymmetric
+pixel insets and clamps them to valid bounds, but the current SDL2
+desktop client uses zero insets; future mobile packaging must supply
+real platform safe-area insets and verify HUD placement with notches
+and gesture bars. SDL2 mouse-to-touch and touch-to-mouse synthesis hints
+are disabled before initialization, and both synthetic event identifiers
+are filtered defensively. Physical iOS/Android input and mixed-device
+behavior still need on-device validation.
+
+Tests reproduce the overwritten joystick with a second stationary
+finger, then cover owner release, ignored touch motion, duplicate
+downs, newly deliberate presses, concurrent orbit and buttons,
+the historic off-circle menu hit, layout change, asymmetric safe insets,
+and control centers at wide and tall aspect ratios. The SDL event
+smoke also injects a second thumb for 20 ticks, the off-circle menu
+tap, and a mouse-generated synthetic finger on Menu while moving; the
+original movement/combat/clear assertions still apply.
+
+Strict UBSan core, vertical-slice, input, pose and benchmark tests
+passed, along with all eight Node unit tests and isolated legacy smoke.
+Native strict client build and the expanded GLES3, forced GLES2 and SDL
+touch smoke passed after the label sizing change. The keyboard-only
+capture with the prior input-only revision was pixel-identical to the
+preceding foliage build. The label change only runs when the touch UI
+is visible.

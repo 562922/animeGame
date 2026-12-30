@@ -840,6 +840,7 @@ struct App{
     void event(SDL_Event e){
         if(e.type==SDL_QUIT){running=false;return;}
         if(e.type==SDL_WINDOWEVENT&&e.window.event==SDL_WINDOWEVENT_FOCUS_LOST){clearInput();return;}
+        if(e.type==SDL_WINDOWEVENT&&e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED){touch.setLayout(TouchLayout(e.window.data1,e.window.data2));return;}
         if(e.type==SDL_CONTROLLERDEVICEADDED){openPad(e.cdevice.which);return;}
         if(e.type==SDL_CONTROLLERDEVICEREMOVED){if(e.cdevice.which==padId)closePad();return;}
         if(e.type==SDL_CONTROLLERAXISMOTION&&e.caxis.which==padId&&e.caxis.axis<SDL_CONTROLLER_AXIS_MAX){
@@ -861,8 +862,9 @@ struct App{
             return;
         }
         if(e.type==SDL_FINGERDOWN||e.type==SDL_FINGERMOTION||e.type==SDL_FINGERUP){
-            touchVisible=true;
             const auto& f=e.tfinger;
+            if(f.touchId==SDL_MOUSE_TOUCHID)return;
+            touchVisible=true;
             if(e.type==SDL_FINGERDOWN){if(game)touch.down(f.fingerId,f.x,f.y);else menuTap(f.x,f.y);}
             else if(e.type==SDL_FINGERMOTION)touch.motion(f.fingerId,f.x,f.y);
             else touch.up(f.fingerId);
@@ -931,9 +933,12 @@ struct App{
     }
     void drawTouch(Ui& ui,int w,int h){
         const Color fill{10,32,50,102},line{97,212,225,210};
-        const auto circle=[&](float nx,float ny,float radius,std::string label,int scale){
+        const int labelScale=std::max(1,std::min(w,h)/200);
+        const auto circle=[&](TouchAction action,std::string label){
             constexpr int segments=24;
-            float cx=nx*w,cy=ny*h,rad=radius*std::min(w,h);
+            const auto button=touch.layout().button(action);
+            const float cx=button.x,cy=button.y,rad=button.radius;
+            const int scale=std::clamp(int(rad*1.9f/(label.size()*6.f)),1,labelScale);
             std::array<SDL_Vertex,segments+2> vertices{};
             std::array<int,segments*3> indices{};
             std::array<SDL_FPoint,segments+1> edge{};
@@ -948,17 +953,17 @@ struct App{
             ui.lines(edge.data(),int(edge.size()),line);
             text(ui,int(cx-float(label.size()*6*scale)/2),int(cy-3*scale),scale,label,line);
         };
-        const int labelScale=std::max(1,std::min(w,h)/280);
-        circle(.19f,.77f,.112f,"MOVE",labelScale);
-        circle(.90f,.80f,.073f,"ATK",labelScale);
-        circle(.69f,.82f,.058f,"SPRINT",1);
-        circle(.51f,.91f,.045f,"R",labelScale);
-        circle(.94f,.09f,.045f,"MENU",1);
-        text(ui,int(.60f*w),int(.38f*h),1,"DRAG TO ORBIT",line);
+        circle(TouchAction::Move,"MOVE");
+        circle(TouchAction::Attack,"ATK");
+        circle(TouchAction::Sprint,"SPRINT");
+        circle(TouchAction::Respawn,"R");
+        circle(TouchAction::Menu,"MENU");
+        const auto orbit=touch.layout().point(.60f,.38f);
+        text(ui,int(orbit[0]),int(orbit[1]),std::max(1,std::min(w,h)/300),"DRAG TO ORBIT",line);
     }
     void draw(SDL_Renderer* r,aincrad_render::Gpu* gpu,int w,int h){
         Ui ui{r,gpu};
-        width=w;height=h;
+        width=w;height=h;touch.setLayout(TouchLayout(w,h));
         const Color white{232,240,247,255},accent{100,211,226,255},dim{141,161,180,255};
         if(!game){
             ui.clear();
@@ -1198,6 +1203,8 @@ int main(int argc,char** argv){
     }
     if(profile&&!smoke){std::cerr<<"--profile requires --smoke\n";return 2;}
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS,"0");
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
     App app(!legacyTrees);app.fullTreeShadows=fullTreeShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;if(startupScale)app.quality(startupScale);
@@ -1316,6 +1323,11 @@ int main(int argc,char** argv){
             if(frame==2)pushFinger(SDL_FINGERDOWN,1,.40f,.38f);
             if(frame==3)pushFinger(SDL_FINGERUP,1,.40f,.38f);
             if(frame==4){pushFinger(SDL_FINGERDOWN,2,.19f,.78f);pushFinger(SDL_FINGERMOTION,2,.19f,.60f);}
+            if(frame==10)pushFinger(SDL_FINGERDOWN,6,.20f,.79f);
+            if(frame==30)pushFinger(SDL_FINGERUP,6,.20f,.79f);
+            if(frame==32)pushFinger(SDL_FINGERDOWN,7,.89f,.16f);
+            if(frame==33)pushFinger(SDL_FINGERUP,7,.89f,.16f);
+            if(frame==34){SDL_Event synthetic{};synthetic.type=SDL_FINGERDOWN;synthetic.tfinger.touchId=SDL_MOUSE_TOUCHID;synthetic.tfinger.fingerId=8;synthetic.tfinger.x=.94f;synthetic.tfinger.y=.09f;SDL_PushEvent(&synthetic);}
             if(frame==64){pushFinger(SDL_FINGERUP,2,.19f,.60f);pushFinger(SDL_FINGERDOWN,3,.90f,.80f);app.quality(70);}
         }
         else if(smoke){if(frame==0){for(auto key:{SDL_SCANCODE_DOWN,SDL_SCANCODE_DOWN,SDL_SCANCODE_P,SDL_SCANCODE_RETURN,SDL_SCANCODE_UP,SDL_SCANCODE_UP}){pushKey(key,true);pushKey(key,false);}}if(frame==2)pushKey(SDL_SCANCODE_RETURN,true);if(frame==3)pushKey(SDL_SCANCODE_RETURN,false);if(frame==4)pushKey(SDL_SCANCODE_W,true);if(frame==64){pushKey(SDL_SCANCODE_W,false);pushKey(SDL_SCANCODE_SPACE,true);}}

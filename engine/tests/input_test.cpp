@@ -15,6 +15,31 @@ int main(){
     a.clear();c=a.controls();assert(c.forward==0&&!c.attack&&!c.sprint);
     a.down(6,std::numeric_limits<float>::quiet_NaN(),.8f);
     assert(a.controls().forward==0);
+    // Second thumb/palm cannot overwrite or inherit the first owner's stick.
+    a.down(10,.19f,.78f);a.motion(10,.33f,.60f);
+    a.down(11,.20f,.79f);c=a.controls();assert(c.strafe>.95f&&c.forward>.95f);
+    a.motion(11,.35f,.60f);c=a.controls();assert(c.strafe>.95f&&c.forward>.95f);
+    a.down(10,.22f,.79f);assert(a.controls().forward>.95f); // duplicate down
+    a.up(10);assert(a.controls().forward==0);
+    a.motion(11,.2f,.6f);assert(a.controls().forward==0);
+    a.up(11);a.down(11,.19f,.78f);a.motion(11,.19f,.60f);assert(a.controls().forward>.95f);
+    a.down(12,.89f,.16f);assert(!a.consumeMenu());
+    a.down(13,.7f,.4f);a.down(14,.66f,.4f);a.motion(14,.8f,.4f);assert(a.controls().orbit==0);
+    a.motion(13,.76f,.4f);assert(a.controls().orbit>.8f);
+    for(auto dimensions:{std::array<int,2>{960,600},std::array<int,2>{2340,1080},std::array<int,2>{1080,2340}}){
+        const int w=dimensions[0],h=dimensions[1];
+        const TouchLayout layout(w,h,{72,38,100,24});
+        for(auto action:{TouchAction::Move,TouchAction::Attack,TouchAction::Sprint,TouchAction::Respawn,TouchAction::Menu}){
+            const auto b=layout.button(action);
+            assert(b.x-b.radius>=72&&b.y-b.radius>=38&&b.x+b.radius<=w-100&&b.y+b.radius<=h-24);
+            assert(layout.region(b.x/w,b.y/h)==action);
+        }
+        const auto menu=layout.button(TouchAction::Menu);
+        assert(layout.region((menu.x-menu.radius-2)/w,menu.y/h)!=TouchAction::Menu);
+        assert(layout.region(0,0)==TouchAction::None);
+        a.setLayout(layout);assert(a.controls().forward==0&&a.controls().orbit==0);
+        a.down(15,menu.x/w,menu.y/h);assert(a.consumeMenu());a.clear();
+    }
     assert(analogAxis(0)==0&&analogAxis(1000)==0&&analogAxis(-32768)==-1.f&&analogAxis(32767)==1.f);
     c=combineControls({1,-1,.8f,true,false,false},{1,-1,.8f,false,true,true});
     assert(c.forward==1&&c.strafe==-1&&c.orbit==1&&c.attack&&c.sprint&&c.respawn);

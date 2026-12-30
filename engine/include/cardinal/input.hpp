@@ -6,25 +6,77 @@
 #include <cstdint>
 
 namespace cardinal {
-// Platform-independent normalized touch controls. Each finger owns its
-// control until release; no global "last finger" state.
+// A shared pixel-space touch layout mapped from normalized SDL coordinates.
+// Safe insets are injectable and tested; native mobile backends must supply
+// real platform insets when packaged (SDL2 does not expose that API).
 enum class TouchAction { None, Move, Orbit, Attack, Sprint, Respawn, Menu };
-class TouchInput {
+struct TouchInsets {int left{},top{},right{},bottom{};};
+struct TouchButton {float x{},y{},radius{},hitRadius{};};
+class TouchLayout {
+    int width_,height_;
+    TouchInsets insets_;
+    float safeWidth_,safeHeight_;
 public:
-    static TouchAction region(float x,float y) noexcept {
-        if(x>.88f&&y<.18f)return TouchAction::Menu;
-        if(x<.42f&&y>.48f)return TouchAction::Move;
-        if(x>.78f&&y>.63f)return TouchAction::Attack;
-        if(x>.59f&&x<=.78f&&y>.68f)return TouchAction::Sprint;
-        if(x>.43f&&x<=.59f&&y>.82f)return TouchAction::Respawn;
-        if(x>.45f&&y>.17f&&y<=.68f)return TouchAction::Orbit;
+    explicit TouchLayout(int width=960,int height=600,TouchInsets safe={}) noexcept:
+        width_(std::max(1,width)),height_(std::max(1,height)){
+        insets_.left=std::clamp(safe.left,0,width_-1);
+        insets_.right=std::clamp(safe.right,0,width_-1-insets_.left);
+        insets_.top=std::clamp(safe.top,0,height_-1);
+        insets_.bottom=std::clamp(safe.bottom,0,height_-1-insets_.top);
+        safeWidth_=float(width_-insets_.left-insets_.right);
+        safeHeight_=float(height_-insets_.top-insets_.bottom);
+    }
+    bool same(const TouchLayout& other)const noexcept{
+        return width_==other.width_&&height_==other.height_&&insets_.left==other.insets_.left&&insets_.right==other.insets_.right&&insets_.top==other.insets_.top&&insets_.bottom==other.insets_.bottom;
+    }
+    TouchButton button(TouchAction action)const noexcept{
+        float x=0,y=0,r=0,hit=0;
+        switch(action){
+        case TouchAction::Move:x=.19f;y=.77f;r=.112f;hit=.158f;break;
+        case TouchAction::Attack:x=.90f;y=.80f;r=.073f;hit=.097f;break;
+        case TouchAction::Sprint:x=.69f;y=.82f;r=.058f;hit=.077f;break;
+        case TouchAction::Respawn:x=.51f;y=.91f;r=.045f;hit=.045f;break;
+        case TouchAction::Menu:x=.94f;y=.09f;r=.045f;hit=.045f;break;
+        default:return {};
+        }
+        const float edge=std::min(safeWidth_,safeHeight_);
+        return {float(insets_.left)+x*safeWidth_,float(insets_.top)+y*safeHeight_,r*edge,hit*edge};
+    }
+    std::array<float,2> point(float x,float y)const noexcept{
+        return {float(insets_.left)+x*safeWidth_,float(insets_.top)+y*safeHeight_};
+    }
+    TouchAction region(float nx,float ny)const noexcept {
+        if(!std::isfinite(nx)||!std::isfinite(ny))return TouchAction::None;
+        const float x=nx*width_,y=ny*height_;
+        const float u=(x-insets_.left)/safeWidth_,v=(y-insets_.top)/safeHeight_;
+        if(u<0||u>1||v<0||v>1)return TouchAction::None;
+        // Navigation and respawn use the painted circle, no invisible
+        // expanded hit area. Other buttons have modest intentional padding.
+        for(auto action:{TouchAction::Menu,TouchAction::Respawn,TouchAction::Attack,TouchAction::Sprint,TouchAction::Move}){
+            const auto b=button(action);const float dx=x-b.x,dy=y-b.y;
+            if(dx*dx+dy*dy<=b.hitRadius*b.hitRadius)return action;
+        }
+        if(u>.45f&&v>.17f&&v<=.68f)return TouchAction::Orbit;
         return TouchAction::None;
     }
+};
+// Each analog control has one owner until release. A second touch is
+// tracked as None and does not silently become a joystick later.
+class TouchInput {
+public:
+    void setLayout(const TouchLayout& layout)noexcept{
+        if(!layout_.same(layout)){clear();layout_=layout;}
+    }
+    const TouchLayout& layout()const noexcept{return layout_;}
+    static TouchAction region(float x,float y)noexcept{return TouchLayout{}.region(x,y);}
     void down(std::int64_t id,float x,float y) noexcept {
         if(!valid(x,y))return;
-        up(id);
+        for(const auto& f:fingers_)if(f.active&&f.id==id)return;
+        auto action=layout_.region(x,y);
+        if(action==TouchAction::Move||action==TouchAction::Orbit)
+            for(const auto& f:fingers_)if(f.active&&f.action==action){action=TouchAction::None;break;}
         for(auto& f:fingers_)if(!f.active){
-            f={true,id,region(x,y),x,y,x,y};
+            f={true,id,action,x,y,x,y};
             if(f.action==TouchAction::Menu)menu_=true;
             return;
         }
@@ -59,6 +111,7 @@ public:
 private:
     struct Finger{bool active{};std::int64_t id{};TouchAction action{};float startX{},startY{},x{},y{};};
     static bool valid(float x,float y) noexcept{return std::isfinite(x)&&std::isfinite(y)&&x>=0&&x<=1&&y>=0&&y<=1;}
+    TouchLayout layout_{};
     std::array<Finger,10> fingers_{};
     float orbit_{};
     bool menu_{};
