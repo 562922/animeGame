@@ -60,6 +60,24 @@ public:
         return TouchAction::None;
     }
 };
+// Attack and respawn are held controls plus a single pending edge.
+// Multiple presses before the next real tick coalesce; the simulation
+// still owns cooldowns, eligibility and any held-to-repeat behavior.
+// Each input source owns its own latch so disconnecting it cannot
+// discard another source's intent.
+class ActionEdges {
+public:
+    void attack() noexcept {attack_=true;}
+    void respawn() noexcept {respawn_=true;}
+    void clear() noexcept {attack_=respawn_=false;}
+    void consume(ControlFrame& out) noexcept {
+        out.attack=out.attack||attack_;
+        out.respawn=out.respawn||respawn_;
+        clear();
+    }
+private:
+    bool attack_{},respawn_{};
+};
 // Each analog control has one owner until release. A second touch is
 // tracked as None and does not silently become a joystick later.
 class TouchInput {
@@ -78,6 +96,8 @@ public:
         for(auto& f:fingers_)if(!f.active){
             f={true,id,action,x,y,x,y};
             if(f.action==TouchAction::Menu)menu_=true;
+            if(f.action==TouchAction::Attack)edges_.attack();
+            if(f.action==TouchAction::Respawn)edges_.respawn();
             return;
         }
     }
@@ -89,7 +109,7 @@ public:
         }
     }
     void up(std::int64_t id) noexcept {for(auto& f:fingers_)if(f.id==id)f.active=false;}
-    void clear() noexcept {for(auto& f:fingers_)f.active=false;orbit_=0;menu_=false;}
+    void clear() noexcept {for(auto& f:fingers_)f.active=false;orbit_=0;menu_=false;edges_.clear();}
     bool consumeMenu() noexcept {bool v=menu_;menu_=false;return v;}
     ControlFrame controls() noexcept {
         ControlFrame out{};out.orbit=orbit_;orbit_=0;
@@ -106,6 +126,7 @@ public:
             default:break;
             }
         }
+        edges_.consume(out);
         return out;
     }
 private:
@@ -115,6 +136,7 @@ private:
     std::array<Finger,10> fingers_{};
     float orbit_{};
     bool menu_{};
+    ActionEdges edges_{};
 };
 inline float analogAxis(std::int16_t raw) noexcept{
     const float v=std::clamp(float(raw)/32767.f,-1.f,1.f),a=std::abs(v);

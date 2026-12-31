@@ -4294,3 +4294,80 @@ claim. Every sampled frame exceeded 8.33 ms. Identical
 digest 9858073322594663536, 5,447,640 camera/light
 indices each and 239/240 valid GPU queries in every run.
 Unchanged final route x=2.318 z=2.613 yaw=1.467 defeated=1.
+
+### Fixed-tick short-press input regression
+
+A real SDL event-queue regression reproduced 14 failures out
+of 120 checks on the preceding client. Both a press/release
+drained together and a press/release distributed across
+presentation frames with no simulation tick vanished for
+keyboard Space, mouse left button, gamepad X/right trigger,
+and touch Attack. Keyboard R, gamepad Y and touch Respawn also
+lost quick presses, and a pending keyboard tap did not
+survive controller removal. There was no report of physical
+device failure; these are synthetic, reproducible cases.
+
+The client now keeps a single pending attack/respawn edge
+per keyboard, physical mouse, controller and touch input
+source, ORed with existing held controls and consumed at
+the next real fixed 60 Hz simulation step. Fast repeated
+presses before the same tick coalesce, not an event queue
+that can replay attacks after cooldown. Trigger edges use
+the existing remapped threshold; touch latches only accepted
+new contact owners. Synthetic touch/mouse echoes, OS key
+repeat and unknown controller IDs cannot introduce edges.
+An OS key repeat also cannot revive a key cleared after
+focus loss. Focus loss and session exit/start clear all
+latches; controller removal clears only its own, and changed
+touch layout clears touch's. Touch Menu still takes priority
+and clears session controls. Zero/invalid dt does not consume
+intent. Existing held repeats, weapon cooldown, respawn and
+in-game permadeath rules, movement, orbit and presentation
+interpolation are unchanged; no engine or gameplay timing
+changes.
+
+The new native `--input-edge-smoke` diagnostic (also registered
+as a CTest test when the SDL client target exists) uses real
+SDL_PushEvent/PollEvent and App::step with synthetic device
+IDs and SimulationClock, but no window, renderer, actual
+controller or save files. It passes 170 checks: five attack
+sources, three respawn inputs, combined and split queue
+drains, 120 Hz half-tick presentation, capped catch-up,
+duplicate presses coalesced, cooldown consumption, held
+repeat/release, no replay after focus/layout/menu/session
+or pad removal, unrelated input preserved, ignored
+subthreshold/unknown trigger and synthetic echo, permadeath
+retirement and eligible respawn. An early respawn press while
+alive is not queued for a later defeat. The tested timing is
+synthetic; physical mobile/gamepad latency remains unverified.
+Strict C++17 build; UBSan input, vertical slice and core
+tests (including one-shot, owner-capacity and clear behavior),
+eight JS regressions and isolated simulation all passed.
+Actual native rendering smoke remains unchanged: default GLES3
+and forced GLES2 keyboard screenshot match preceding
+`1f1f5f15606913aff3fa173a31f707e6f1b4d8b031c577aa4d9bd688e4af91ab`;
+orbit, GPU touch 85→70 and SDL touch match preceding bytes.
+The original and updated binaries both pass the 120 Hz synthetic
+presentation test (108 moving half-tick samples, 108 orbit
+samples, 156 simulation ticks); exact screenshot
+`b78a710903540ed75c800c6aa1eade157c058d7940db541044f06c4b6a172a4c`.
+CMake is unavailable in this environment; the registered
+diagnostic was run directly from the strict native build.
+
+Two sequential ABBA full-route comparisons of the pre-fix
+binary versus the fixed input binary, same host Mesa llvmpipe
+960×600 High, 60 warm-up/240 measured frames, uncapped/VSync
+off. Before/fixed/fixed/before frame loop means
+40.327/40.976/59.855/54.016 ms, GPU
+38.820/39.756/57.822/51.861 ms; reverse
+fixed/before/before/fixed loop 41.004/36.704/39.654/36.108
+ms, GPU 39.824/35.203/38.613/35.004 ms. Simulation CPU
+medians .002/.003/.004/.004 and .004/.003/.004/.004 ms.
+The route uses synthetic held states, so these timings do
+not measure physical input latency. GPU/loop variance
+is substantial, but no new geometry/material/render state,
+dynamic allocation or waiting is introduced by the latches.
+All eight runs 239/240 GPU query coverage, identical digest
+9858073322594663536, 5,447,640 camera/light indices each,
+route x=2.318 z=2.613 yaw=1.467 defeated=1. No general speed
+claim; every frame exceeded 8.33 ms.

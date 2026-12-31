@@ -2571,6 +2571,7 @@ struct App{
     int selection=0,width=960,height=600;
     Settings settings;
     TouchInput touch;
+    ActionEdges keyboardEdges,mouseEdges,padEdges;
     std::array<bool,SDL_NUM_SCANCODES> keys{};
     SDL_GameController* pad=nullptr;
     SDL_JoystickID padId=-1;
@@ -2581,14 +2582,15 @@ struct App{
     bool benchmarkFixedLod=false,clearAerial=true,actorLodEnabled=false,adaptiveFlowers=false;
     bool sceneScaled{},organicTrees{true},fullTreeShadows{},fullRockShadows{},sceneryEnabled{true},modernLandscape{true},naturalRoots{true},connectedBranches{true};
     explicit App(bool organic=true,bool scenic=true,bool modern=true,bool refinedGate=true,bool naturalMeadow=true,bool roots=true,bool branches=true,bool refinedFlowers=false,bool flowerLod=false,bool refinedTrim=false,bool erodedHills=false):renderScratch(organic,scenic,modern,refinedGate,naturalMeadow,roots,branches,refinedFlowers,flowerLod,refinedTrim,erodedHills),organicTrees(organic),sceneryEnabled(scenic),modernLandscape(modern),naturalRoots(roots),connectedBranches(branches){adaptiveFlowers=flowerLod&&scenic;}
-    void clearInput(){keys.fill(false);touch.clear();axes.fill(0);buttons.fill(false);mouseAttack=false;mouseOrbit=false;mouseTurn=0;}
+    void clearInput(){keys.fill(false);touch.clear();axes.fill(0);buttons.fill(false);mouseAttack=false;mouseOrbit=false;mouseTurn=0;
+        keyboardEdges.clear();mouseEdges.clear();padEdges.clear();}
     void openPad(int i){
         if(!pad&&SDL_IsGameController(i)){
             pad=SDL_GameControllerOpen(i);
             if(pad)padId=SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad));
         }
     }
-    void closePad(){if(pad)SDL_GameControllerClose(pad);pad=nullptr;padId=-1;axes.fill(0);buttons.fill(false);}
+    void closePad(){if(pad)SDL_GameControllerClose(pad);pad=nullptr;padId=-1;axes.fill(0);buttons.fill(false);padEdges.clear();}
     void back(){if(game){game.reset();presentation.clear();clearInput();}else running=false;}
     void startSolo(bool permadeath){game.emplace(permadeath);pose.reset(*game);presentation.reset(*game,pose);renderScratch.actorLod.reset();headLod.reset();clearInput();}
     void activate(){if(!game&&selection==0)startSolo(perm);}
@@ -2616,12 +2618,20 @@ struct App{
         if(e.type==SDL_WINDOWEVENT&&e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED){touch.setLayout(TouchLayout(e.window.data1,e.window.data2));return;}
         if(e.type==SDL_CONTROLLERDEVICEADDED){openPad(e.cdevice.which);return;}
         if(e.type==SDL_CONTROLLERDEVICEREMOVED){if(e.cdevice.which==padId)closePad();return;}
-        if(e.type==SDL_CONTROLLERAXISMOTION&&e.caxis.which==padId&&e.caxis.axis<SDL_CONTROLLER_AXIS_MAX){
-            axes[e.caxis.axis]=analogAxis(e.caxis.value);return;
+        if(e.type==SDL_CONTROLLERAXISMOTION&&padId>=0&&e.caxis.which==padId&&e.caxis.axis<SDL_CONTROLLER_AXIS_MAX){
+            const auto a=e.caxis.axis;
+            const float value=analogAxis(e.caxis.value);
+            if(game&&a==SDL_CONTROLLER_AXIS_TRIGGERRIGHT&&value>.3f&&axes[a]<=.3f)padEdges.attack();
+            axes[a]=value;return;
         }
-        if((e.type==SDL_CONTROLLERBUTTONDOWN||e.type==SDL_CONTROLLERBUTTONUP)&&e.cbutton.which==padId&&e.cbutton.button<SDL_CONTROLLER_BUTTON_MAX){
+        if((e.type==SDL_CONTROLLERBUTTONDOWN||e.type==SDL_CONTROLLERBUTTONUP)&&padId>=0&&e.cbutton.which==padId&&e.cbutton.button<SDL_CONTROLLER_BUTTON_MAX){
             auto b=e.cbutton.button;
+            const bool firstDown=!buttons[b]&&e.type==SDL_CONTROLLERBUTTONDOWN;
             buttons[b]=e.type==SDL_CONTROLLERBUTTONDOWN;
+            if(game&&firstDown){
+                if(b==SDL_CONTROLLER_BUTTON_X)padEdges.attack();
+                if(b==SDL_CONTROLLER_BUTTON_Y)padEdges.respawn();
+            }
             if(buttons[b]){
                 if(b==SDL_CONTROLLER_BUTTON_B)back();
                 else if(!game){
@@ -2650,7 +2660,10 @@ struct App{
                 if(auto* win=SDL_GetWindowFromID(e.button.windowID))SDL_GetWindowSize(win,&w,&h);
                 menuTap(float(e.button.x)/std::max(w,1),float(e.button.y)/std::max(h,1));
             }else if(game){
-                if(e.button.button==SDL_BUTTON_LEFT)mouseAttack=down;
+                if(e.button.button==SDL_BUTTON_LEFT){
+                    if(down&&!mouseAttack)mouseEdges.attack();
+                    mouseAttack=down;
+                }
                 if(e.button.button==SDL_BUTTON_RIGHT)mouseOrbit=down;
             }
             return;
@@ -2658,9 +2671,23 @@ struct App{
         if(e.type==SDL_MOUSEMOTION&&mouseOrbit&&e.motion.which!=SDL_TOUCH_MOUSEID){
             mouseTurn=std::clamp(mouseTurn+e.motion.xrel*.06f,-1.f,1.f);return;
         }
-        if(e.type==SDL_KEYUP){if(e.key.keysym.scancode<SDL_NUM_SCANCODES)keys[e.key.keysym.scancode]=false;return;}
+        if(e.type==SDL_KEYUP){
+            const auto k=static_cast<unsigned>(e.key.keysym.scancode);
+            if(k<keys.size())keys[k]=false;
+            return;
+        }
         if(e.type!=SDL_KEYDOWN)return;
-        auto k=e.key.keysym.scancode;if(k<SDL_NUM_SCANCODES)keys[k]=true;if(e.key.repeat)return;
+        const auto k=e.key.keysym.scancode;
+        if(static_cast<unsigned>(k)>=keys.size())return;
+        // A repeat never reactivates a key cleared on focus/session loss.
+        // Genuine held keys remain true until their release.
+        if(e.key.repeat)return;
+        const bool firstDown=!keys[k];
+        keys[k]=true;
+        if(game&&firstDown){
+            if(k==SDL_SCANCODE_SPACE)keyboardEdges.attack();
+            if(k==SDL_SCANCODE_R)keyboardEdges.respawn();
+        }
         if(k==SDL_SCANCODE_ESCAPE){back();return;}
         if(k==SDL_SCANCODE_T)touchVisible=!touchVisible;
         if(k==SDL_SCANCODE_F1)quality(70);
@@ -2675,6 +2702,7 @@ struct App{
         }
     }
     void step(float dt){
+        if(!std::isfinite(dt)||dt<=0.f)return;
         if(touch.consumeMenu()){back();return;}
         if(game){
             ControlFrame keyboard{float(keys[SDL_SCANCODE_W])-float(keys[SDL_SCANCODE_S]),
@@ -2684,6 +2712,10 @@ struct App{
             mouseTurn=0;
             ControlFrame controller{-axes[SDL_CONTROLLER_AXIS_LEFTY],axes[SDL_CONTROLLER_AXIS_LEFTX],axes[SDL_CONTROLLER_AXIS_RIGHTX],
                 buttons[SDL_CONTROLLER_BUTTON_X]||axes[SDL_CONTROLLER_AXIS_TRIGGERRIGHT]>.3f,buttons[SDL_CONTROLLER_BUTTON_LEFTSHOULDER],buttons[SDL_CONTROLLER_BUTTON_Y]};
+            // Only a real simulation step consumes edges. A zero-tick
+            // presentation frame cannot erase a fast press/release.
+            keyboardEdges.consume(keyboard);mouseEdges.consume(keyboard);
+            padEdges.consume(controller);
             game->tick(combineControls(combineControls(keyboard,controller),touch.controls()),dt);
             pose.tick(*game,dt);presentation.advance(*game,pose);
         }
@@ -3080,8 +3112,203 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
 
 void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.type=type;e.tfinger.touchId=1;e.tfinger.fingerId=id;e.tfinger.x=x;e.tfinger.y=y;e.tfinger.pressure=1;SDL_PushEvent(&e);}
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
+int runInputEdgeSmoke(){
+    // No window, renderer, save files or physical controller required.
+    // Push the same SDL events as the runtime and drain the real queue.
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS,"0");
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
+    if(SDL_Init(SDL_INIT_EVENTS)!=0){
+        std::cerr<<"Input edge smoke SDL init: "<<SDL_GetError()<<"\n";return 1;
+    }
+    bool valid=true;unsigned checks=0;
+    {
+        App app(false,false,false,false);
+        constexpr SDL_JoystickID fixturePad=417;
+        constexpr SDL_FingerID fixtureFinger=287;
+        constexpr float dt=1.f/60.f;
+        enum class Source{Keyboard,Mouse,PadButton,PadTrigger,Touch};
+        constexpr std::array<Source,5> attackSources{Source::Keyboard,Source::Mouse,
+            Source::PadButton,Source::PadTrigger,Source::Touch};
+        const auto name=[](Source s){
+            switch(s){
+            case Source::Keyboard:return "keyboard";
+            case Source::Mouse:return "mouse";
+            case Source::PadButton:return "gamepad button";
+            case Source::PadTrigger:return "gamepad trigger";
+            case Source::Touch:return "touch";
+            }
+            return "unknown";
+        };
+        const auto check=[&](bool ok,const std::string& description){
+            ++checks;
+            if(!ok){valid=false;std::cerr<<"Input edge FAIL: "<<description<<"\n";}
+        };
+        const auto push=[&](SDL_Event e){
+            if(SDL_PushEvent(&e)!=1){valid=false;std::cerr<<"Synthetic SDL event was not queued: "<<SDL_GetError()<<"\n";}
+        };
+        const auto drain=[&](){
+            SDL_Event e{};while(SDL_PollEvent(&e))app.event(e);
+        };
+        const auto send=[&](Source s,bool respawn,bool down,bool duplicate=false){
+            SDL_Event e{};
+            switch(s){
+            case Source::Keyboard:
+                e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.state=down?SDL_PRESSED:SDL_RELEASED;
+                e.key.keysym.scancode=respawn?SDL_SCANCODE_R:SDL_SCANCODE_SPACE;e.key.repeat=duplicate?1:0;break;
+            case Source::Mouse:
+                e.type=down?SDL_MOUSEBUTTONDOWN:SDL_MOUSEBUTTONUP;e.button.button=SDL_BUTTON_LEFT;
+                e.button.which=duplicate?SDL_TOUCH_MOUSEID:1;e.button.state=down?SDL_PRESSED:SDL_RELEASED;break;
+            case Source::PadButton:
+                e.type=down?SDL_CONTROLLERBUTTONDOWN:SDL_CONTROLLERBUTTONUP;
+                e.cbutton.which=fixturePad;e.cbutton.button=respawn?SDL_CONTROLLER_BUTTON_Y:SDL_CONTROLLER_BUTTON_X;
+                e.cbutton.state=down?SDL_PRESSED:SDL_RELEASED;break;
+            case Source::PadTrigger:
+                e.type=SDL_CONTROLLERAXISMOTION;e.caxis.which=fixturePad;
+                e.caxis.axis=SDL_CONTROLLER_AXIS_TRIGGERRIGHT;e.caxis.value=down?32767:0;break;
+            case Source::Touch:
+                e.type=down?SDL_FINGERDOWN:SDL_FINGERUP;e.tfinger.touchId=duplicate?SDL_MOUSE_TOUCHID:1;
+                e.tfinger.fingerId=fixtureFinger;e.tfinger.x=respawn?.51f:.90f;e.tfinger.y=respawn?.91f:.80f;
+                e.tfinger.pressure=down?1.f:0.f;break;
+            }
+            push(e);
+        };
+        const auto reset=[&](bool permadeath=false){
+            SDL_FlushEvents(SDL_FIRSTEVENT,SDL_LASTEVENT);
+            app.startSolo(permadeath);app.padId=fixturePad;app.touch.setLayout(TouchLayout(960,600));
+            // Real movement step through the same input state. Stop in
+            // range of the first opponent, with no attack on cooldown.
+            pushKey(SDL_SCANCODE_W,true);drain();
+            for(unsigned i=0;i<60;i++)app.step(dt);
+            pushKey(SDL_SCANCODE_W,false);drain();
+            check(app.game&&app.game->position().z>4.f&&app.game->position().z<4.4f,"fixture reaches combat range");
+        };
+        const auto hp=[&](){
+            if(!app.game){valid=false;return 0u;}
+            unsigned total=0;for(const auto& e:app.game->enemies())total+=e.hp;return total;
+        };
+        const auto life=[&](){
+            if(!app.game){valid=false;return Life::Retired;}
+            return app.game->player().life;
+        };
+        const auto ticks=[&](SimulationClock& clock,std::uint64_t ns){
+            const auto count=clock.advance(ns);
+            for(unsigned i=0;i<count;i++)app.step(dt);
+            return count;
+        };
+        const auto focusLost=[&](){
+            SDL_Event e{};e.type=SDL_WINDOWEVENT;e.window.event=SDL_WINDOWEVENT_FOCUS_LOST;push(e);
+        };
+        const auto removePad=[&](){
+            SDL_Event e{};e.type=SDL_CONTROLLERDEVICEREMOVED;e.cdevice.which=fixturePad;push(e);
+        };
+        for(const auto source:attackSources){
+            const std::string tag=name(source);
+            for(bool split:{false,true}){
+                reset();const auto before=hp();SimulationClock clock;
+                // Either a complete press/release during one drain,
+                // or two short frames without a simulation tick.
+                send(source,false,true);
+                if(!split)send(source,false,false);
+                drain();check(ticks(clock,SimulationClock::tickNs/3)==0&&hp()==before,tag+" zero-tick frame");
+                if(split){send(source,false,false);drain();}
+                check(ticks(clock,SimulationClock::tickNs/3)==0&&hp()==before,tag+" second zero-tick frame");
+                check(ticks(clock,SimulationClock::tickNs-2*(SimulationClock::tickNs/3))==1&&hp()+25==before,
+                    tag+(split?" split-frame quick attack":" same-drain quick attack"));
+                const auto hit=hp();
+                for(unsigned i=0;i<7;i++)ticks(clock,SimulationClock::tickNs*SimulationClock::maxCatchUp);
+                check(hp()==hit,tag+" consumed once without ghost replay after cooldown");
+            }
+            // A genuine 120 Hz half-tick render frame followed by
+            // the release before the next simulation tick.
+            reset();const auto before120=hp();SimulationClock halfClock;
+            send(source,false,true);drain();
+            check(ticks(halfClock,SimulationClock::tickNs/2)==0&&hp()==before120,tag+" 120Hz half-tick");
+            send(source,false,false);drain();
+            check(ticks(halfClock,SimulationClock::tickNs-SimulationClock::tickNs/2)==1&&hp()+25==before120,
+                tag+" 120Hz rapid tap");
+            reset();const auto beforeCatch=hp();SimulationClock catchClock;
+            // Three complete presses coalesce, never queue delayed
+            // future attacks. Invalid zero dt must not consume them.
+            for(unsigned i=0;i<3;i++){send(source,false,true);send(source,false,false);}
+            drain();app.step(0.f);check(hp()==beforeCatch,tag+" zero-dt does not step");
+            check(ticks(catchClock,SimulationClock::tickNs*SimulationClock::maxCatchUp)==SimulationClock::maxCatchUp&&
+                hp()+25==beforeCatch,tag+" catch-up tick press coalesced");
+            const auto caught=hp();
+            send(source,false,true);send(source,false,false);drain();ticks(catchClock,SimulationClock::tickNs);
+            check(hp()==caught,tag+" cooldown rejects a new tap");
+            for(unsigned i=0;i<7;i++)ticks(catchClock,SimulationClock::tickNs*SimulationClock::maxCatchUp);
+            check(hp()==caught,tag+" cooldown tap not queued for later");
+            reset();const auto before=hp();SimulationClock clock;
+            send(source,false,true);drain();ticks(clock,SimulationClock::tickNs);
+            check(hp()+25==before,tag+" held first hit");
+            for(unsigned i=0;i<40;i++)ticks(clock,SimulationClock::tickNs);
+            check(hp()<before-25,tag+" held attack retains repeat/cooldown");
+            send(source,false,false);drain();const auto after=hp();
+            for(unsigned i=0;i<40;i++)ticks(clock,SimulationClock::tickNs);
+            check(hp()==after,tag+" release stops repeated attack");
+            reset();const auto unhurt=hp();
+            send(source,false,true);send(source,false,false);focusLost();drain();app.step(dt);
+            check(hp()==unhurt,tag+" focus loss discards pending press");
+        }
+        for(const auto source:{Source::Keyboard,Source::PadButton,Source::Touch}){
+            const std::string tag=name(source);
+            // Pressing respawn while alive cannot cause an unintended
+            // future resurrection unless it remains deliberately held.
+            reset();send(source,true,true);send(source,true,false);drain();app.step(dt);
+            for(unsigned i=0;i<3000&&life()==Life::Alive;i++)app.step(dt);
+            for(unsigned i=0;i<60;i++)app.step(dt);
+            check(life()==Life::Defeated,tag+" live respawn tap is not queued until death");
+            for(bool permadeath:{false,true}){
+                reset(permadeath);
+                for(unsigned i=0;i<3000&&life()==Life::Alive;i++)app.step(dt);
+                check(life()==(permadeath?Life::Retired:Life::Defeated),tag+" defeat fixture");
+                const auto dead=life();
+                send(source,true,true);send(source,true,false);drain();
+                SimulationClock clock;check(ticks(clock,SimulationClock::tickNs/2)==0&&life()==dead,tag+" respawn before tick");
+                ticks(clock,SimulationClock::tickNs-SimulationClock::tickNs/2);
+                check(life()==(permadeath?Life::Retired:Life::Alive),tag+(permadeath?" permadeath cannot respawn":" quick respawn"));
+            }
+        }
+        // Clear only the disconnected source, and ignore touch/mouse
+        // echoes. A reset or menu return cannot replay earlier actions.
+        for(const auto source:{Source::PadButton,Source::PadTrigger}){
+            reset();const auto before=hp();send(source,false,true);send(source,false,false);removePad();drain();app.step(dt);
+            check(hp()==before,std::string(name(source))+" disconnected press discarded");
+        }
+        reset();const auto before=hp();send(Source::Keyboard,false,true);send(Source::Keyboard,false,false);
+        send(Source::PadButton,false,true);send(Source::PadButton,false,false);removePad();drain();app.step(dt);
+        check(hp()+25==before,"controller removal preserves keyboard press");
+        reset();const auto unhurt=hp();
+        for(const auto source:{Source::Mouse,Source::Touch,Source::Keyboard}){
+            send(source,false,true,true);send(source,false,false,true);drain();app.step(dt);
+            check(hp()==unhurt,std::string(name(source))+" duplicate synthetic/repeat press ignored");
+        }
+        reset();const auto untouched=hp();
+        SDL_Event axis{};axis.type=SDL_CONTROLLERAXISMOTION;axis.caxis.which=fixturePad;
+        axis.caxis.axis=SDL_CONTROLLER_AXIS_TRIGGERRIGHT;axis.caxis.value=8000;push(axis);
+        axis.caxis.value=0;push(axis);drain();app.step(dt);check(hp()==untouched,"subthreshold trigger does not latch");
+        axis.caxis.which=fixturePad+1;axis.caxis.value=32767;push(axis);
+        axis.caxis.value=0;push(axis);drain();app.step(dt);check(hp()==untouched,"unowned controller cannot latch");
+        send(Source::Keyboard,false,true);focusLost();send(Source::Keyboard,false,true,true);drain();app.step(dt);
+        check(hp()==untouched,"focus loss and OS repeat cannot revive an action");
+        send(Source::Keyboard,false,false);drain();
+        reset();const auto safe=hp();send(Source::Touch,false,true);send(Source::Touch,false,false);
+        SDL_Event resize{};resize.type=SDL_WINDOWEVENT;resize.window.event=SDL_WINDOWEVENT_SIZE_CHANGED;resize.window.data1=800;resize.window.data2=600;push(resize);drain();app.step(dt);
+        check(hp()==safe,"layout change clears pending touch press");
+        reset();send(Source::Keyboard,false,true);send(Source::Keyboard,false,false);
+        SDL_Event menu{};menu.type=SDL_FINGERDOWN;menu.tfinger.touchId=1;menu.tfinger.fingerId=fixtureFinger+1;
+        menu.tfinger.x=.94f;menu.tfinger.y=.09f;menu.tfinger.pressure=1.f;push(menu);drain();app.step(dt);
+        check(!app.game,"touch menu takes priority over pending attack");reset();const auto fresh=hp();app.step(dt);check(hp()==fresh,"no replay in fresh session");
+        app.closePad();
+    }
+    SDL_Quit();
+    std::cout<<"SDL input edges: "<<checks<<" checks; "<<(valid?"PASS":"FAIL")<<" (synthetic event queue and fixed simulation, not device latency)\n";
+    return valid?0:1;
+}
+
 }
 int main(int argc,char** argv){
+    if(argc==2&&std::string(argv[1])=="--input-edge-smoke")return runInputEdgeSmoke();
     bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,noPhotoBark=false,legacyGrassLight=false,uncachedProfiles=false,unifiedMaterialShader=false,discardSceneDepth=false,legacyBranches=false,legacyAerial=false,actorLod=false,legacyCasterStream=false,legacyClouds=false,refinedFlowers=false,flowerLod=false,legacyTufts=false,refinedTrim=false,weatherStone=true,erodedHills=true,naturalForest=true,wideForest=true,layeredConifer=false,compactConifer=true,microfacetMetal=true,forgeDetail=true,hammeredForge=true,pebbledLeather=true,sweptHair=true,humanSkin=true,terrainShader=true,partialShadow=true,importedHeadRequested=true,adaptiveHead=true,fittedCuirass=true,naturalGait=true,articulatedArms=true,coherentTorso=true,fittedBoots=true,fittedGloves=true,fittedTassets=true;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;unsigned meshFrames=0;
     for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--partial-static-shadow")partialShadow=true;else if(a=="--full-static-shadow-copy")partialShadow=false;else if(a=="--discard-scene-depth")discardSceneDepth=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--legacy-aerial")legacyAerial=true;else if(a=="--actor-lod")actorLod=true;else if(a=="--legacy-caster-stream")legacyCasterStream=true;else if(a=="--legacy-clouds")legacyClouds=true;else if(a=="--refined-flowers"){refinedFlowers=true;flowerLod=false;}else if(a=="--adaptive-flowers"){refinedFlowers=false;flowerLod=true;}else if(a=="--legacy-flowers"){refinedFlowers=false;flowerLod=false;}else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--dressed-trim")refinedTrim=true;else if(a=="--legacy-trim")refinedTrim=false;else if(a=="--weathered-stone")weatherStone=true;else if(a=="--legacy-stone-weather")weatherStone=false;else if(a=="--microfacet-metal")microfacetMetal=true;else if(a=="--legacy-metal-light")microfacetMetal=false;else if(a=="--forge-micro-detail")forgeDetail=true;else if(a=="--legacy-forge-detail")forgeDetail=false;else if(a=="--legacy-forge-grain")hammeredForge=false;else if(a=="--hammered-forge")hammeredForge=true;else if(a=="--pebbled-leather")pebbledLeather=true;else if(a=="--legacy-leather-grain")pebbledLeather=false;else if(a=="--eroded-hills")erodedHills=true;else if(a=="--legacy-hill-palette")erodedHills=false;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--imported-head")importedHeadRequested=true;else if(a=="--procedural-head")importedHeadRequested=false;else if(a=="--full-head")adaptiveHead=false;else if(a=="--legacy-cuirass")fittedCuirass=false;else if(a=="--fitted-cuirass")fittedCuirass=true;else if(a=="--legacy-gait")naturalGait=false;else if(a=="--contact-gait")naturalGait=true;else if(a=="--legacy-arms")articulatedArms=false;else if(a=="--articulated-arms")articulatedArms=true;else if(a=="--legacy-torso")coherentTorso=false;else if(a=="--coherent-torso")coherentTorso=true;else if(a=="--legacy-boots")fittedBoots=false;else if(a=="--fitted-boots")fittedBoots=true;else if(a=="--fitted-gloves")fittedGloves=true;else if(a=="--legacy-gloves")fittedGloves=false;else if(a=="--fitted-tassets")fittedTassets=true;else if(a=="--legacy-tassets")fittedTassets=false;else if(a=="--adaptive-head")adaptiveHead=true;else if(a=="--swept-hair")sweptHair=true;else if(a=="--legacy-hair-shape"){sweptHair=false;importedHeadRequested=false;}else if(a=="--human-skin-light")humanSkin=true;else if(a=="--legacy-skin-light")humanSkin=false;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--legacy-branches")legacyBranches=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--legacy-tufts")legacyTufts=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--terrain-shader")terrainShader=true;else if(a=="--legacy-terrain-shader")terrainShader=false;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--natural-forest-impostors")naturalForest=true;else if(a=="--legacy-forest-impostors")naturalForest=false;else if(a=="--wide-forest-impostors")wideForest=true;else if(a=="--legacy-forest-band")wideForest=false;else if(a=="--layered-conifers"){layeredConifer=true;compactConifer=false;}else if(a=="--compact-conifers"){layeredConifer=false;compactConifer=true;}else if(a=="--legacy-conifers"){layeredConifer=false;compactConifer=false;}else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){

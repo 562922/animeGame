@@ -40,6 +40,27 @@ int main(){
         a.setLayout(layout);assert(a.controls().forward==0&&a.controls().orbit==0);
         a.down(15,menu.x/w,menu.y/h);assert(a.consumeMenu());a.clear();
     }
+    // A press/release before any real tick survives exactly one sample.
+    // Releasing a held action after consumption does not replay it.
+    a.setLayout(TouchLayout{});
+    a.down(20,.90f,.80f);a.up(20);
+    a.down(21,.51f,.91f);a.up(21);
+    c=a.controls();assert(c.attack&&c.respawn);
+    c=a.controls();assert(!c.attack&&!c.respawn);
+    a.down(20,.90f,.80f);assert(a.controls().attack);
+    a.down(20,.90f,.80f);a.up(20);assert(!a.controls().attack); // duplicate
+    a.down(20,.90f,.80f);a.up(20);a.clear();assert(!a.controls().attack);
+    a.down(21,.51f,.91f);a.up(21);a.setLayout(TouchLayout(800,600));assert(!a.controls().respawn);
+    a.setLayout(TouchLayout{});
+    for(int i=0;i<10;i++)a.down(100+i,.2f,.2f);
+    a.down(200,.90f,.80f);a.up(200);assert(!a.controls().attack); // no free slot
+    a.clear();
+    ActionEdges edges;ControlFrame held{};
+    edges.attack();edges.attack();edges.respawn();edges.consume(held);
+    assert(held.attack&&held.respawn);
+    held={};edges.consume(held);assert(!held.attack&&!held.respawn);
+    held.attack=true;edges.consume(held);assert(held.attack);
+    edges.respawn();edges.clear();held={};edges.consume(held);assert(!held.respawn);
     assert(analogAxis(0)==0&&analogAxis(1000)==0&&analogAxis(-32768)==-1.f&&analogAxis(32767)==1.f);
     c=combineControls({1,-1,.8f,true,false,false},{1,-1,.8f,false,true,true});
     assert(c.forward==1&&c.strafe==-1&&c.orbit==1&&c.attack&&c.sprint&&c.respawn);

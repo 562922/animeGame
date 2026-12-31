@@ -337,6 +337,7 @@ endif()
 
 if(TARGET project-aincrad AND BUILD_TESTING)
   add_test(NAME cardinal-actor-mesh-benchmark COMMAND project-aincrad --mesh-benchmark 96)
+  add_test(NAME cardinal-input-edge-smoke COMMAND project-aincrad --input-edge-smoke)
 endif()
 
 if(BUILD_TESTING AND TARGET SDL2::SDL2)

@@ -59,7 +59,9 @@ start and toggle on the title screen. Touch: tap the selected Solo tile to play,
 drag MOVE/ORBIT, hold ATK or SPRINT, use R and MENU. Touch overlay appears on
 touch input (or toggle with T). F1/F2/F3 select 70/85/100% render scale; tap
 the title resolution-scale button to cycle. F4 or the title shadow button
-toggles directional shadows in the GL renderer. Focus loss clears held controls.
+toggles directional shadows in the GL renderer. Attack and respawn taps are
+retained until the next simulation tick, while holding Attack still repeats
+subject to cooldown. Focus loss clears held and pending controls.
 Defeat three enemies to
 clear the original first-floor test region. This is a low-poly development test
 with original rounded player and boar-like creature meshes, layered armor
@@ -212,7 +214,11 @@ expanded triangle framebuffer comparison. For example, on Linux with SDL's offsc
 SDL_VIDEODRIVER=offscreen ./build/cardinal/project-aincrad --gpu --smoke --profile --screenshot field.bmp
 SDL_VIDEODRIVER=offscreen ./build/cardinal/project-aincrad --gpu --touch-smoke --profile
 SDL_VIDEODRIVER=offscreen ./build/cardinal/project-aincrad --software --smoke
+./build/cardinal/project-aincrad --input-edge-smoke
 ```
+The input-edge diagnostic needs no window or physical controller: it checks
+synthetic SDL events against the fixed-tick simulation; it does not measure
+physical device latency.
 GL profile mode synchronizes GPU work before presentation to measure completed
 frame work; normal gameplay does not introduce this synchronization.
 
