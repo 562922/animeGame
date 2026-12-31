@@ -6,6 +6,7 @@
 
 namespace aincrad_render {
 constexpr float poseTau=6.28318530718f;
+inline constexpr float humanCycleDistance=1.5f;
 struct ActorPose {
     float heading{},phase{},stride{},attackAge{1.f};
     float step(float offset=0.f)const noexcept {return std::sin(phase+offset)*stride;}
@@ -51,7 +52,7 @@ public:
         dt=std::min(dt,.05f);
         windPhase=std::fmod(windPhase+dt*1.8f,poseTau);
         if(life!=game.player().life&&game.player().life==cardinal::Life::Alive){reset(game);return;}
-        move(player,lastPlayer,game.position(),dt,1.5f);
+        move(player,lastPlayer,game.position(),dt,humanCycleDistance);
         player.attackAge=std::min(1.f,player.attackAge+dt);
         bool hit=false;cardinal::Vec2 struck{};
         for(unsigned i=0;i<enemies.size();i++){

@@ -3736,3 +3736,71 @@ favored fitted; the ~5.2% loop/~5.7% timer averages are noisy software
 observations, not an established general speedup or physical 120 FPS.
 The deterministic geometry reduction and close-view panel quality
 justify retaining the new sculpt.
+
+### Distance-phased contact gait and leg IK
+
+The original sinusoidal leg animation stretched the knee/ankle chain
+and lifted both boots from a moving root without a contact interval.
+The native client now has a shared, renderer-only human gait solver
+(`human_gait.hpp`), using the same 1.5 m phase cycle already derived
+from actual simulation movement. Each foot spends half a cycle planted:
+at full stride during steady straight travel, local backwards motion
+cancels the root advance exactly (0.75 m per stance). The swing is
+cubic Hermite with matched contact velocities, a squared-sine lift and
+bounded pitch (ankle/boot sole clearance). Both legs use an analytic
+two-bone knee solution (0.432 m thigh, 0.443 m shin) and shared
+reach-limited pelvis, without stretching or moving contact targets.
+The upper-body bob is bounded by 0.02 m, and arm counter-swing follows
+the leg's fore/aft position. Pitch is zero at contact. No changes to
+gameplay movement, input, hit detection, combat, authoritative tick,
+collision, terrain or interpolation scheduling. The visual solver
+is used in all quality tiers of the crafted player; `--legacy-gait`
+restores the prior visual poses, `--contact-gait` is default.
+The legacy player and all enemies remain unchanged.
+
+This is procedural flat-ground locomotion, not a skinned production
+rig. When turning or entering/leaving motion the smoothed stride and
+heading can still cause sliding; fixed world-space foot anchors and
+terrain-adaptive foot contact/stride blending are future work.
+Arms, shoulder plates, and tassets are still separately articulated;
+attack recovery and material/mesh detail remain future work.
+
+The standalone C++17 UBSan gait test samples 8,646 phase/stride
+combinations across negative phase, wraps, all contact intervals and
+invalid inputs. It checks fixed bone lengths, planted contact,
+first-derivative continuity, conservative boot-pitch clearance and
+idle safety. Actual player mesh smoke compares 64 pose/preset pairs
+against the original gait: same geometry topology/counts, identical
+enemy and legacy-player streams, exact CPU/indexed positions and
+no player vertex penetration in the tested poses. Existing 96-pose,
+384 mixed-actor, cuirass, imported-head, fixed-caster, shadow
+readback and simulation/presentation tests pass. Strict native
+C++17 and UBSan pose/presentation checks plus 8 JS tests and
+isolated save test pass.
+
+Actual native GLES3 and forced GLES2 High captures match
+`1c6fd1e0ab8a6a7587e9b2c93ddb281617c4a1d6d44df0a9d17c58ff350a9b4a`;
+orbit `e18e9aceecc909166358e3c278ee1a95ebd70bf2f7b174697563217c7c7b67db`.
+The legacy gait reproduces preceding main's High capture exactly
+`0a8d835cd134aca4f9f793fdaeae21d2e5126fab6faf5671d364b12bc16b01e1`.
+GPU touch 85→70 and SDL touch pass, with intended new motion, as does
+the actual 120-Hz *synthetic* presentation smoke (108 half-tick
+movement samples, 108 orbit samples, 156 simulation ticks).
+This is interpolation validation, not a measured 120 FPS on hardware.
+Five actual native QA-only side-view samples through one stride,
+compared to legacy at identical simulation ticks, show consistent
+forward knee bends, alternating foot contact, cleared swing and
+counter-swing rather than the former near-straight shuffling poses.
+The QA camera is not shipped. Animation still has stylized volumes and
+limited torso/arm articulation.
+
+Sequential ABBA (legacy/contact/contact/legacy, llvmpipe 960×600 High,
+30 warm-up, 60 measured, uncapped/no VSync) loop means
+362.045/401.833/372.898/470.286 ms, GPU timer means
+347.859/385.523/355.856/456.468 (59/60 each); mesh CPU medians
+0.470/0.428/0.436/0.620 ms. The pairs disagree on full loop and
+GPU improvement, and software scheduling variance is large; no speedup
+or physical FPS claim. Route and submitted count digest
+14737321819837352628 match exactly, camera/light index sums
+1,559,340/1,559,340 all four runs. New visual behavior uses identical
+geometry counts, not higher tessellation.
