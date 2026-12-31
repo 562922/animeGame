@@ -1253,11 +1253,11 @@ public:
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
     }
-    void initForest(bool fullLod=false,bool impostors=true,bool natural=false,bool wide=false,bool layered=false){
+    void initForest(bool fullLod=false,bool impostors=true,bool natural=false,bool wide=false,bool layered=false,bool compact=false){
         fullForestLod=fullLod;wideForestRequested=wide;
         if(!gl.DrawInstanced||!gl.Divisor)return;
         try{
-            auto t=distant_forest::makeTemplates(layered);
+            auto t=distant_forest::makeTemplates(layered,compact);
             if(!distant_forest::validTemplates(t))throw std::runtime_error("Invalid forest templates");
             forestPlacements=distant_forest::placements(t);
             if(forestPlacements.empty())throw std::runtime_error("No forest placements");
@@ -1273,12 +1273,12 @@ public:
                 gl.BindBuffer(GL_ARRAY_BUFFER,forestTemplates[i]);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh.size()*sizeof(mesh[0])),mesh.data(),GL_STATIC_DRAW);
                 if(!forestTemplates[i]||!forestStreams[i])throw std::runtime_error("Forest GPU buffers failed");
             }
-            if(layered){
+            if(layered||compact){
                 // The natural atlas still reads the unchanged reference
                 // mid mesh. Only High scene rendering uses the refined
                 // mid template; lower presets and fallback retain it.
-                const auto richMid=distant_forest::fitLayeredConifer(t.bounds[1],false);
-                if(richMid.empty()||richMid.size()%3||richMid.size()/3>distant_forest::layeredMidConiferBudget)
+                const auto richMid=distant_forest::fitLayeredConifer(t.bounds[1],false,compact);
+                if(richMid.empty()||richMid.size()%3||richMid.size()/3>(compact?distant_forest::compactMidConiferBudget:distant_forest::layeredMidConiferBudget))
                     throw std::runtime_error("Invalid layered mid conifer");
                 forestRichMidCount=GLsizei(richMid.size());
                 gl.GenBuffers(1,&forestRichMid);gl.BindBuffer(GL_ARRAY_BUFFER,forestRichMid);
@@ -1288,7 +1288,7 @@ public:
             if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Forest GPU allocation failed");
             forestReady=true;
             if(impostors&&!fullLod)initForestImpostors(t,natural);
-            std::cout<<"Distant woodland "<<forestPlacements.size()<<" placements, six shared meshes; "<<(layered?"layered High-detail conifers":"original conifers")<<"\n";
+            std::cout<<"Distant woodland "<<forestPlacements.size()<<" placements, six shared meshes; "<<(compact?"compact High-detail conifers":layered?"layered High-detail conifers":"original conifers")<<"\n";
         }catch(const std::exception& e){
             std::cerr<<"Optional distant forest fallback: "<<e.what()<<"\n";releaseForest();
             for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}

@@ -3,6 +3,8 @@
 #include <cassert>
 #include <cstring>
 #include <iostream>
+#include <map>
+#include <tuple>
 using namespace aincrad_render;
 int main(){
     using namespace distant_forest;
@@ -49,14 +51,68 @@ int main(){
     }
     assert(bark==14&&crown==412&&root<.01f&&std::abs(top-t.bounds[1].hi.y)<1e-5f);
     std::cout<<"Layered high conifer: "<<bark<<" bark + "<<crown<<" foliage faces, original exact envelope and five other meshes unchanged PASS\n";
+    // A single compact spray is a true closed five-vertex volume.
+    std::vector<flora::Face> spray;
+    triangularNeedleSpray(spray,{0,2,0},{1,1.8f,.3f},.35f,.20f,{52,92,48},773);
+    assert(spray.size()==6);
+    using Coord=std::tuple<float,float,float>;
+    std::map<Coord,flora::Point> vertices;
+    std::map<std::pair<Coord,Coord>,unsigned> edges;
+    const auto key=[](flora::Point p){return Coord{p.x,p.y,p.z};};
+    for(const auto& face:spray)for(unsigned i=0;i<3;i++){
+        const auto a=face.points[i],b=face.points[(i+1)%3];
+        vertices.emplace(key(a),a);
+        auto x=key(a),y=key(b);if(y<x)std::swap(x,y);++edges[{x,y}];
+    }
+    assert(vertices.size()==5&&edges.size()==9);
+    flora::Point center{};for(const auto& pair:vertices)center=center+pair.second*.2f;
+    for(const auto& pair:edges)assert(pair.second==2);
+    for(const auto& face:spray){
+        const auto middle=(face.points[0]+face.points[1]+face.points[2])*(1.f/3.f);
+        assert(flora::dot(face.normals[0],middle-center)>0.f);
+    }
+    const auto compact=makeTemplates(false,true),compactAgain=makeTemplates(false,true);
+    const auto compactMid=fitLayeredConifer(t.bounds[1],false,true),compactMidAgain=fitLayeredConifer(t.bounds[1],false,true);
+    assert(validTemplates(compact)&&validTemplates(compactAgain));
+    assert(compact.meshes[5].size()==compactConiferBudget*3&&compactMid.size()==compactMidConiferBudget*3);
+    for(unsigned i=0;i<templateCount;i++){
+        const auto& mesh=compact.meshes[i];
+        assert(mesh.size()==compactAgain.meshes[i].size());
+        assert(std::memcmp(mesh.data(),compactAgain.meshes[i].data(),mesh.size()*sizeof(distant_forest::Vertex))==0);
+        if(i!=5)assert(mesh.size()==t.meshes[i].size()&&std::memcmp(mesh.data(),t.meshes[i].data(),mesh.size()*sizeof(distant_forest::Vertex))==0);
+        const auto& b=compact.bounds[i/3];const auto& old=t.bounds[i/3];
+        assert(b.lo.x==old.lo.x&&b.lo.y==old.lo.y&&b.lo.z==old.lo.z&&b.hi.x==old.hi.x&&b.hi.y==old.hi.y&&b.hi.z==old.hi.z);
+    }
+    assert(compactMid.size()==compactMidAgain.size()&&std::memcmp(compactMid.data(),compactMidAgain.data(),compactMid.size()*sizeof(distant_forest::Vertex))==0);
+    for(const auto* mesh:{&compactMid,&compact.meshes[5]}){
+        const auto& b=t.bounds[1];
+        float bottom=9.f,top=0.f;
+        for(const auto& q:*mesh){
+            const float normal=q.nx*q.nx+q.ny*q.ny+q.nz*q.nz;
+            assert(q.x>=b.lo.x&&q.x<=b.hi.x&&q.y>=b.lo.y&&q.y<=b.hi.y&&q.z>=b.lo.z&&q.z<=b.hi.z);
+            assert(std::isfinite(normal)&&std::abs(normal-1.f)<.002f&&std::isfinite(q.u)&&std::isfinite(q.v));
+            bottom=std::min(bottom,q.y);top=std::max(top,q.y);
+        }
+        assert(bottom<.01f&&std::abs(top-b.hi.y)<1e-5f);
+        for(std::size_t i=0;i<mesh->size();i+=3){
+            const auto a=(*mesh)[i],b=(*mesh)[i+1],c=(*mesh)[i+2];
+            const auto n=flora::cross({b.x-a.x,b.y-a.y,b.z-a.z},{c.x-a.x,c.y-a.y,c.z-a.z});
+            assert(flora::dot(n,n)>1e-12f);
+        }
+    }
+    std::cout<<"Compact conifers: "<<compactMid.size()/3<<"/"<<compact.meshes[5].size()/3
+        <<" medium/high faces, deterministic closed volumes within exact original bounds PASS\n";
     const auto p=placements(t),repeat=placements(t);
     assert(p.size()==160&&repeat.size()==p.size());
-    const auto richPlacements=placements(rich);assert(richPlacements.size()==p.size());
+    const auto richPlacements=placements(rich),compactPlacements=placements(compact);assert(richPlacements.size()==p.size()&&compactPlacements.size()==p.size());
     for(std::size_t i=0;i<p.size();i++){
-        const auto& a=p[i];const auto& b=richPlacements[i];
-        assert(a.variant==b.variant&&std::memcmp(&a.instance,&b.instance,sizeof(Instance))==0);
-        assert(a.bounds.lo.x==b.bounds.lo.x&&a.bounds.lo.y==b.bounds.lo.y&&a.bounds.lo.z==b.bounds.lo.z&&
-            a.bounds.hi.x==b.bounds.hi.x&&a.bounds.hi.y==b.bounds.hi.y&&a.bounds.hi.z==b.bounds.hi.z);
+        const auto& a=p[i];
+        for(const auto* other:{&richPlacements[i],&compactPlacements[i]}){
+            const auto& b=*other;
+            assert(a.variant==b.variant&&std::memcmp(&a.instance,&b.instance,sizeof(Instance))==0);
+            assert(a.bounds.lo.x==b.bounds.lo.x&&a.bounds.lo.y==b.bounds.lo.y&&a.bounds.lo.z==b.bounds.lo.z&&
+                a.bounds.hi.x==b.bounds.hi.x&&a.bounds.hi.y==b.bounds.hi.y&&a.bounds.hi.z==b.bounds.hi.z);
+        }
     }
     unsigned variants[2]{};
     for(std::size_t i=0;i<p.size();i++){
@@ -168,6 +224,7 @@ int main(){
     assert(forest_impostor::validAtlas(natural)&&natural.rgba==naturalAgain.rgba);
     const auto richOldAtlas=forest_impostor::makeAtlas(rich),richNewAtlas=forest_impostor::makeAtlas(rich,true);
     assert(atlas.rgba==richOldAtlas.rgba&&natural.rgba==richNewAtlas.rgba);
+    assert(atlas.rgba==forest_impostor::makeAtlas(compact).rgba&&natural.rgba==forest_impostor::makeAtlas(compact,true).rgba);
     std::cout<<"Both impostor atlases byte-identical after high conifer refinement PASS\n";
     unsigned silhouetteChanges=0,coniferPartial=0,originalConiferPartial=0;
     for(unsigned v=0;v<2;v++){

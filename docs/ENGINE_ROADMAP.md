@@ -2887,3 +2887,87 @@ branch-volume variant or physical-device tests are evaluated.
 The original live models remain the default, and the refined
 High foliage is available without changing atlas/LOD settings.
 No physical-device FPS or AAA quality claim is made.
+
+### Compact closed conifer branch volumes
+
+The layered live conifer option has a more economical alternative.
+Each branch spray retains its root, tip and elevated ridge, but
+uses a triangular cross section with lowered side shoulders:
+six triangles and five vertices forming a closed volume rather
+than the eight-face diamond. The narrow inner core uses a
+three-sided tier instead of five sides. Branch counts, directions,
+anchors and the main whorl height/shape stay consistent. This
+reduces the High-scene medium conifer from 238 to 176 faces and
+the near conifer from 426 to 320 faces (26.1% and 24.9% fewer).
+The original 102/138-face mesh pair and the more detailed
+238/426-face pair remain available. The compact pair stays within
+the exact original bounds, including crown height and ground
+anchor; both original and natural impostor atlases retain exact
+previous bytes. There is still only one draw per populated
+medium/near mesh bucket, with no change to instance format,
+textures, shaders, shadows, LOD policy or lower presets.
+Additional static vertex memory versus the original meshes
+is 38,664 bytes instead of 56,808 bytes for the full layered
+option.
+
+Use `--compact-conifers` to choose the six-face spray option,
+`--layered-conifers` for the fuller eight-face sprays, or
+`--legacy-conifers` for the original pyramids. The UBSan native
+test validates the standalone compact spray closes all nine
+edges with two consistently outward faces, every source
+triangle is nondegenerate, deterministic finite unit normals,
+exact envelope, unchanged five reference templates and all
+160 placements, and byte-identical atlas generation. Actual
+High GPU diagnostic green coverage of the near conifer is
+777 pixels vs 787 for layered and 1,011 original. The actual
+wide-band medium/card diagnostic renders 2,137/2,564 covered
+pixels (2,573 changed), with exact repeated reads and unchanged
+hysteresis. In the ordinary High field, the four visible
+medium conifers add 296 triangles versus the original 2,552
+forest triangles (2,848 total), saving 248 triangles versus
+the layered 3,096. The direct compact/legacy image difference
+is 2,605 pixels above five channel values, mean .10948/255;
+compact/layered is 1,097 pixels, mean .02996/255. The enlarged
+real horizon crop retains the staggered irregular branch
+silhouette very similarly to the fuller option.
+
+The compact High capture agrees exactly on GLES3, forced GLES2
+and no-culling reference
+(`b4ccfe1200bb70132599bbf3defcd1ada5d6b3c5ba31b8f0a5f827dcf9f7da9d`).
+Both explicit layered and legacy captures reproduce their prior
+main images byte-for-byte
+(`872db2001f3e25c13392e975c4ab4821569ed3753d54aa7f3d1b20b9534c9a6d`
+and `edcf07f174269fa9d131bd1b70086f44c827e0a2626ff019dc1d9671bcd87513`).
+The orbit endpoint (no refined conifer in view), actual 85→70
+touch and SDL touch captures remain unchanged. Strict native,
+UBSan forest, all GPU/SDL interaction runs, eight legacy Node
+unit tests and isolated legacy smoke pass.
+
+Mesa/llvmpipe offscreen High 960×600, 60 warm-up / 240 measured
+frames uncapped/no VSync, original/compact/layered/layered/compact/original:
+
+| Mesh option | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Original 1 | 288.975 | 278.085 |
+| Compact 1 | 300.957 | 288.238 |
+| Layered 1 | 255.552 | 242.755 |
+| Layered 2 | 309.653 | 296.960 |
+| Compact 2 | 290.704 | 278.619 |
+| Original 2 | 297.352 | 283.188 |
+
+All runs record 239 GPU queries, the same final route x=2.318,
+z=2.613, yaw=1.467, defeated=1, 240 static shadow copies with no
+static rebakes/full redraws, peak 57 distant woodland instances,
+five draws, 37 impostors, and 42,408 bytes of instance uploads over
+240 measured frames. Peak woodland triangles are
+3,024 original / 3,468 compact / 3,840 layered (geometry digests
+4541105663901163638 / 13906998343046022048 / 10229813651130466446,
+stable for each). The compact mean loop and GPU difference versus
+original is about +0.9%/+1.0%, within the software host's run-to-run
+variation; the layered runs vary even more. This is not evidence
+of a speedup over layered, nor a physical-device performance
+qualification. The compact models are the High default because
+they retain a similar natural silhouette to the detailed layered
+models with fewer triangles and no consistent measured frame
+regression versus the original. The two reference options are
+preserved. The scene remains a bounded stylized development test.
