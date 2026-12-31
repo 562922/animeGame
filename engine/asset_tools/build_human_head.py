@@ -45,11 +45,13 @@ assert len(verts) == 19158 and len(faces) == 13378
 def transform(p, anatomy=False):
     x,y,z=p.x,p.y,p.z
     if anatomy:
-        # Gently open the neutral eyelid rim around the original eye
-        # centers (both sides), avoiding changes to eye/helper geometry.
+        # Retain a more neutral, almond-like eyelid opening. The old
+        # large rim lift made the visible eye nearly circular; the
+        # smaller symmetric lift leaves the original helper geometry
+        # and eyeball bounds exactly untouched.
         front=max(0.,min(1.,(z-1.18)/.16))
         rim=front*math.exp(-((abs(x)-.308)/.20)**4-((y-7.284)/.19)**4)
-        y+=.053*math.tanh((y-7.284)/.055)*rim
+        y+=.025*math.tanh((y-7.284)/.055)*rim
     q=Vector((x*.135, 1.893+(y-8.4913)*.14, (z-.58)*.122))
     if anatomy and q.y<1.56:
         # The source crop flares into the collar. Taper and sink the
@@ -149,11 +151,14 @@ def skin_color(p):
     front=max(0.,min(1.,(z-1.0)/.30))
     cheek=front*math.exp(-((abs(x)-.52)/.23)**2-((y-7.05)/.33)**2)
     lip=front*math.exp(-(x/.34)**4-((y-6.67)/.087)**2)
-    brow=front*math.exp(-((abs(x)-.31)/.24)**4-((y-(7.49+.05*abs(x)))/.088)**2)
+    # Soft tapered brow pigmentation follows a shallow arch instead
+    # of the previous dark rectangular footprint on coarse meshes.
+    arch=7.49+.05*abs(x)+.027*math.exp(-((abs(x)-.39)/.16)**2)
+    brow=front*math.exp(-((abs(x)-.31)/.21)**2-((y-arch)/.061)**2)
     beard=front*math.exp(-((y-6.27)/.23)**2)*.5
-    base=[184+9*cheek-20*lip-78*brow-10*beard,
-          138-7*cheek-36*lip-69*brow-8*beard,
-          104-4*cheek-20*lip-51*brow-5*beard]
+    base=[184+9*cheek-20*lip-55*brow-10*beard,
+          138-7*cheek-36*lip-47*brow-8*beard,
+          104-4*cheek-20*lip-36*brow-5*beard]
     return tuple(round(max(0,min(255,c))) for c in base)+(255,)
 
 def hair_color(p):

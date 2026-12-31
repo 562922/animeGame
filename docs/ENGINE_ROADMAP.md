@@ -4529,3 +4529,92 @@ but does not reproduce a large isolated eye-shader cost.
 Keep the bounded High near path and exact fallback, no
 generic physical performance claim. All full-route samples
 exceeded 8.33 ms. Temporary QA diagnostics not shipped.
+
+### Neutral eyelids and softer original brow pigment
+
+The previous imported generic adult head had a deliberately
+opened eyelid rim; after the close eye-material refinement,
+actual QA showed almost circular eyes and dark rectangular
+brow patches. The offline converter now reduces the
+symmetric eyelid lift from .053 to .025 source units,
+tapers brow pigmentation with a shallower curved Gaussian
+arch and reduces the old strong contrast. This preserves
+the underlying generic CC0-derived neutral face rather
+than trying to produce any particular character likeness.
+
+The exact previously documented MakeHuman source was
+retrieved at the same pinned commit, SHA-256
+`8e761e6624b8f54536409135d1636da63b32486a90d4897f84e121d144f6fb4c`;
+its own CC0 header was verified. Blender 4.3.2 reproduced
+both preceding local assets byte-for-byte before the
+converter change. The new converter also reproduced both
+new local assets exactly on a second independent conversion:
+full SHA-256
+`253663bfd8df4cac062bb12ace07a25abaeda35633e51b9b1cefcb3560d7b9e6`
+(70,704 bytes), compact
+`4c49b233180836847b1ccc6a6962d02a80490b62f7c4064eb396314a65418d7a`
+(32,232 bytes). Both hair and authored eye binary parts
+are byte-identical to their previous counterparts; only
+the skin part changes. EXACT same per-part vertex/triangle
+counts, asset byte lengths, decoder limits and full/compact
+LOD triangle savings. No new source shipping, runtime
+dependency, texture, sampler or geometry budget.
+
+A new UBSan asset regression rasterizes actual local
+skin and eye triangles into a frontal orthographic
+.25 mm grid, testing occlusion with interpolated depth
+rather than mere helper bounds. Old/new visible eye area
+samples full left 7,834→6,238, right 7,964→6,222;
+compact 7,234→5,848 and 7,465→5,890. Frontal height:
+full 84/85→68/66 and compact 79/75→68/64 cells, widths
+stay about 123–127 cells. Both new tiers pass the bounded
+aperture, symmetry, original exact counts, corruption,
+bounds, winding/index/size decoder tests; both previous
+assets deliberately fail the new aperture bound. This is
+a front-view projection, not an exhaustive proof from
+every possible angle or animation.
+
+Actual same-camera 0.68 m QA walk/strike captures show
+5,332–6,110 pixels changed above five levels, mean
+absolute RGB .136–.192. The previously wide startled
+eye opening becomes more almond-like and the blocky brow
+pigment is softened while the authored iris/cornea shader
+and hair stay intact. Still clearly a stylized generic
+development head, not AAA. Temporary close camera not
+shipped. Eight JS tests and isolated simulation passed.
+Strict native C++17 application and both UBSan asset
+diagnostics passed. Actual GLES3/forced GLES2 default
+screenshot identical
+`ef8ea401aec2e1eb19fc4c2c6c0a2fc20f8b2bee5163b0c968c14eb46d138d4a`
+(4 pixels above three levels vs preceding, mean .0000718),
+full-head `0de2fa66077b5faa706d3b7c2e361043feae3d76bbfcb82216d668cd73ccfda8`,
+orbit `a141f2d3c4c1d498c707311c1970a46d30355e1493708b120d17e90901b7351c`.
+GPU touch 85→70 and SDL touch remain exact to preceding.
+Both imported tiers positively loaded and validated; prior
+rigged envelope (506,352 full and 233,184 compact vertex
+samples), pose, eye-tag, shadow/LOD/caster and 170-check
+input regression all passed. The original procedural fallback
+remains available; no license or loader behavior changes.
+
+Same byte-identical native executable and assets other than
+the two head files for both modes; Mesa llvmpipe 960×600
+High, warm-up 60/240 measured full route frames, uncapped
+and VSync off. Old/new/new/old standard loop
+32.886/36.074/40.389/32.298 ms, GPU
+31.890/35.052/39.030/31.376 ms; reverse loop
+37.936/32.568/36.114/37.748, GPU
+37.010/31.680/34.956/36.319 ms. Temporary same near-face
+camera (0.68 m) old/new/new/old loop
+37.130/40.222/50.666/41.539, GPU
+36.290/39.168/49.418/40.383; reverse
+45.726/42.771/45.569/41.078, GPU
+44.880/41.532/44.374/40.156. Standard pairs slower
+on this host, close pairs mixed, substantial variability
+despite unchanged draw counts/asset sizes and identical
+runtime code. No generalized speed claim or physical
+120 FPS verification. All runs 239/240 GPU queries,
+standard digest 6334279981632609296 and camera/light
+5,441,880 each; close digest 11099617800243282307,
+camera 6,546,360/light 5,441,880 each within mode, route
+x=2.318 z=2.613 yaw=1.467 defeated=1. Every measured
+frame exceeded 8.33 ms.

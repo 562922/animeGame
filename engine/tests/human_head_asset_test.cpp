@@ -10,6 +10,58 @@ int main(int argc,char** argv){
     assert(a->parts[0].vertices.size()==(compact?412u:913u)&&a->parts[0].indices.size()/3==(compact?800u:1799u));
     assert(a->parts[1].vertices.size()==(compact?132u:224u)&&a->parts[1].indices.size()/3==(compact?200u:359u));
     assert(a->parts[2].vertices.size()==(compact?150u:370u)&&a->parts[2].indices.size()/3==(compact?200u:576u));
+    // Project the actual local skin and eye triangles into a fine
+    // frontal orthographic depth grid. The aperture test checks both
+    // visible eyeballs rather than guessing from helper bounds; a
+    // skin triangle must occlude any eye sample behind it. This
+    // intentionally measures open-eye geometry, not shader colors.
+    constexpr int width=560,height=228;
+    constexpr double x0=-.07,y0=1.695,step=.00025;
+    const auto depth=[](const hh::Part& part){
+        std::vector<double> out(std::size_t(width)*height,-std::numeric_limits<double>::infinity());
+        for(std::size_t i=0;i<part.indices.size();i+=3){
+            std::array<double,3> x{},y{},z{};
+            for(unsigned k=0;k<3;k++){
+                const auto& v=part.vertices[part.indices[i+k]];
+                x[k]=(v.p[0]-x0)/step;y[k]=(v.p[1]-y0)/step;z[k]=v.p[2];
+            }
+            const int xmin=std::max(0,int(std::floor(*std::min_element(x.begin(),x.end())))),
+                xmax=std::min(width-1,int(std::ceil(*std::max_element(x.begin(),x.end())))),
+                ymin=std::max(0,int(std::floor(*std::min_element(y.begin(),y.end())))),
+                ymax=std::min(height-1,int(std::ceil(*std::max_element(y.begin(),y.end()))));
+            const double d=(x[1]-x[0])*(y[2]-y[0])-(x[2]-x[0])*(y[1]-y[0]);
+            if(std::abs(d)<1e-9)continue;
+            for(int py=ymin;py<=ymax;py++)for(int px=xmin;px<=xmax;px++){
+                const double u=((px+.5-x[0])*(y[2]-y[0])-(py+.5-y[0])*(x[2]-x[0]))/d,
+                    v=((x[1]-x[0])*(py+.5-y[0])-(y[1]-y[0])*(px+.5-x[0]))/d;
+                if(u<0||v<0||u+v>1)continue;
+                const double zz=z[0]+u*(z[1]-z[0])+v*(z[2]-z[0]);
+                auto& sample=out[std::size_t(py)*width+std::size_t(px)];
+                sample=std::max(sample,zz);
+            }
+        }
+        return out;
+    };
+    const auto skinDepth=depth(a->parts[0]),eyeDepth=depth(a->parts[2]);
+    std::array<unsigned,2> visible{};
+    for(unsigned side=0;side<2;side++){
+        int minx=width,maxx=-1,miny=height,maxy=-1;
+        for(int y=0;y<height;y++)for(int x=int(side)*width/2;x<int(side+1)*width/2;x++){
+            const auto i=std::size_t(y)*width+std::size_t(x);
+            if(!std::isfinite(eyeDepth[i])||eyeDepth[i]<=skinDepth[i]+1e-5)continue;
+            ++visible[side];
+            minx=std::min(minx,x);maxx=std::max(maxx,x);miny=std::min(miny,y);maxy=std::max(maxy,y);
+        }
+        const int dx=maxx-minx+1,dy=maxy-miny+1;
+        // Preserve a balanced, visible, narrower aperture in both LOD
+        // tiers. The earlier round-eyed geometry had areas over 7,200
+        // samples and heights 75–85; the new shape must avoid both
+        // that wide-open look and accidentally hiding the eyes.
+        assert(visible[side]>=5600&&visible[side]<=6600);
+        assert(dx>=121&&dx<=130&&dy>=61&&dy<=71);
+        std::cout<<"Eye "<<side<<" frontal aperture "<<visible[side]<<" samples, "<<dx<<" x "<<dy<<" grid cells\n";
+    }
+    assert(std::abs(int(visible[0])-int(visible[1]))<250);
     std::ifstream in(argv[1],std::ios::binary|std::ios::ate);assert(in);
     std::vector<std::uint8_t> bytes(std::size_t(in.tellg()));in.seekg(0);
     assert(in.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size())));
