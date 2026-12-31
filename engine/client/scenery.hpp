@@ -120,7 +120,7 @@ inline void fern(std::vector<Face>& out,Point root,float size,std::uint32_t seed
         leafyTriangle(out,spine(.80f)-side*.04f*size,spine(.80f)+side*.04f*size,spine(1),tint(green,1.13f),n);
     }
 }
-inline void flower(std::vector<Face>& out,Point root,float size,std::uint32_t seed,bool high){
+inline void legacyFlower(std::vector<Face>& out,Point root,float size,std::uint32_t seed,bool high){
     const float height=(.25f+.21f*random(seed+1))*size;
     const Rgb green{70,110,43};
     const Point top=root+Point{.032f*size,height,.024f*size};
@@ -144,14 +144,95 @@ inline void flower(std::vector<Face>& out,Point root,float size,std::uint32_t se
         leafyTriangle(out,top+Point{0,.009f*size,0},p,edge,{197,139,49},{0,1,0},Surface::Flat);
     }
 }
-inline std::vector<Face> mesh(const Placement& p,float ground,bool high){
+// Refined original wildflowers: curved tapered stem, folded lanceolate
+// leaves, raised rounded cupped petals and a small pollen dome. Static
+// decorative geometry only; no shadow casters, extra texture, or collision.
+inline void botanicalFace(std::vector<Face>& out,Point a,Point b,Point c,
+                          Rgb col,Point preferred,Surface surface){
+    Point n=cross(c-a,b-a);
+    if(dot(n,preferred)<0.f){std::swap(b,c);n=n*-1.f;}
+    n=unit(n);
+    out.push_back({{a,b,c},col,surface,false,true,{n,n,n},{{{0,0},{1,0},{.5f,1}}}});
+}
+inline void refinedFlower(std::vector<Face>& out,Point root,float size,std::uint32_t seed){
+    const float height=(.34f+.20f*random(seed+1))*size;
+    const float az=2*flora::pi*random(seed+2);
+    const Point lean{std::cos(az),0,std::sin(az)};
+    const float bend=(.038f+.052f*random(seed+4))*size;
+    const auto spine=[&](float t){return root+Point{0,height*t,0}+lean*(bend*t*t);};
+    const Rgb green=tint({72,112,47},.92f+.16f*random(seed+6));
+    constexpr unsigned sides=3;
+    const auto stemPoint=[&](unsigned ring,unsigned i){
+        const float t=.5f*ring,a=az+2*flora::pi*float(i%sides)/sides;
+        const float rad=(.011f-.006f*t)*size;
+        return spine(t)+Point{rad*std::cos(a),0,rad*std::sin(a)};
+    };
+    for(unsigned ring=0;ring<2;++ring)for(unsigned i=0;i<sides;++i){
+        const auto a=stemPoint(ring,i),b=stemPoint(ring,i+1),c=stemPoint(ring+1,i+1),d=stemPoint(ring+1,i);
+        const float angle=az+2*flora::pi*(float(i)+.5f)/sides;
+        const Point outward{std::cos(angle),0,std::sin(angle)};
+        botanicalFace(out,a,b,c,green,outward,Surface::Foliage);
+        botanicalFace(out,a,c,d,green,outward,Surface::Foliage);
+    }
+    for(unsigned i=0;i<3;++i){
+        const auto h=seed+i*197u;
+        const float t=.19f+.17f*i,a=az+2*flora::pi*float(i)/3.f;
+        const Point dir{std::cos(a),0,std::sin(a)},side{-dir.z,0,dir.x};
+        const float len=(.125f+.085f*random(h+8))*size*(1.f-.12f*i);
+        const float width=len*(.20f+.06f*random(h+11));
+        const Point base=spine(t),mid=base+dir*(len*.55f)+Point{0,len*.32f,0};
+        const Point left=mid+side*width-Point{0,len*.10f,0},right=mid-side*width-Point{0,len*.10f,0};
+        const Point tip=base+dir*len+Point{0,len*.26f,0};
+        const Rgb leaf=tint(green,.95f+.12f*random(h+13));
+        botanicalFace(out,base,left,mid,leaf,{0,1,0},Surface::GrassBlade);
+        botanicalFace(out,base,mid,right,tint(leaf,.91f),{0,1,0},Surface::GrassBlade);
+        botanicalFace(out,mid,left,tip,leaf,{0,1,0},Surface::GrassBlade);
+        botanicalFace(out,mid,tip,right,tint(leaf,.91f),{0,1,0},Surface::GrassBlade);
+    }
+    const Point top=spine(1.f);
+    // Coherent flower-head tilt, with five gently rounded petals.
+    const Point n=unit(Point{lean.x*.23f,1.f,lean.z*.23f});
+    const Point u=unit(cross(n,{0,0,1})),v=cross(u,n);
+    // The three placements in an existing cluster have seeds separated
+    // by 91, so they share a flower family without synchronized geometry.
+    const float family=random(seed%91u+971u);
+    const Rgb petal=family<.46f?Rgb{235,225,194}:family<.72f?Rgb{223,181,73}:Rgb{153,129,198};
+    const float radius=(.060f+.042f*random(seed+11))*size;
+    const float twist=2*flora::pi*random(seed+12);
+    const float spread=family<.72f?1.f:.82f;
+    for(unsigned i=0;i<5;++i){
+        const float a=twist+2*flora::pi*float(i)/5.f;
+        const auto radial=u*std::cos(a)+v*std::sin(a),side=u*(-std::sin(a))+v*std::cos(a);
+        const float r=radius*(.91f+.18f*random(seed+i*119u+17u));
+        const auto point=[&](float along,float lateral,float rise){return top+(radial*along+side*(lateral*spread)+n*rise)*r;};
+        const Point base=point(.16f,0,.015f),mid=point(.62f,0,.10f);
+        const Point ml=point(.53f,.23f,.07f),mr=point(.53f,-.23f,.07f);
+        const Point l=point(.86f,.21f,.23f),r0=point(.86f,-.21f,.23f),tip=point(1.04f,0,.24f);
+        botanicalFace(out,base,ml,mid,tint(petal,.90f),n,Surface::Flat);
+        botanicalFace(out,base,mid,mr,tint(petal,.88f),n,Surface::Flat);
+        botanicalFace(out,mid,ml,l,petal,n,Surface::Flat);
+        botanicalFace(out,mid,l,tip,tint(petal,1.025f),n,Surface::Flat);
+        botanicalFace(out,mid,tip,r0,petal,n,Surface::Flat);
+        botanicalFace(out,mid,r0,mr,tint(petal,.96f),n,Surface::Flat);
+    }
+    const Point center=top+n*(radius*.19f);
+    const auto rim=[&](unsigned i){
+        const float a=twist+2*flora::pi*float(i%6)/6.f;
+        return top+(u*std::cos(a)+v*std::sin(a))*(radius*.23f)+n*(radius*.048f);
+    };
+    const Rgb pollen=family<.72f?Rgb{194,132,44}:Rgb{224,178,67};
+    for(unsigned i=0;i<6;++i)
+        botanicalFace(out,center,rim(i),rim(i+1),tint(pollen,.88f+.15f*random(seed+i*23u+417u)),n,Surface::Flat);
+}
+inline constexpr std::size_t refinedFlowerFaces=60;
+inline std::vector<Face> mesh(const Placement& p,float ground,bool high,bool refined=true){
     std::vector<Face> out;out.reserve(128);
     const Point center{p.x,ground,p.z};
     switch(p.kind){
     case Kind::Boulder:rock(out,center,p.scale,p.seed,high,true);break;
     case Kind::Pebble:rock(out,center,p.scale,p.seed,high,false);break;
     case Kind::Fern:fern(out,center,p.scale,p.seed,high);break;
-    case Kind::Flower:flower(out,center,p.scale,p.seed,high);break;
+    case Kind::Flower:if(high&&refined)refinedFlower(out,center,p.scale,p.seed);else legacyFlower(out,center,p.scale,p.seed,high);break;
     }
     return out;
 }

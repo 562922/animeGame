@@ -2197,3 +2197,67 @@ legacy mode retained.
 Reproduce with `project-aincrad --gpu --smoke --scale 100` and append
 `--legacy-clouds` for the reference. Use `--orbit-smoke` to inspect
 another orientation.
+
+### Original verge wildflower refinement
+
+The experimental high-detail 60-triangle botanical model replaces the
+previous 20-triangle flat flower at the same 72 authored scenery positions:
+a curved tapered triangular-section stem (12 faces), three folded
+lanceolate leaves (12), five gently cupped rounded petals (30), and
+a raised pollen dome (6). Three coherent original color families per
+existing flower cluster (cream, gold, violet), with distinct poses,
+radius, curve and orientation per plant, give natural visual variation.
+The greenery uses existing foliage/grass-blade materials; petals use
+the existing flat material, with local pigment variation and actual
+surface normals. No new texture, sampler, shader program, per-frame
+deformation, placement, collision, gameplay, or shadow caster. The
+small high-tier flowers remain static scenery rather than obstacles.
+Use `--refined-flowers` to enable the detailed mesh in High; the original
+mesh remains the default (or explicit `--legacy-flowers`). Lower presets
+retain their prior scenery policy.
+
+The test checks all 72 real existing anchors, independent repeatability,
+12+12+36 material faces, exact outward winding/normal alignment and
+bounded ground/road clearance. Existing non-flower/low mesh positions and
+materials match their reference, and scenery face/caster budgets remain
+below their limits. Refined high scenery totals 11,730 faces versus
+8,850 before (+2,880); the 2,646 scenery shadow-caster faces and
+1,260 low scenery faces are unchanged. There are 15 cream, 30 gold and
+27 violet flowers, sharing a family within each three-plant cluster.
+The geometry is original field art, not claimed canon botany.
+
+Visual and performance verification: strict C++17 client, isolated
+UBSan scenery test, eight Node unit tests and isolated legacy smoke
+pass; real GLES3 and forced GLES2 refined high images are byte-identical
+(SHA256 1ba2bf33942402d2c4282ff2008c3d9d9a5adabd6125c28966ff9fb6e6f30b19).
+The unrefined reference matches preceding main exactly; the GLES2
+85→70 touch and SDL touch paths are unchanged. In the standard straight/
+orbit 960×600 images there are 723/596 pixels changed by more than
+five channel values (mean RGB difference 0.0505/0.0425 of 255).
+A temporary diagnostic-only close camera at one of the existing verge
+clusters, not a code change to the shipped camera, verifies the same
+world renderer with raised blossoms, curved stems and folded leaves:
+8,169 pixels changed by more than five values, mean difference 0.7229/255.
+At ordinary third-person distance the refinement is subtle.
+
+Mesa/llvmpipe High, 960×600, uncapped/no VSync, 60 warm-up and 240
+frames, reference/refined/refined/reference:
+
+| Mode | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Reference 1 | 306.716 | 294.962 |
+| Refined 1 | 335.872 | 323.187 |
+| Refined 2 | 310.114 | 298.028 |
+| Reference 2 | 300.659 | 288.079 |
+
+239 GPU samples in every run, identical simulation endpoint (x=2.318,
+z=2.613, yaw=1.467, defeated=1), static shadow copies/refreshes 240,
+same actor/grass/woodland workload; submitted count digest changes from
+10174699211597706291 to 14717019408635858201 with the expanded static
+geometry. The sampled main frame submits 25,164 rather than 20,844
+static vertices in the same 29 spans and three driver calls. Mean
+timings increase by about 6.4% loop/6.5% GPU in this noisy software
+environment. Because most of the extra faces add little at distant
+pixel sizes, the refined model stays opt-in pending a projected-size
+plant LOD or a tighter visibility path. Do not claim a hardware
+performance win or physical 120 FPS.
