@@ -1206,16 +1206,21 @@ public:
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true,bool denseGrass=true,float windPhase=0,bool grassCache=true,bool leafCards=true,bool fixedLod=false,bool clearAerial=true){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true,bool denseGrass=true,float windPhase=0,bool grassCache=true,bool leafCards=true,bool fixedLod=false,bool clearAerial=true,const IndexedMesh* casterOverride=nullptr){
         const unsigned i=detailed?1:0;
         const int aerialMode=atmosphere?(detailed&&clearAerial?2:1):0;
         activeRock=detailed&&rockReady;const unsigned casterKey=i+(activeRock?2u:0u);
-        upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
+        // Optional fixed actor shadow representation. Upload its stream
+        // only when the light pass actually changes, then restore the scene
+        // stream before camera drawing. The default path remains identical.
+        const auto& casterVertices=casterOverride?casterOverride->vertices:dynamic;
+        const auto& casterIndices=casterOverride?casterOverride->indices:indices;
+        if(!casterOverride){upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);}
         frameVertices=dynamic.size();frameIndices=indices.size();
         int shadowLevel=0;
         if(shadows&&textured&&shadowTarget(detailed?1024:512)){
             shadowLevel=detailed?2:1;
-            if(sameCasters(casterKey,dynamic,indices)){
+            if(sameCasters(casterKey,casterVertices,casterIndices)){
                 ++shadowReuses;
             }else{
                 const auto staticMesh=activeRock?rockCasters:shadowMeshes[i];
@@ -1224,10 +1229,12 @@ public:
                     beginShadow();bindPosition(staticMesh,3,sizeof(std::array<float,3>));gl.DrawArrays(GL_TRIANGLES,0,staticCount);
                     ++staticShadowFullDraws;staticShadowVertices+=std::uint64_t(staticCount);
                 }
-                bindPosition(stream,3,sizeof(Vertex));drawDynamic(dynamic.size(),indices);
-                endShadow();cacheCasters(casterKey,dynamic,indices);++shadowUpdates;
+                if(casterOverride){upload(stream,casterVertices,GL_STREAM_DRAW);uploadTopology(casterIndices);}
+                bindPosition(stream,3,sizeof(Vertex));drawDynamic(casterVertices.size(),casterIndices);
+                endShadow();cacheCasters(casterKey,casterVertices,casterIndices);++shadowUpdates;
             }
         }
+        if(casterOverride){upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);}
         gl.UseProgram(program);activeShadow=shadowLevel;gl.Uniform1i(shadowQuality,shadowLevel);gl.Uniform1i(atmosphereEnabled,aerialMode);
         const int w=std::max(1,screenW*int(scale)/100),h=std::max(1,screenH*int(scale)/100);
         scaleApplied=scale<100&&scaledTarget(w,h);
@@ -2359,10 +2366,29 @@ public:
             staticShadowBakes==beforeBakes+1&&staticShadowCopies==beforeCopies+2&&staticShadowFullDraws==beforeFull:
             staticShadowFullDraws==beforeFull+2&&staticShadowCopies==beforeCopies;
         const bool cached=shadowUpdates==beforeUpdates+2&&shadowReuses==beforeReuses+1&&staticCountsOk&&check();
+        // Real world path with an independent indexed caster. Changing
+        // camera geometry/topology must reuse the same light result, but
+        // changing the fixed caster must refresh it. Scene indices are
+        // restored after each shadow pass (including after cache reuse).
+        IndexedMesh fixed;fixed.vertices=square(2.f,1.2f);fixed.indices={0,1,2,3,4,5};
+        const auto updates=shadowUpdates,reuses=shadowReuses;
+        const std::vector<Index> sceneIndices{0,1,2};
+        const auto separate=[&](const std::vector<Index>& sceneTopology){
+            begin(64,64);
+            world(cam,sample,false,true,100,true,sceneTopology,true,{},true,true,true,true,true,true,true,true,true,0.f,true,true,false,true,&fixed);
+            return uploadedIndices==sceneTopology&&check();
+        };
+        cacheValid=false;
+        bool independent=separate(sceneIndices);
+        sample[0].x+=.7f;
+        independent=separate(fixed.indices)&&independent;
+        fixed.vertices[0].x+=.5f;
+        independent=separate(sceneIndices)&&independent;
+        independent=independent&&shadowUpdates==updates+2&&shadowReuses==reuses+1;
         shadowUpdates=beforeUpdates;shadowReuses=beforeReuses;cacheValid=false;vegetation.reset();
         staticShadowBakes=beforeBakes;staticShadowCopies=beforeCopies;staticShadowFullDraws=beforeFull;
         staticShadowVertices=beforeVertices;staticShadowValid=false;
-        return cached;
+        return cached&&independent;
     }
     // Synthetic shadow-only readback: the far quad is entirely occluded
     // by the static quad. The near quad partly overlaps it and changes

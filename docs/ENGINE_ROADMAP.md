@@ -1966,3 +1966,90 @@ same route endpoint and 239/240 GPU samples. Means differ by about
 +2.6% loop and +2.8% GPU on a drifting software host. This is
 comparable, not a demonstrated throughput improvement; real GPU
 timings and physical device qualification remain necessary.
+
+### Experimental projected-size actor tessellation
+
+The native high-detail GLES renderer accepts `--actor-lod` for an
+experimental two-tier original boar mesh. The player keeps its existing
+high-detail model. The compact boar retains the same pose, body/head rings,
+material IDs, four articulated legs, eyes, ears and tusks; oval/profile
+tessellation is reduced and fine dorsal bristles are omitted. In the
+three-enemy pose grid, all-full geometry has 8,483 triangles versus 6,056
+with three compact boars and the full player (28.6% reduction). No
+authoritative simulation, collision, stats or enemy count changes.
+
+The selection uses a conservative heading-independent envelope scaled for
+each boar, projects its eight corners using the actual camera basis, and
+keeps full detail for near-plane crossings or invalid projections. It
+uses the full drawable height (even for scaled targets) to avoid optimistic
+decimation when an offscreen framebuffer falls back. A boar becomes compact
+below 100 projected pixels, returning to full at 125 pixels; hidden slots
+and new sessions reset to full. Independent visibility bounds still use
+the generated geometry; the player and off-camera enemies are not removed
+from the shadow pass.
+
+With shadows on, the actor light-pass mesh is a fixed compact-boar and
+full-player representation, independent of camera selection. Compact actors
+and the player are generated once and copied with exact index rebasing;
+only near boars are generated twice. When every live boar is already
+compact the normal shared stream is used. Otherwise the alternate caster
+stream is uploaded only on a light-pass refresh, then the camera stream
+and its index topology are restored. Existing light-map position and
+topology reuse remains intact. No duplicate player construction.
+Shadowless rendering generates only the chosen camera geometry. Medium/
+low presets, the legacy-boar diagnostic and SDL fallback are unchanged.
+This is opt-in while evaluating near-boar contact shadows, visual transitions
+and overhead of alternate index uploads, not a claimed universal speedup.
+
+Regression coverage: projected envelope and size-class scaling, invalid
+projection fallback, hysteresis and hidden-slot reset; 384 combinations
+of the actual mixed camera mesh and fixed caster mesh across 48 poses,
+including hidden enemies, compared byte-for-byte with independently built
+meshes and ranges; an additional 432 generated boar tessellations spanning
+72 headings and three strides checked against the enclosing bounds. The
+original 96 cached/uncached actor pose checks are retained. The GLES
+shadow readback additionally checks the actual independent-caster path:
+changing scene geometry/index topology reuses the light map, modifying
+caster geometry refreshes it, and scene indices are restored each time.
+
+Measured result (Linux offscreen Mesa/llvmpipe, 960×600, High, 60 warm-up +
+240 frames, uncapped, VSync off; baseline/experimental/experimental/baseline):
+the baseline generated 5,289,240 camera and light indices per measured
+route; the experimental mode generated 4,898,493 camera and 3,910,704
+light indices (7.4% and 26.1% fewer, respectively), 161 cumulative compact
+live-boar slot-frames. Static scene workload and final simulation state
+(x=2.318, z=2.613, yaw=1.467, defeated=1) are the same. Submitted count
+digest is stable within each mode (baseline 10174699211597706291,
+experimental 6471757326514556044).
+
+| Mode | Full loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Baseline 1 | 206.017 | 196.017 |
+| Experimental 1 | 284.926 | 274.393 |
+| Experimental 2 | 299.298 | 285.549 |
+| Baseline 2 | 257.843 | 247.436 |
+
+Every run has 239 valid GPU query results. In this noisy software host
+the experimental averages are approximately 26% slower, despite the
+triangle reduction. Do not enable by default or claim a hardware benefit.
+A dedicated position-only light-pass buffer/index cache warrants evaluation
+before increasing actor count; the current shared stream must swap index
+topology whenever both representations differ. No physical GPU or
+120-FPS validation.
+
+Actual integration: strict C++17 native client build, isolated UBSan
+actor LOD tests, eight JS tests and isolated legacy smoke passed. GLES3
+and forced GLES2 high-detail adaptive smoke images are byte-identical;
+the non-opt-in high frame and the 85→70 touch/SDL fallback frames are
+byte-identical to the previous main. At the sampled high-detail game
+frame the experimental mode changes 450/576,000 pixels by more than five
+channel values; average absolute RGB channel difference is 0.00918/255.
+This verifies one scene view, not all near-boar shadow quality or LOD
+transitions on physical hardware.
+
+Reproduce:
+```sh
+SDL_VIDEODRIVER=offscreen project-aincrad --gpu --smoke --scale 100 --actor-lod
+SDL_VIDEODRIVER=offscreen project-aincrad --gpu --benchmark 240 --benchmark-warmup 60 --benchmark-size 960x600 --scale 100 --benchmark-cap 0 --benchmark-no-vsync --actor-lod
+```
+Omit `--actor-lod` for the baseline.

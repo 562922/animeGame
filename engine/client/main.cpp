@@ -13,6 +13,7 @@
 #include "benchmark.hpp"
 #include "visibility.hpp"
 #include "profile_circle.hpp"
+#include "actor_lod.hpp"
 #include <cstring>
 #include <map>
 #include <type_traits>
@@ -335,9 +336,12 @@ struct RenderScratch {
     std::vector<Triangle> dynamic;
     std::vector<Projected> projected;
     std::vector<SDL_Vertex> vertices;
-    aincrad_render::IndexedMesh gpuDynamic;
+    aincrad_render::IndexedMesh gpuDynamic,gpuActorCasters;
+    aincrad_render::ActorLod actorLod;
+    std::vector<aincrad_render::SpatialRange> actorCasterRanges;
     explicit RenderScratch(bool organic=true,bool scenic=true,bool modern=true,bool refinedGate=true,bool naturalMeadow=true,bool naturalRoots=true,bool connectedBranches=true):lowTerrain(spatialWorld(makeStaticWorld(false,scenic,modern))),highTerrain(spatialWorld(makeStaticWorld(true,scenic,modern,refinedGate,naturalMeadow))),vegetation(makeVegetation(organic,false,false,modern,naturalRoots,connectedBranches)){
         dynamic.reserve(8500);gpuDynamic.vertices.reserve(8500);gpuDynamic.indices.reserve(25500);
+        gpuActorCasters.vertices.reserve(8500);gpuActorCasters.indices.reserve(25500);
         std::size_t maxVegetation=0;
         for(const auto& o:vegetation.objects)if(!o.groundCover)maxVegetation+=o.levels[o.backdrop?1:2].count;
         projected.reserve((highTerrain.triangles.size()+maxVegetation+8500+8000)*2);
@@ -848,13 +852,13 @@ void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool de
     }
 }
 template<class Mesh>
-void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true,bool cache=true){
+void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true,bool cache=true,bool fullGeometry=true){
     const auto& pose=enemy.pose;
     const float scale=enemy.maxHp>40?1.32f:1.f;
     const Color fur=enemy.maxHp>40?Color{111,72,59,255}:Color{85,72,57,255};
     const Color dark{45,39,33,255},snout{113,89,77,255},ivory{218,202,161,255};
     const auto coat=natural?Surface::Fur:Surface::Leather;
-    ModelBuilder m(mesh,enemy.position,pose.heading,scale,detailed,cache);
+    ModelBuilder m(mesh,enemy.position,pose.heading,scale,detailed&&fullGeometry,cache);
     const float bob=.022f*std::abs(pose.step());
     // A continuous longitudinal body: narrow rump, high shoulder ridge,
     // wedge-shaped head, pronounced jowls, and broad flat snout.
@@ -893,7 +897,7 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,b
             }
         }
     }
-    if(detailed&&natural){
+    if(detailed&&natural&&fullGeometry){
         // Stagger short tapered bristle clumps across the actual shoulder
         // ridge. Layering and varied lengths avoid the old even comb.
         for(int i=0;i<11;i++){
@@ -918,7 +922,7 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,b
                     {offset+skew,baseY+height,z-.056f-.02f*strand},bristle,Surface::Flat);
             }
         }
-    }else if(detailed)for(int i=0;i<10;i++){
+    }else if(detailed&&fullGeometry)for(int i=0;i<10;i++){
         const float z=-.43f+.087f*i,y=.94f+bob+.16f*float(i)/10.f;
         const float height=.045f+.035f*float((i*37)%7)/6.f;
         const Vec3 a{-.033f,y,z},b{.033f,y,z},tip{.009f*float(i%3-1),y+height,z-.09f};
@@ -937,7 +941,8 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,b
 }
 template<class Mesh>
 void makeDynamicWorld(const aincrad_render::DrawSnapshot& snapshot,Mesh& world,bool detailed,
-                      std::vector<aincrad_render::SpatialRange>& ranges,bool natural=true,bool crafted=true,bool sculpted=true,bool cache=true){
+                      std::vector<aincrad_render::SpatialRange>& ranges,bool natural=true,bool crafted=true,bool sculpted=true,bool cache=true,
+                      const aincrad_render::ActorDetail& full=aincrad_render::fullActors){
     world.clear();ranges.clear();
     const auto actor=[&](auto build){
         if constexpr(std::is_same_v<Mesh,aincrad_render::IndexedMesh>){
@@ -954,9 +959,49 @@ void makeDynamicWorld(const aincrad_render::DrawSnapshot& snapshot,Mesh& world,b
             if(range.count)ranges.push_back(range);
         }
     };
-    for(const auto& enemy:snapshot.enemies)if(enemy.visible)
-        actor([&](){boarModel(world,enemy,detailed,natural,cache);});
+    for(std::size_t i=0;i<snapshot.enemies.size();++i){
+        const auto& enemy=snapshot.enemies[i];
+        if(enemy.visible)actor([&](){boarModel(world,enemy,detailed,natural,cache,full[i]);});
+    }
     actor([&](){playerModel(world,snapshot,detailed,crafted,sculpted,cache);});
+}
+// Build the fixed compact light-pass mesh and selected camera mesh in
+// lockstep. Shared actors (especially the expensive player head) are
+// generated once, then copied with local index rebasing. Only near boars
+// require a second tessellation. Both meshes have their own complete bounds.
+void makeAdaptiveGpuWorld(const aincrad_render::DrawSnapshot& snapshot,
+                          aincrad_render::IndexedMesh& scene,aincrad_render::IndexedMesh& light,
+                          std::vector<aincrad_render::SpatialRange>& sr,std::vector<aincrad_render::SpatialRange>& lr,
+                          const aincrad_render::ActorDetail& full,bool crafted,bool sculpted,bool cache){
+    using namespace aincrad_render;
+    scene.clear();light.clear();sr.clear();lr.clear();
+    const auto build=[](IndexedMesh& target,std::vector<SpatialRange>& ranges,auto generate){
+        const auto first=target.indices.size(),base=target.vertices.size();
+        generate();
+        SpatialRange range{first,target.indices.size()-first,{}};
+        for(std::size_t i=base;i<target.vertices.size();++i)range.bounds.include(cullPoint(target.vertices[i]));
+        ranges.push_back(range);
+        return base;
+    };
+    const auto copy=[](IndexedMesh& target,std::vector<SpatialRange>& ranges,
+                        const IndexedMesh& source,const SpatialRange& range,std::size_t base){
+        const auto newBase=target.baseFor(source.vertices.size()-base);
+        const auto first=target.indices.size();
+        target.vertices.insert(target.vertices.end(),source.vertices.begin()+base,source.vertices.end());
+        for(std::size_t i=range.first;i<range.first+range.count;++i)
+            target.indices.push_back(static_cast<Index>(newBase+(source.indices[i]-base)));
+        ranges.push_back({first,range.count,range.bounds});
+    };
+    for(std::size_t i=0;i<snapshot.enemies.size();++i){
+        const auto& enemy=snapshot.enemies[i];
+        if(!enemy.visible)continue;
+        const auto base=build(light,lr,[&](){boarModel(light,enemy,true,true,cache,false);});
+        if(full[i])
+            build(scene,sr,[&](){boarModel(scene,enemy,true,true,cache,true);});
+        else copy(scene,sr,light,lr.back(),base);
+    }
+    const auto base=build(scene,sr,[&](){playerModel(scene,snapshot,true,crafted,sculpted,cache);});
+    copy(light,lr,scene,sr.back(),base);
 }
 bool validModelMesh(const std::vector<Triangle>& mesh){
     if(mesh.empty()||mesh.size()>8500)return false;
@@ -1066,6 +1111,59 @@ bool craftedPoseSmoke(){
         }
     }
     std::cout<<"Crafted actor mesh pose grid: "<<samples<<" high/low walking/attack samples; stable indices, finite normals, CPU/GPU triangle parity and exact profile cache PASS\n";
+    return true;
+}
+bool adaptiveActorSmoke(){
+    using namespace aincrad_render;
+    IndexedMesh scene,light,reference,compact;
+    std::vector<SpatialRange> sr,lr,rr,cr;
+    // Actual rendered geometry and both fixed caster representations must
+    // agree across all eight tier combinations, multiple poses and death visibility.
+    // The separate profile-cache grid checks uncached generation. The independent light
+    // mesh is exactly identical, including every index and vertex.
+    unsigned samples=0;
+    for(unsigned phase=0;phase<8;++phase)for(float attack:{0.f,.09f,.18f,.27f,.35f,1.f}){
+        auto s=actorPoseSample(phase,attack);
+        if(phase==7)s.enemies[1].visible=false;
+        makeDynamicWorld(s,compact,true,cr,true,true,true,true,compactActors);
+        for(unsigned mask=0;mask<8;++mask){
+            const ActorDetail full{{bool(mask&1),bool(mask&2),bool(mask&4)}};
+            makeDynamicWorld(s,reference,true,rr,true,true,true,true,full);
+            makeAdaptiveGpuWorld(s,scene,light,sr,lr,full,true,true,true);
+            if(!sameActorVertices(scene,reference)||!sameActorVertices(light,compact)||
+               !sameActorRanges(sr,rr)||!sameActorRanges(lr,cr)||
+               !validModelMesh(scene)||!validModelMesh(light)||
+               !completeRanges(sr,scene.indices.size())||!completeRanges(lr,light.indices.size()))return false;
+            // Both tiers are inside the conservative pre-mesh envelope at
+            // every sampled heading/stride. Bounds do not depend on the camera.
+            std::size_t slot=0;
+            for(const auto& enemy:s.enemies)if(enemy.visible){
+                const auto b=boarEnvelope(enemy);
+                for(const auto* r:{&sr[slot],&lr[slot]})
+                    if(r->bounds.lo.x<b.lo.x||r->bounds.lo.y<b.lo.y||r->bounds.lo.z<b.lo.z||
+                       r->bounds.hi.x>b.hi.x||r->bounds.hi.y>b.hi.y||r->bounds.hi.z>b.hi.z)return false;
+                ++slot;
+            }
+            ++samples;
+        }
+    }
+    // Extra full heading/stride coverage for both size classes.
+    for(unsigned angle=0;angle<72;++angle)for(float stride:{0.f,.5f,1.f}){
+        const DrawEnemy enemy{{-13.f,7.f},{angle*poseTau/72.f,angle*poseTau/17.f,stride,1.f},angle%2?60u:40u,true};
+        const auto b=boarEnvelope(enemy);
+        for(bool full:{true,false}){
+            reference.clear();boarModel(reference,enemy,true,true,true,full);
+            if(!reference.valid())return false;
+            for(const auto& v:reference.vertices)
+                if(v.x<b.lo.x||v.y<b.lo.y||v.z<b.lo.z||v.x>b.hi.x||v.y>b.hi.y||v.z>b.hi.z)return false;
+        }
+    }
+    const auto pose=actorPoseSample(0,1.f);
+    makeDynamicWorld(pose,reference,true,rr);
+    makeDynamicWorld(pose,compact,true,cr,true,true,true,true,compactActors);
+    if(compact.indices.size()>=reference.indices.size())return false;
+    std::cout<<"Actor LOD: "<<samples<<" mixed pose meshes; fixed compact shadow parity and envelope PASS; full/compact triangles="
+        <<reference.indices.size()/3<<"/"<<compact.indices.size()/3<<"\n";
     return true;
 }
 // A bounded headless benchmark of the actual actor mesh path. No
@@ -1302,7 +1400,7 @@ struct App{
     std::array<bool,SDL_CONTROLLER_BUTTON_MAX> buttons{};
     SDL_Texture* sceneTarget=nullptr;
     int targetW=0,targetH=0;
-    bool benchmarkFixedLod=false,clearAerial=true;
+    bool benchmarkFixedLod=false,clearAerial=true,actorLodEnabled=false;
     bool sceneScaled{},organicTrees{true},fullTreeShadows{},fullRockShadows{},sceneryEnabled{true},modernLandscape{true},naturalRoots{true},connectedBranches{true};
     explicit App(bool organic=true,bool scenic=true,bool modern=true,bool refinedGate=true,bool naturalMeadow=true,bool roots=true,bool branches=true):renderScratch(organic,scenic,modern,refinedGate,naturalMeadow,roots,branches),organicTrees(organic),sceneryEnabled(scenic),modernLandscape(modern),naturalRoots(roots),connectedBranches(branches){}
     void clearInput(){keys.fill(false);touch.clear();axes.fill(0);buttons.fill(false);mouseAttack=false;mouseOrbit=false;mouseTurn=0;}
@@ -1314,7 +1412,7 @@ struct App{
     }
     void closePad(){if(pad)SDL_GameControllerClose(pad);pad=nullptr;padId=-1;axes.fill(0);buttons.fill(false);}
     void back(){if(game){game.reset();presentation.clear();clearInput();}else running=false;}
-    void startSolo(bool permadeath){game.emplace(permadeath);pose.reset(*game);presentation.reset(*game,pose);clearInput();}
+    void startSolo(bool permadeath){game.emplace(permadeath);pose.reset(*game);presentation.reset(*game,pose);renderScratch.actorLod.reset();clearInput();}
     void activate(){if(!game&&selection==0)startSolo(perm);}
     void toggle(){if(selection==0)perm=!perm;else if(selection==2)privatePerm=!privatePerm;}
     void quality(unsigned scale){settings.renderScale=static_cast<std::uint16_t>(scale);settings.quality=scale==100?Quality::High:scale==85?Quality::Medium:Quality::Low;}
@@ -1484,9 +1582,28 @@ struct App{
             if(gpu){
                 const auto start=std::chrono::steady_clock::now();
                 const bool rich=detailed();
-                makeDynamicWorld(displayed,renderScratch.gpuDynamic,rich,renderScratch.actorRanges,naturalBoars,craftedPlayer,sculptedHead,profileCache);
+                const Camera cam(displayed.position,displayed.yaw,w,h);
+                const bool adaptive=actorLodEnabled&&rich&&naturalBoars;
+                renderScratch.actorLod.select(displayed,cam,h,adaptive);
+                const aincrad_render::IndexedMesh* casters=nullptr;
+                // The shadow tier is fixed for every boar, including off-view
+                // enemies. A pure camera orbit must not change caster topology.
+                if(adaptive&&shadows&&gpu->supportsShadows()){
+                    bool mixed=false;
+                    for(std::size_t i=0;i<displayed.enemies.size();++i)
+                        mixed|=displayed.enemies[i].visible&&renderScratch.actorLod.full[i];
+                    if(mixed){
+                        makeAdaptiveGpuWorld(displayed,renderScratch.gpuDynamic,renderScratch.gpuActorCasters,
+                            renderScratch.actorRanges,renderScratch.actorCasterRanges,renderScratch.actorLod.full,craftedPlayer,sculptedHead,profileCache);
+                        casters=&renderScratch.gpuActorCasters;
+                    }
+                }
+                if(!casters){
+                    renderScratch.gpuActorCasters.clear();renderScratch.actorCasterRanges.clear();
+                    makeDynamicWorld(displayed,renderScratch.gpuDynamic,rich,renderScratch.actorRanges,naturalBoars,craftedPlayer,sculptedHead,profileCache,renderScratch.actorLod.full);
+                }
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                gpu->world(Camera(displayed.position,displayed.yaw,w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround,photoMeadow,denseGrass,displayed.windPhase,grassCache,leafCards,benchmarkFixedLod,clearAerial);
+                gpu->world(cam,renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround,photoMeadow,denseGrass,displayed.windPhase,grassCache,leafCards,benchmarkFixedLod,clearAerial,casters);
             }else drawScene(r,w,h,displayed);
             ui.blend(true);
             panel(ui,{14,14,330,109},{9,20,34,225});
@@ -1541,6 +1658,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     for(auto* v:{&cadence,&submit,&mesh,&present,&simulation})v->reserve(options.frames);
     int expectedW=0,expectedH=0,sceneW=0,sceneH=0,activeShadow=-1,activePhoto=-1,activeMeadow=-1;
     bool measuredScale=false,measuredDense=false;
+    std::uint64_t actorSceneIndices=0,actorLightIndices=0,compactBoarFrames=0;
     std::size_t maxTreeVertices=0,maxLeafVertices=0,maxLeafDraws=0,maxRockInstances=0,maxRockTriangles=0,maxRockDraws=0,sumRockBytes=0;
     std::size_t maxFernInstances=0,maxFernTriangles=0,maxFernDraws=0,sumFernBytes=0;
     std::size_t maxForestInstances=0,maxForestTriangles=0,maxForestDraws=0,sumForestBytes=0,maxForestImpostors=0;
@@ -1614,6 +1732,12 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
             }else if(sceneW!=actualW||sceneH!=actualH||measuredScale!=scaled||measuredDense!=dense||activeShadow!=shadow||activePhoto!=photo||activeMeadow!=meadow){std::cerr<<"Benchmark scene tier changed; no completed result\n";return 1;}
         }
         if(measured&&gpu){
+            actorSceneIndices+=gpu->dynamicIndices();
+            if(shadow>0)actorLightIndices+=app.renderScratch.gpuActorCasters.indices.empty()?gpu->dynamicIndices():app.renderScratch.gpuActorCasters.indices.size();
+            if(app.actorLodEnabled&&app.detailed()&&app.naturalBoars){
+                for(std::size_t i=0;i<app.displayed.enemies.size();++i)
+                    compactBoarFrames+=app.displayed.enemies[i].visible&&!app.renderScratch.actorLod.full[i];
+            }
             // Hash per-frame submitted counts (not individual vertex positions).
             for(const auto count:{gpu->staticSubmitted(),gpu->actorSubmitted(),gpu->vegetationSubmitted(),
                                   gpu->denseGrassInstances(),gpu->denseGrassTriangles(),gpu->scannedRockInstances(),
@@ -1667,7 +1791,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
         <<"; video="<<(video?video:"unknown")<<"; requested window="<<options.width<<"x"<<options.height<<"; output="<<expectedW<<"x"<<expectedH<<" scene="<<sceneW<<"x"<<sceneH
         <<"; preset="<<app.settings.renderScale<<"%; scale applied="<<measuredScale<<"; touch UI="<<app.touchVisible<<"\n";
     std::cout<<"Detail tier="<<(app.detailed()?"high":app.settings.quality==Quality::Low?"low":"medium")
-        <<"; LOD reference height="<<(options.fixedLod?expectedH:sceneH)
+        <<"; LOD reference height="<<(options.fixedLod?expectedH:sceneH)<<"; actor LOD="<<(app.actorLodEnabled?"experimental fixed shadow":"baseline")
         <<"; fixed LOD="<<options.fixedLod<<"\n";
     if(gpu){
         const auto discarded=gpu->sceneDepthDiscards()-startDepthDiscards;
@@ -1675,6 +1799,8 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
             std::cerr<<"Unexpected scaled depth discard count; no completed result\n";return 1;
         }
         std::cout<<"Submitted count digest="<<workloadDigest<<"\n";
+        std::cout<<"Actor mesh sum camera/light indices="<<actorSceneIndices<<"/"<<actorLightIndices
+                 <<"; compact visible-world boar slots summed per-frame="<<compactBoarFrames<<"\n";
         std::cout<<"Scaled depth discard requested="<<gpu->sceneDepthDiscardRequested()<<"; API="<<gpu->sceneDepthDiscardPath()<<"; measured calls="<<discarded<<"\n";
     }
     std::cout<<"Shadows requested="<<app.shadows<<" actual tier="<<activeShadow<<"; culling="<<app.culling
@@ -1730,9 +1856,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,noPhotoBark=false,legacyGrassLight=false,uncachedProfiles=false,unifiedMaterialShader=false,discardSceneDepth=false,legacyBranches=false,legacyAerial=false;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,noPhotoBark=false,legacyGrassLight=false,uncachedProfiles=false,unifiedMaterialShader=false,discardSceneDepth=false,legacyBranches=false,legacyAerial=false,actorLod=false;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;unsigned meshFrames=0;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--discard-scene-depth")discardSceneDepth=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--legacy-aerial")legacyAerial=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--legacy-branches")legacyBranches=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--discard-scene-depth")discardSceneDepth=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--legacy-aerial")legacyAerial=true;else if(a=="--actor-lod")actorLod=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--legacy-branches")legacyBranches=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],96,20000);
         if(!v){std::cerr<<"--mesh-benchmark expects 96..20000 poses\n";return 2;}meshFrames=*v;
     }else if(a=="--benchmark"&&i+1<argc){
@@ -1777,7 +1903,7 @@ int main(int argc,char** argv){
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app(!legacyTrees,!noScenery,!legacyLandscape,!legacyGate,!legacyMeadow,!legacyRoots,!legacyBranches);app.fullTreeShadows=fullTreeShadows;app.fullRockShadows=fullRockShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.clearAerial=!legacyAerial;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;app.naturalBoars=!legacyBoars;app.craftedPlayer=!legacyPlayer;app.sculptedHead=!legacyHead;app.profileCache=!uncachedProfiles;if(startupScale)app.quality(startupScale);
+    App app(!legacyTrees,!noScenery,!legacyLandscape,!legacyGate,!legacyMeadow,!legacyRoots,!legacyBranches);app.fullTreeShadows=fullTreeShadows;app.fullRockShadows=fullRockShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.clearAerial=!legacyAerial;app.actorLodEnabled=actorLod;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;app.naturalBoars=!legacyBoars;app.craftedPlayer=!legacyPlayer;app.sculptedHead=!legacyHead;app.profileCache=!uncachedProfiles;if(startupScale)app.quality(startupScale);
     SDL_Window* w=nullptr;
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
@@ -1986,7 +2112,7 @@ int main(int argc,char** argv){
     };
     if(bench.frames){const int result=runBenchmark(app,w,r,gpu.get(),bench,swapSetResult);cleanup();return result;}
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
-    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||craftedPoseSmoke();
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(craftedPoseSmoke()&&adaptiveActorSmoke());
     bool motionTrace=true;unsigned smoothSamples=0,turnSamples=0;float previousPresentedZ=0,previousPresentedYaw=0;
     while(app.running){
         const int scripted=motionSmoke?frame/2:frame;
@@ -2078,6 +2204,7 @@ int main(int argc,char** argv){
                     std::cout<<"Dense grass active="<<gpu->denseGrassActive()<<"; low/high patches="<<gpu->denseGrassPatches()[0]<<"/"<<gpu->denseGrassPatches()[1]<<"; instances="<<gpu->denseGrassInstances()
                         <<"; triangles="<<gpu->denseGrassTriangles()<<"; instance upload bytes="<<gpu->denseGrassBytes()
                         <<"; draws="<<gpu->denseGrassDraws()<<"\n";
+                    std::cout<<"Actor LOD requested="<<app.actorLodEnabled<<"; full boar slots="<<std::count(app.renderScratch.actorLod.full.begin(),app.renderScratch.actorLod.full.end(),true)<<"/3 (hidden slots reset); independent caster indices="<<(app.actorLodEnabled?app.renderScratch.gpuActorCasters.indices.size():0)<<"\n";
                     std::cout<<"World draw API calls: "<<gpu->staticSubmissions()<<" static, "<<gpu->actorSubmissions()<<" actor (multi-draw "<<(app.multi?"allowed":"disabled")<<")\n";
                     std::cout<<"Static vertices submitted="<<gpu->staticSubmitted()<<" / "<<gpu->staticTotal()<<" in "<<gpu->staticDraws()<<" spans; actor indices submitted="<<gpu->actorSubmitted()<<" / "<<gpu->dynamicIndices()<<" in "<<gpu->actorDraws()<<" spans\n";
                 }
