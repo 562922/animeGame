@@ -4221,3 +4221,76 @@ speedup or physical 120 FPS claim; every measured frame
 exceeded 8.33 ms. The one-fetch change retains the observed
 visual result while avoiding the rejected candidate's extra
 samples and normal perturbation.
+
+### Articulated thigh tassets and clearance
+
+Actual prior 1.40 m close views revealed the upper thigh cutting
+visible jagged holes through the root-fixed hip plates during
+the walk. The new original High tassets follow the same real hip
+and knee joints as the rendered legs rather than rotating
+independently from the trousers. A shared two-lame curved shell
+uses four angular stations in the upper plate, five in the
+lower and three rings per plate, including the rolled edge.
+The upper plate overlaps the lower one. Two leather hangers
+per side connect the moving plate to the unchanged belt; the
+waist, buckle, torso rig, animation, collision, movement and
+attack mechanics stay unchanged. Both mirrored mesh shells
+are cached and only their thigh-local transform is evaluated
+each pose. No new texture or asset. Each side replaces 32
+triangles with 28 steel triangles plus four hanger triangles:
+same total and 114 fewer indexed vertices for the two sides.
+`--fitted-tassets` defaults on for High; `--legacy-tassets`
+restores the prior exact shape. Medium, Low and legacy player
+remain byte-exact.
+
+Strict C++17; four UBSan standalone tests (8,646 gait poses,
+119,860 torso poses, actor LOD/index mesh), eight JS tests and
+isolated simulation. The actual geometric clearance regression
+samples 483,840 points across both plate modes, 32 phases,
+three strides, both gait paths and both legs. It uses the
+rendered thigh profile's 10-sided circumferential polygon
+with its longitudinal radial interpolation, and the conservative
+elliptical root pelvis envelope. Old/new points inside the
+corresponding thigh 13,332/0, pelvis 0/0; new points inside
+the opposite thigh 0. Each phase also verifies stable plate
+and strap triangle counts. These are sampled geometric
+tests, not an exhaustive collision proof. Integrated smoke
+compares 16 High pose/preset pairs; only the 64 tasset
+triangles change, all other indexed geometry and sword
+unchanged, CPU/indexed positions exact; mirrored shell winding,
+finite unit normals, UVs and unchanged lower/legacy paths.
+Prior pose, imported head envelope, LOD, caster and shader
+tests pass. Peak procedural 8,499, compact/full imported
+8,703/10,237; final dynamic vertices 5,980→5,866 and
+20,724 indices unchanged.
+
+Actual GLES3/forced GLES2 normal screenshot identical
+`1f1f5f15606913aff3fa173a31f707e6f1b4d8b031c577aa4d9bd688e4af91ab`,
+legacy exact preceding
+`e174c962124d88a683a085cee6c7c37bea93229cbb8dea958d851a4a973231a4`,
+orbit `bf54760bfeeca86f2c5ba8da8343ce19d54dd34bcfdf2fb964406b45fdad13bd`.
+GPU touch 85→70 and SDL touch exact to previous. Normal
+455 pixels above three levels (mean absolute channel difference
+.01342); six matching close QA gait and strike frames at 1.40 m
+show 15,170–16,997 pixels changed above five levels, mean
+.740–1.451. The jagged thigh-through-metal cuts visible before
+are absent in the inspected frames; the two armored plates
+follow the legs with visible belt hangers. This is original
+stylized armor and not yet cinematic character fidelity. Work
+remains on articulation, overlaps of other garments and
+higher-fidelity detail. Temporary close camera not shipped.
+
+Two sequential ABBA tests on the same Mesa llvmpipe host,
+960×600 High, 60 warm-up/240 measured full route frames,
+uncapped/VSync off. Legacy/fitted/fitted/legacy loop mean
+31.584/33.132/32.832/37.976 ms, GPU
+30.728/32.062/31.823/36.769 ms; reverse fitted/legacy/
+legacy/fitted loop 35.210/35.295/35.049/32.762 ms, GPU
+34.028/34.399/33.959/31.812 ms. Mesh CPU medians
+.277/.273/.272/.280 and .316/.318/.331/.309 ms.
+Both paired software loop means favorable (~5.2% and ~3.4%)
+with substantial run variance; no general physical speed
+claim. Every sampled frame exceeded 8.33 ms. Identical
+digest 9858073322594663536, 5,447,640 camera/light
+indices each and 239/240 valid GPU queries in every run.
+Unchanged final route x=2.318 z=2.613 yaw=1.467 defeated=1.
