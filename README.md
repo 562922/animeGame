@@ -143,6 +143,11 @@ with a raised breastplate ridge, layered pose-following pauldrons and
 curved hip lames with local UVs, plus an open bronze buckle at high detail. Lower presets retain the simpler
 silhouettes and material grain where texturing is enabled. `--legacy-player`
 restores the previous geometry and material assignments for comparison.
+The high-detail original player uses a cached sculpted face with a
+continuous jaw, cheek, nose bridge and eye sockets, skin-toned eyelids,
+irises and a continuous cropped hair shell. These remain in the same
+indexed actor batch; medium and low retain their existing meshes.
+`--legacy-head` restores just the former head for direct comparison.
 The environment and dynamic actors now use material-specialized variants
 of the same native fragment source. The environment skips crafted actor
 surfaces; actors skip world terrain/photo/relief dispatch and keep the
