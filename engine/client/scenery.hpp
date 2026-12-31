@@ -1,5 +1,6 @@
 #pragma once
 #include "flora.hpp"
+#include <stdexcept>
 
 namespace aincrad_render::scenery {
 using flora::Point;using flora::Face;using flora::Rgb;
@@ -45,6 +46,19 @@ inline std::vector<Placement> placements(){
         }
     }
     return out;
+}
+// Preserve the three existing anchors in each authored verge cluster.
+// No regenerated positions or palette family changes across LODs.
+inline std::vector<std::array<Placement,3>> flowerClusters(){
+    std::vector<std::array<Placement,3>> groups;
+    std::array<Placement,3> group{};
+    unsigned n=0;
+    for(const auto& p:placements())if(p.kind==Kind::Flower){
+        group[n++]=p;
+        if(n==group.size()){groups.push_back(group);n=0;}
+    }
+    if(n)throw std::logic_error("Incomplete flower cluster");
+    return groups;
 }
 // Irregular, flattened mineral profile with outward normals, partially
 // buried base and chipped facets. No stone-brick pattern or texture fetch.

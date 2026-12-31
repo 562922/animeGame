@@ -71,5 +71,41 @@ int main(){
     assert(state.coverSubmitted==250&&state.coverByTier[2]==1&&state.baseline==0&&state.submitted==250);
     vegetationSpans(grass,Frustum(c,960,600),c.eye,600,true,true,false,state,spans,false);
     assert(state.coverSubmitted==0&&spans.empty());
+    // Flower clusters share the vegetation draw path, not its tree
+    // thresholds, tree counters or ground-cover switch. No tier exists
+    // in the lower scene. The high scene always retains the far bloom.
+    VegetationObject flowers;
+    flowers.flower=true;flowers.detailExtent=.55f;
+    flowers.bounds.include({-.4f,0,10.f});flowers.bounds.include({.4f,.55f,10.7f});
+    flowers.levels={{{0,0},{0,60},{60,180}}};
+    const std::vector<VegetationObject> bouquet{flowers};
+    assert(completeVegetation(bouquet,240));
+    auto invalid=bouquet;invalid[0].detailExtent=0;
+    assert(!completeVegetation(invalid,240));
+    invalid=bouquet;invalid[0].groundCover=true;
+    assert(!completeVegetation(invalid,240));
+    invalid=bouquet;invalid[0].levels[1].count=0;
+    assert(!completeVegetation(invalid,240));
+    assert(baselineTier(flowers,true)==Tier::Low&&baselineTier(flowers,false)==Tier::Distant);
+    assert(selectTier(flowers,42,true,Tier::Low)==Tier::High);
+    assert(selectTier(flowers,37,true,Tier::High)==Tier::High);
+    assert(selectTier(flowers,37,true,Tier::Low)==Tier::Low);
+    assert(selectTier(flowers,31.9f,true,Tier::High)==Tier::Low);
+    assert(selectTier(flowers,100,true,Tier::Distant)==Tier::High);
+    assert(selectTier(flowers,100,false,Tier::High)==Tier::Distant);
+    assert(projectedExtent(flowers.bounds,{0,0,0},600,.55f)<projectedExtent(flowers.bounds,{0,0,0},600));
+    c={{0,1,0},{1,0,0},{0,1,0},{0,0,1}};state.reset();
+    vegetationSpans(bouquet,Frustum(c,960,600),c.eye,600,true,true,true,state,spans,false);
+    assert(state.flowerByTier[1]==1&&state.flowerSubmitted==60&&state.visibleByTier[1]==0&&state.coverSubmitted==0);
+    c.eye={0,1,9};
+    vegetationSpans(bouquet,Frustum(c,960,600),c.eye,600,true,true,true,state,spans,false);
+    assert(state.flowerByTier[2]==1&&state.flowerSubmitted==180&&state.baseline==60);
+    vegetationSpans(bouquet,Frustum(c,960,600),c.eye,600,true,false,true,state,spans,false);
+    assert(state.flowerByTier[1]==1&&state.flowerSubmitted==60);
+    vegetationSpans(bouquet,Frustum(c,960,600),c.eye,600,false,true,true,state,spans);
+    assert(state.flowerSubmitted==0&&spans.empty());
+    vegetationSpans(bouquet,Frustum(c,960,600),c.eye,600,true,true,true,state,spans,true,false);
+    assert(state.flowerSubmitted==0&&spans.empty());
+    std::cout<<"Flower cluster extent/tier hysteresis, low preset, visibility and independent counters passed\n";
     std::cout<<"Projected foliage LOD, hysteresis, visibility and range tests passed\n";
 }

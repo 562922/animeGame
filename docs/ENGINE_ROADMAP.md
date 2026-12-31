@@ -2261,3 +2261,89 @@ environment. Because most of the extra faces add little at distant
 pixel sizes, the refined model stays opt-in pending a projected-size
 plant LOD or a tighter visibility path. Do not claim a hardware
 performance win or physical 120 FPS.
+
+### Projected-size wildflower cluster LOD
+
+The experimental `--adaptive-flowers` mode moves the same 24 existing
+three-bloom verge clusters into the renderer's static vegetation range
+path. The high scene keeps the previous 20-triangle bloom as the far
+tier and selects the 60-triangle cupped bloom only for a sufficiently
+large plant. The low scene has no flower geometry, as before. Each
+object has one shared union bound across both variants and a separate
+maximum individual plant extent; the stable approximate projected
+extent uses nearest-cluster distance, not the larger three-plant width.
+Hysteresis enters the refined tier at 42 projected pixels and returns
+to the previous flowers below 32; unknown/near projections retain
+detail. No live mesh regeneration, shadow caster, draw program,
+placement or collision changes. Both variants preserve all anchors.
+The group selection and visibility are independent of ground-cover
+and dense-grass toggles, with dedicated flower counts. The original
+tree/card range indices and no-card/airy canopy fallbacks are preserved
+using empty card ranges after the tree objects.
+
+Use `--refined-flowers` for the full refined scenery reference and
+`--legacy-flowers` for the full original legacy static path. With
+`--adaptive-flowers --no-vegetation-lod` the high scene retains legacy
+flowers with the tighter cluster visibility; lower quality presets
+and disabled scenery cannot introduce them. This experiment remains
+explicitly selectable while measuring workload and close-range parity.
+
+Tests: exact 24 groups/72 source anchors, union geometry ranges and
+individual extent, high/low hysteresis and invalid fallback, high/low
+scene visibility, no new flower triangles in low quality, independent
+flower statistics, disabled vegetation LOD and cover-only selection.
+Scenery, vegetation, dense grass, leaf cards and airy canopy regressions
+run under the strict native UBSan test configuration; the native
+smoke uses the real GLES static geometry, not a synthetic renderer.
+
+Integration: strict C++17 client; five targeted UBSan native tests,
+eight Node tests and isolated legacy smoke pass. Actual GLES3 and
+forced GLES2 adaptive High straight image and default legacy image
+are all byte-identical to preceding main
+(bbdb807ca5c3b4e7edf70baf6959bfd9ec8fdcda668409fd8619723efd27cb7f).
+Straight/orbit adaptive frames match the original third-person images
+exactly at those camera distances. Both 85→70 GLES2 touch and SDL
+fallback screenshots are unchanged. The sampled high frame draws ten
+compact clusters, no refined cluster, and 1,800 flower vertices; total
+static vertices 20,484 versus 20,844 legacy and 25,164 full-refined,
+still three driver calls (39 versus 29 spans). Same static caster
+vertex count and shadow policy.
+
+In a prior matched temporary close-camera setup (not shipped camera
+code), the actual adaptive world draws three compact and two refined
+clusters (1,620 flower vertices), preserves the visible foreground
+cupped cream blossoms, and differs from the fully refined screenshot
+by just 311 pixels above five channel values (mean .02298/255);
+versus full legacy 7,858 pixels differ (mean .69994/255). The original
+flower color and folded leaves are retained at close range, while
+distant clusters stay on the original budget.
+
+Mesa/llvmpipe High, 960×600, 60 warm-up and 240 measured frames,
+uncapped/no VSync, legacy/adaptive/adaptive/legacy:
+
+| Mode | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Legacy 1 | 265.224 | 255.601 |
+| Adaptive 1 | 285.898 | 274.520 |
+| Adaptive 2 | 306.479 | 294.394 |
+| Legacy 2 | 301.309 | 290.221 |
+
+All runs yielded 239 GPU queries, the same route endpoint x=2.318,
+z=2.613, yaw=1.467, defeated=1, and unchanged shadow casters/240
+refreshes. Adaptive submitted count digest 17665111654896618451
+versus legacy 10174699211597706291; each adaptive run submitted
+418,140 flower vertices in 2,323 compact cluster-frames and **zero**
+refined cluster-frames. This route does not approach close-range
+blooms, so it measures the compact visibility/path overhead, not
+the high-detail near case. Adaptive averages were about 4.6% slower
+loop and 4.2% slower GPU in the drifting software host, despite tighter
+visibility. Keep both flower refinement modes opt-in rather than
+increase default rendering workload. The close-camera result verifies
+visual selection, not real-device frame rate. No 120 FPS or AAA claim.
+Four additional 60-frame/30-warm-up integration checks on GLES3
+confirm the fallback path: dense grass disabled with airy canopy,
+dense grass disabled with solid canopy, and vegetation LOD disabled
+each produce exactly 699 compact cluster-frames, 125,820 flower
+vertices and zero refined clusters; no duplicate flower draw through
+the cover-only pass. Disabling scenery produces zero flower frames
+and vertices. All checks complete successfully.

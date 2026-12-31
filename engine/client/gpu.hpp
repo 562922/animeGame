@@ -1394,7 +1394,7 @@ public:
             staticApiDraws+=drawSpans(visible,false,multi);
             restoreBarkBindings();
         }else staticApiDraws+=drawSpans(visible,false,multi);
-        // The alternate buffer contains only trees. Preserve the separately
+        // The alternate buffer contains trees and optional flower clusters. Preserve the separately
         // stored original ground cover on devices with no dense instancing.
         if(activeAiry&&cover&&!activeDense){
             vegetationSpans(trees,frustum,cullPoint(cam.eye),sceneHeight,detailed,lod,culling,coverOnlySelection,visible,true,false);
@@ -1526,6 +1526,8 @@ public:
     std::size_t dynamicVertices()const{return frameVertices;}
     std::size_t dynamicIndices()const{return frameIndices;}
     const std::array<std::size_t,3>& vegetationCounts()const{return vegetation.visibleByTier;}
+    const std::array<std::size_t,3>& flowerCounts()const{return vegetation.flowerByTier;}
+    std::size_t flowerSubmitted()const{return vegetation.flowerSubmitted;}
     const std::array<std::size_t,3>& coverCounts()const{return vegetation.coverByTier;}
     std::size_t coverSubmitted()const{return vegetation.coverSubmitted;}
     std::size_t vegetationSubmitted()const{return vegetation.submitted;}

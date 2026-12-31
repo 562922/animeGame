@@ -70,6 +70,15 @@ int main(){
     for(unsigned n:kinds)assert(n>0);
     assert(total[0]<=maxLowFaces&&total[1]<=maxHighFaces);
     assert(flowers==72&&total[1]==legacyTotal+flowers*(refinedFlowerFaces-20));
+    const auto groups=flowerClusters();
+    assert(groups.size()==24);
+    std::size_t gi=0;
+    for(const auto& p:a)if(p.kind==Kind::Flower){
+        const auto q=groups[gi/3][gi%3];++gi;
+        assert(q.kind==p.kind&&q.seed==p.seed&&q.x==p.x&&q.z==p.z&&q.scale==p.scale);
+    }
+    for(const auto& group:groups)assert(group[0].seed%91==group[1].seed%91&&group[1].seed%91==group[2].seed%91);
+
     for(unsigned n:families)assert(n>=6);
     std::cout<<"Original wildflower families cream/gold/violet: "<<families[0]<<"/"<<families[1]<<"/"<<families[2]
         <<"; all 72 refined blooms preserve anchors and caster policy; legacy/refined high scenery="<<legacyTotal<<"/"<<total[1]<<"\n";
