@@ -4371,3 +4371,74 @@ All eight runs 239/240 GPU query coverage, identical digest
 9858073322594663536, 5,447,640 camera/light indices each,
 route x=2.318 z=2.613 yaw=1.467 defeated=1. No general speed
 claim; every frame exceeded 8.33 ms.
+
+### Fitted open-sided shoulder armor
+
+The previous High pauldron used two closed ring profiles
+that appeared as stacked spheres. The original replacement
+is a cached open-sided shoulder cap with a small closed
+crown, two overlapping curved lames and actual rolled
+bottom rims. The scalloped front/back edges and inward
+opening leave the sleeve and armpit exposed rather than
+closing a ball across the arm joint. All layers use one
+rigid upper-arm transform and the same shoulder/elbow as
+the cloth and arm pose; longitudinal scaling follows
+shorter legacy-arm poses, with inverse-scaled normals and
+identity at the authored .305 m upper-arm length. The
+bottom edge stays above 60% of the upper arm length.
+No new asset or texture, no game-state or arm timing change.
+Replaces 140 triangles/121 vertices with 136 triangles/100
+vertices per shoulder (player -8 triangles/-42 vertices).
+`--fitted-pauldrons` defaults on for crafted High;
+`--legacy-pauldrons` restores the previous topology and
+image. Lower quality and legacy player remain unchanged.
+
+Strict C++17; four UBSan tests (19,362 analytic arm samples,
+119,860 torso samples, actor LOD and index mesh), eight JS
+and isolated simulation, prior SDL edge diagnostic 170 checks
+pass. Both mirrored local surfaces have finite unit normals,
+clockwise face winding, bounded positions and UVs. 60,928
+samples of actual shell triangles at eight arm lengths
+(.14–.40 m, including fixed and old poses) have zero points
+inside the continuous conservative sleeve envelope; the
+rendered 10-sided sleeve lies within it. This is sampled
+clearance, not exhaustive whole-character intersection proof.
+16 actual High pose/preset pairs across both arm modes:
+only two shoulder meshes change, all remaining geometry
+including sword exact, CPU/indexed positions equal and
+topology stable. Prior gait, fitted tassets/boots/gloves,
+torso, LOD, imported head and casters pass. Peak procedural
+8,491, compact/full imported 8,695/10,229. Final dynamic
+indices 20,724→20,700; vertices 5,866→5,824.
+
+GLES3 and forced GLES2 default identical
+`c50544e41d7cc15e626522f788f51320fd738430f3c2ccaba80d21c61172cc53`;
+legacy prior exact
+`1f1f5f15606913aff3fa173a31f707e6f1b4d8b031c577aa4d9bd688e4af91ab`;
+orbit `0f0561a284d88c93cb41192d0745a239479981a97b616c5847a2ef5b9514955b`;
+GPU touch 85→70 and SDL touch prior exact. Normal
+265 changed pixels above three RGB levels, mean .00913.
+Six actual 1.30 m matching gait/strike QA views have
+11,248–12,776 pixels changed above five levels, mean
+.452–.684. The rounded but shaped overlapping lames follow
+the upper arm from down swing to forward strike without
+the old oversized sphere-to-sphere gaps. Temporary close
+camera not shipped; still stylized and not cinematic.
+
+Two sequential ABBA comparisons, same-host Mesa llvmpipe
+960×600 High, warm-up 60/240 measured full-route frames,
+uncapped/VSync off. Legacy/fitted/fitted/legacy loop
+35.617/36.631/36.476/37.266 ms, GPU
+34.621/35.693/35.355/36.323 ms; reverse
+34.035/37.733/40.423/48.441 ms, GPU
+32.984/36.624/39.210/47.196 ms. Mesh CPU medians
+.358/.340/1.034/.329 and .323/.318/.298/.351 ms.
+First effectively tied, second highly variable and slower
+on the last fitted run; no generalized speedup or physical
+120 FPS claim. All measured samples exceed 8.33 ms. All
+239/240 GPU query coverage, identical within-mode digest
+9858073322594663536→6334279981632609296, changed actor
+camera/light index sums 5,447,640→5,441,880 as expected
+and route endpoint x=2.318 z=2.613 yaw=1.467 defeated=1.
+Fewer submitted vertices/triangles and sampled sleeve
+clearance are verified; general frame benefit is not.
