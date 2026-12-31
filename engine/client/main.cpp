@@ -1082,12 +1082,12 @@ void makeDynamicWorld(const aincrad_render::DrawSnapshot& snapshot,Mesh& world,b
 }
 // Build the fixed compact light-pass mesh and selected camera mesh in
 // lockstep. Shared actors (especially the expensive player head) are
-// generated once, then copied with local index rebasing. Only near boars
-// require a second tessellation. Both meshes have their own complete bounds.
+// generated once, then copied with local index rebasing. Only actors whose
+// camera and fixed caster tier differ require a second tessellation. Both meshes have their own complete bounds.
 void makeAdaptiveGpuWorld(const aincrad_render::DrawSnapshot& snapshot,
                           aincrad_render::IndexedMesh& scene,aincrad_render::IndexedMesh& light,
                           std::vector<aincrad_render::SpatialRange>& sr,std::vector<aincrad_render::SpatialRange>& lr,
-                          const aincrad_render::ActorDetail& full,bool crafted,bool sculpted,bool cache,bool sweptHair=true,bool humanSkin=true,const ModelBuilder::ImportedHead* imported=nullptr){
+                          const aincrad_render::ActorDetail& full,bool crafted,bool sculpted,bool cache,bool sweptHair=true,bool humanSkin=true,const ModelBuilder::ImportedHead* imported=nullptr,const ModelBuilder::ImportedHead* fixedHead=nullptr,bool compactBoarCaster=true,bool natural=true){
     using namespace aincrad_render;
     scene.clear();light.clear();sr.clear();lr.clear();
     const auto build=[](IndexedMesh& target,std::vector<SpatialRange>& ranges,auto generate){
@@ -1110,13 +1110,16 @@ void makeAdaptiveGpuWorld(const aincrad_render::DrawSnapshot& snapshot,
     for(std::size_t i=0;i<snapshot.enemies.size();++i){
         const auto& enemy=snapshot.enemies[i];
         if(!enemy.visible)continue;
-        const auto base=build(light,lr,[&](){boarModel(light,enemy,true,true,cache,false);});
-        if(full[i])
-            build(scene,sr,[&](){boarModel(scene,enemy,true,true,cache,true);});
+        const bool lightFull=!compactBoarCaster&&full[i];
+        const auto base=build(light,lr,[&](){boarModel(light,enemy,true,natural,cache,lightFull);});
+        if(full[i]!=lightFull)
+            build(scene,sr,[&](){boarModel(scene,enemy,true,natural,cache,full[i]);});
         else copy(scene,sr,light,lr.back(),base);
     }
     const auto base=build(scene,sr,[&](){playerModel(scene,snapshot,true,crafted,sculpted,cache,sweptHair,humanSkin,imported);});
-    copy(light,lr,scene,sr.back(),base);
+    if(fixedHead&&fixedHead!=imported)
+        build(light,lr,[&](){playerModel(light,snapshot,true,crafted,sculpted,cache,sweptHair,humanSkin,fixedHead);});
+    else copy(light,lr,scene,sr.back(),base);
 }
 constexpr std::size_t importedActorTriangleBudget=11650;
 bool validModelMesh(const std::vector<Triangle>& mesh,std::size_t limit=8500){
@@ -1327,7 +1330,42 @@ bool importedHeadPoseSmoke(const ModelBuilder::ImportedHead& head){
         }
     }
     std::cout<<"Imported CC0 head: eight High/Low poses; CPU/index topology, lower/other actors and alternate caster path PASS; peak triangles="<<peak<<"\n";
-    return peak>8500&&peak<=importedActorTriangleBudget;
+    return peak>0&&peak<=importedActorTriangleBudget;
+}
+bool headLodPoseSmoke(const ModelBuilder::ImportedHead& full,const ModelBuilder::ImportedHead& compact){
+    using namespace aincrad_render;
+    IndexedMesh scene,light,reference,compactReference,lightReference;
+    std::vector<SpatialRange> sr,lr,rr,cr,br;
+    // Changing only the camera head tier must not alter the light-pass
+    // stream or the boars, with or without their optional LOD.
+    for(bool natural:{false,true})for(bool boarLod:{false,true})for(unsigned phase=0;phase<8;phase++){
+        if(boarLod&&!natural)continue;
+        const auto pose=actorPoseSample(phase,float(phase)*.05f);
+        const ActorDetail cameraBoars=boarLod?ActorDetail{{true,false,true}}:fullActors;
+        const auto lightBoars=boarLod?compactActors:cameraBoars;
+        makeDynamicWorld(pose,reference,true,rr,natural,true,true,true,cameraBoars,true,true,&full);
+        makeDynamicWorld(pose,compactReference,true,cr,natural,true,true,true,cameraBoars,true,true,&compact);
+        makeDynamicWorld(pose,lightReference,true,br,natural,true,true,true,lightBoars,true,true,&compact);
+        if(reference.indices.size()!=compactReference.indices.size()+1534u*3u)return false;
+        for(const auto* selected:{&full,&compact}){
+            makeAdaptiveGpuWorld(pose,scene,light,sr,lr,cameraBoars,true,true,true,true,true,selected,&compact,boarLod,natural);
+            const auto& expected=selected==&full?reference:compactReference;
+            const auto& ranges=selected==&full?rr:cr;
+            if(!sameActorVertices(scene,expected)||!sameActorRanges(sr,ranges)||
+               !sameActorVertices(light,lightReference)||!sameActorRanges(lr,br))return false;
+        }
+    }
+    HeadLod selection;
+    const auto pose=actorPoseSample(0,0.f);
+    for(unsigned k=0;k<16;k++){
+        const float yaw=float(k)*poseTau/16.f;
+        selection.reset();selection.select(pose,Camera(pose.position,yaw,960,600),600,true);
+        if(selection.full)return false;
+        selection.select(pose,Camera(pose.position,yaw,1920,1080),1080,true);
+        if(!selection.full)return false;
+    }
+    std::cout<<"Head LOD: exact fixed light stream across camera tiers, boar tiers, legacy boars and eight poses; 1534 triangles saved\n";
+    return true;
 }
 bool adaptiveActorSmoke(){
     using namespace aincrad_render;
@@ -1603,8 +1641,16 @@ struct App{
     aincrad_render::Presentation presentation;
     aincrad_render::DrawSnapshot displayed{};
     std::optional<VerticalSlice> game;
-    std::optional<ModelBuilder::ImportedHead> importedHead;
-    const ModelBuilder::ImportedHead* headAsset()const{return importedHead?&*importedHead:nullptr;}
+    std::optional<ModelBuilder::ImportedHead> importedHead,compactHead;
+    aincrad_render::HeadLod headLod;
+    bool adaptiveHead=true;
+    bool headLodEnabled()const{return adaptiveHead&&importedHead&&compactHead&&detailed();}
+    const ModelBuilder::ImportedHead* headAsset()const{
+        return headLodEnabled()&&!headLod.full?&*compactHead:(importedHead?&*importedHead:nullptr);
+    }
+    const ModelBuilder::ImportedHead* headCaster()const{
+        return headLodEnabled()?&*compactHead:headAsset();
+    }
     bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true,cover=true,multi=true,photoGround=true,photoMeadow=true,denseGrass=true,grassCache=true,leafCards=true,naturalBoars=true,craftedPlayer=true,sculptedHead=true,profileCache=true,sweptHair=true,humanSkin=true;
     bool mouseAttack=false,mouseOrbit=false;
     float mouseTurn{};
@@ -1630,7 +1676,7 @@ struct App{
     }
     void closePad(){if(pad)SDL_GameControllerClose(pad);pad=nullptr;padId=-1;axes.fill(0);buttons.fill(false);}
     void back(){if(game){game.reset();presentation.clear();clearInput();}else running=false;}
-    void startSolo(bool permadeath){game.emplace(permadeath);pose.reset(*game);presentation.reset(*game,pose);renderScratch.actorLod.reset();clearInput();}
+    void startSolo(bool permadeath){game.emplace(permadeath);pose.reset(*game);presentation.reset(*game,pose);renderScratch.actorLod.reset();headLod.reset();clearInput();}
     void activate(){if(!game&&selection==0)startSolo(perm);}
     void toggle(){if(selection==0)perm=!perm;else if(selection==2)privatePerm=!privatePerm;}
     void quality(unsigned scale){settings.renderScale=static_cast<std::uint16_t>(scale);settings.quality=scale==100?Quality::High:scale==85?Quality::Medium:Quality::Low;}
@@ -1730,6 +1776,7 @@ struct App{
     }
     void drawScene(SDL_Renderer* r,int w,int h,const aincrad_render::DrawSnapshot& snapshot){
         sceneScaled=false;
+        headLod.select(snapshot,Camera(snapshot.position,snapshot.yaw,w,h),h,headLodEnabled());
         int sw=w*settings.renderScale/100,sh=h*settings.renderScale/100;
         if(settings.renderScale<100&&SDL_RenderTargetSupported(r)){
             if(!sceneTarget||targetW!=sw||targetH!=sh){
@@ -1803,16 +1850,17 @@ struct App{
                 const Camera cam(displayed.position,displayed.yaw,w,h);
                 const bool adaptive=actorLodEnabled&&rich&&naturalBoars;
                 renderScratch.actorLod.select(displayed,cam,h,adaptive);
+                headLod.select(displayed,cam,h,headLodEnabled());
                 const aincrad_render::IndexedMesh* casters=nullptr;
                 // The shadow tier is fixed for every boar, including off-view
                 // enemies. A pure camera orbit must not change caster topology.
-                if(adaptive&&shadows&&gpu->supportsShadows()){
-                    bool mixed=false;
+                if(rich&&shadows&&gpu->supportsShadows()){
+                    bool mixed=headAsset()!=headCaster();
                     for(std::size_t i=0;i<displayed.enemies.size();++i)
-                        mixed|=displayed.enemies[i].visible&&renderScratch.actorLod.full[i];
+                        mixed|=adaptive&&displayed.enemies[i].visible&&renderScratch.actorLod.full[i];
                     if(mixed){
                         makeAdaptiveGpuWorld(displayed,renderScratch.gpuDynamic,renderScratch.gpuActorCasters,
-                            renderScratch.actorRanges,renderScratch.actorCasterRanges,renderScratch.actorLod.full,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin,headAsset());
+                            renderScratch.actorRanges,renderScratch.actorCasterRanges,renderScratch.actorLod.full,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin,headAsset(),headCaster(),adaptive,naturalBoars);
                         casters=&renderScratch.gpuActorCasters;
                     }
                 }
@@ -2120,9 +2168,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,noPhotoBark=false,legacyGrassLight=false,uncachedProfiles=false,unifiedMaterialShader=false,discardSceneDepth=false,legacyBranches=false,legacyAerial=false,actorLod=false,legacyCasterStream=false,legacyClouds=false,refinedFlowers=false,flowerLod=false,legacyTufts=false,refinedTrim=false,weatherStone=true,erodedHills=true,naturalForest=true,wideForest=true,layeredConifer=false,compactConifer=true,microfacetMetal=true,forgeDetail=true,sweptHair=true,humanSkin=true,terrainShader=true,partialShadow=true,importedHeadRequested=true;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,noPhotoBark=false,legacyGrassLight=false,uncachedProfiles=false,unifiedMaterialShader=false,discardSceneDepth=false,legacyBranches=false,legacyAerial=false,actorLod=false,legacyCasterStream=false,legacyClouds=false,refinedFlowers=false,flowerLod=false,legacyTufts=false,refinedTrim=false,weatherStone=true,erodedHills=true,naturalForest=true,wideForest=true,layeredConifer=false,compactConifer=true,microfacetMetal=true,forgeDetail=true,sweptHair=true,humanSkin=true,terrainShader=true,partialShadow=true,importedHeadRequested=true,adaptiveHead=true;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;unsigned meshFrames=0;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--partial-static-shadow")partialShadow=true;else if(a=="--full-static-shadow-copy")partialShadow=false;else if(a=="--discard-scene-depth")discardSceneDepth=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--legacy-aerial")legacyAerial=true;else if(a=="--actor-lod")actorLod=true;else if(a=="--legacy-caster-stream")legacyCasterStream=true;else if(a=="--legacy-clouds")legacyClouds=true;else if(a=="--refined-flowers"){refinedFlowers=true;flowerLod=false;}else if(a=="--adaptive-flowers"){refinedFlowers=false;flowerLod=true;}else if(a=="--legacy-flowers"){refinedFlowers=false;flowerLod=false;}else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--dressed-trim")refinedTrim=true;else if(a=="--legacy-trim")refinedTrim=false;else if(a=="--weathered-stone")weatherStone=true;else if(a=="--legacy-stone-weather")weatherStone=false;else if(a=="--microfacet-metal")microfacetMetal=true;else if(a=="--legacy-metal-light")microfacetMetal=false;else if(a=="--forge-micro-detail")forgeDetail=true;else if(a=="--legacy-forge-detail")forgeDetail=false;else if(a=="--eroded-hills")erodedHills=true;else if(a=="--legacy-hill-palette")erodedHills=false;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--imported-head")importedHeadRequested=true;else if(a=="--procedural-head")importedHeadRequested=false;else if(a=="--swept-hair")sweptHair=true;else if(a=="--legacy-hair-shape"){sweptHair=false;importedHeadRequested=false;}else if(a=="--human-skin-light")humanSkin=true;else if(a=="--legacy-skin-light")humanSkin=false;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--legacy-branches")legacyBranches=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--legacy-tufts")legacyTufts=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--terrain-shader")terrainShader=true;else if(a=="--legacy-terrain-shader")terrainShader=false;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--natural-forest-impostors")naturalForest=true;else if(a=="--legacy-forest-impostors")naturalForest=false;else if(a=="--wide-forest-impostors")wideForest=true;else if(a=="--legacy-forest-band")wideForest=false;else if(a=="--layered-conifers"){layeredConifer=true;compactConifer=false;}else if(a=="--compact-conifers"){layeredConifer=false;compactConifer=true;}else if(a=="--legacy-conifers"){layeredConifer=false;compactConifer=false;}else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--partial-static-shadow")partialShadow=true;else if(a=="--full-static-shadow-copy")partialShadow=false;else if(a=="--discard-scene-depth")discardSceneDepth=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--legacy-aerial")legacyAerial=true;else if(a=="--actor-lod")actorLod=true;else if(a=="--legacy-caster-stream")legacyCasterStream=true;else if(a=="--legacy-clouds")legacyClouds=true;else if(a=="--refined-flowers"){refinedFlowers=true;flowerLod=false;}else if(a=="--adaptive-flowers"){refinedFlowers=false;flowerLod=true;}else if(a=="--legacy-flowers"){refinedFlowers=false;flowerLod=false;}else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--dressed-trim")refinedTrim=true;else if(a=="--legacy-trim")refinedTrim=false;else if(a=="--weathered-stone")weatherStone=true;else if(a=="--legacy-stone-weather")weatherStone=false;else if(a=="--microfacet-metal")microfacetMetal=true;else if(a=="--legacy-metal-light")microfacetMetal=false;else if(a=="--forge-micro-detail")forgeDetail=true;else if(a=="--legacy-forge-detail")forgeDetail=false;else if(a=="--eroded-hills")erodedHills=true;else if(a=="--legacy-hill-palette")erodedHills=false;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--imported-head")importedHeadRequested=true;else if(a=="--procedural-head")importedHeadRequested=false;else if(a=="--full-head")adaptiveHead=false;else if(a=="--adaptive-head")adaptiveHead=true;else if(a=="--swept-hair")sweptHair=true;else if(a=="--legacy-hair-shape"){sweptHair=false;importedHeadRequested=false;}else if(a=="--human-skin-light")humanSkin=true;else if(a=="--legacy-skin-light")humanSkin=false;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--legacy-branches")legacyBranches=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--legacy-tufts")legacyTufts=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--terrain-shader")terrainShader=true;else if(a=="--legacy-terrain-shader")terrainShader=false;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--natural-forest-impostors")naturalForest=true;else if(a=="--legacy-forest-impostors")naturalForest=false;else if(a=="--wide-forest-impostors")wideForest=true;else if(a=="--legacy-forest-band")wideForest=false;else if(a=="--layered-conifers"){layeredConifer=true;compactConifer=false;}else if(a=="--compact-conifers"){layeredConifer=false;compactConifer=true;}else if(a=="--legacy-conifers"){layeredConifer=false;compactConifer=false;}else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],96,20000);
         if(!v){std::cerr<<"--mesh-benchmark expects 96..20000 poses\n";return 2;}meshFrames=*v;
     }else if(a=="--benchmark"&&i+1<argc){
@@ -2184,9 +2232,12 @@ int main(int argc,char** argv){
     App app(!legacyTrees,!noScenery,!legacyLandscape,!legacyGate,!legacyMeadow,!legacyRoots,!legacyBranches,refinedFlowers,flowerLod,refinedTrim,erodedHills);app.fullTreeShadows=fullTreeShadows;app.fullRockShadows=fullRockShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.clearAerial=!legacyAerial;app.actorLodEnabled=actorLod;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;app.naturalBoars=!legacyBoars;app.craftedPlayer=!legacyPlayer;app.sculptedHead=!legacyHead;app.profileCache=!uncachedProfiles;app.sweptHair=sweptHair;app.humanSkin=humanSkin;if(startupScale)app.quality(startupScale);
     if(importedHeadRequested&&!legacyPlayer&&!legacyHead){
         if(char* base=SDL_GetBasePath()){
-            const std::string path=std::string(base)+"assets/original_head.human";SDL_free(base);
-            app.importedHead=ModelBuilder::loadImportedHead(path);
+            const std::string path=std::string(base)+"assets/";SDL_free(base);
+            app.importedHead=ModelBuilder::loadImportedHead(path+"original_head.human");
+            if(app.importedHead&&adaptiveHead)app.compactHead=ModelBuilder::loadImportedHead(path+"original_head_compact.human");
         }
+        app.adaptiveHead=adaptiveHead;
+        std::cout<<"Compact CC0 head: "<<(app.compactHead?"loaded validated local asset":"disabled or unavailable; full head fallback")<<"\n";
         std::cout<<"Imported CC0 head: "<<(app.importedHead?"loaded validated local asset":"unavailable; procedural fallback")<<"\n";
     }
     SDL_Window* w=nullptr;
@@ -2406,7 +2457,7 @@ int main(int argc,char** argv){
     };
     if(bench.frames){const int result=runBenchmark(app,w,r,gpu.get(),bench,swapSetResult);cleanup();return result;}
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
-    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(craftedPoseSmoke()&&adaptiveActorSmoke()&&(!app.importedHead||importedHeadPoseSmoke(*app.importedHead)));
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(craftedPoseSmoke()&&adaptiveActorSmoke()&&(!app.importedHead||importedHeadPoseSmoke(*app.importedHead))&&(!app.compactHead||(importedHeadPoseSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
     bool motionTrace=true;unsigned smoothSamples=0,turnSamples=0;float previousPresentedZ=0,previousPresentedYaw=0;
     while(app.running){
         const int scripted=motionSmoke?frame/2:frame;
@@ -2500,6 +2551,7 @@ int main(int argc,char** argv){
                         <<"; triangles="<<gpu->denseGrassTriangles()<<"; instance upload bytes="<<gpu->denseGrassBytes()
                         <<"; draws="<<gpu->denseGrassDraws()<<"\n";
                     std::cout<<"Adaptive flower clusters low/high="<<gpu->flowerCounts()[1]<<"/"<<gpu->flowerCounts()[2]<<"; vertices="<<gpu->flowerSubmitted()<<"\n";
+                    std::cout<<"Head LOD: "<<(app.headLodEnabled()?(app.headLod.full?"full camera / compact shadow":"compact camera / compact shadow"):"baseline")<<"\n";
                     std::cout<<"Actor LOD requested="<<app.actorLodEnabled<<"; full boar slots="<<std::count(app.renderScratch.actorLod.full.begin(),app.renderScratch.actorLod.full.end(),true)<<"/3 (hidden slots reset); independent caster indices="<<(app.actorLodEnabled?app.renderScratch.gpuActorCasters.indices.size():0)<<"\n";
                     std::cout<<"World draw API calls: "<<gpu->staticSubmissions()<<" static, "<<gpu->actorSubmissions()<<" actor (multi-draw "<<(app.multi?"allowed":"disabled")<<")\n";
                     std::cout<<"Static vertices submitted="<<gpu->staticSubmitted()<<" / "<<gpu->staticTotal()<<" in "<<gpu->staticDraws()<<" spans; actor indices submitted="<<gpu->actorSubmitted()<<" / "<<gpu->dynamicIndices()<<" in "<<gpu->actorDraws()<<" spans\n";

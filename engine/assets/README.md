@@ -302,3 +302,15 @@ original procedural bark at distance. No live download.
   Missing or invalid asset falls back to the existing procedural head.
   This is generic original development art, not an SAO character or
   canon design.
+
+The second local tier `original_head_compact.human` derives from the same
+pinned CC0 source and converter with the trailing option `--compact`.
+It contains skin 412 vertices/800 triangles, hair 132/200 and eyes
+150/200 (694 vertices, 1,200 triangles). Size 32,232 bytes, SHA-256
+`7c239e97024c1f128c1400e9030da20bd81e6513a2308f98ae0abec3f7baf60a`.
+One simplified skin crease retains its original winding with separate
+face-normal vertices. Both tiers use the same bounded decoder; neither
+requires a runtime model import. The original full asset regenerates
+unchanged. A missing or invalid compact tier retains the full asset;
+if the full asset is missing the existing complete procedural fallback
+is retained.

@@ -363,11 +363,15 @@ endif()
 
 if(TARGET project-aincrad)
   set_property(TARGET project-aincrad APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head.human")
+  set_property(TARGET project-aincrad APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head_compact.human")
   add_custom_command(TARGET project-aincrad POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:project-aincrad>/assets"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head.human"
       "$<TARGET_FILE_DIR:project-aincrad>/assets/original_head.human"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head_compact.human"
+      "$<TARGET_FILE_DIR:project-aincrad>/assets/original_head_compact.human"
     VERBATIM)
 endif()
 if(BUILD_TESTING)
@@ -375,4 +379,6 @@ if(BUILD_TESTING)
   target_compile_features(cardinal-human-head-asset-tests PRIVATE cxx_std_17)
   add_test(NAME cardinal-human-head-asset COMMAND cardinal-human-head-asset-tests
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head.human")
+  add_test(NAME cardinal-human-head-compact-asset COMMAND cardinal-human-head-asset-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head_compact.human" --compact)
 endif()

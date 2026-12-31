@@ -4,8 +4,7 @@
 #include <limits>
 
 namespace aincrad_render {
-// Renderer-only stable per-slot tier. The player always keeps the preset's
-// original geometry. Compact boars retain eyes, ears and tusks; only their
+// Renderer-only stable per-slot boar tier. Compact boars retain eyes, ears and tusks; only their
 // tessellation and fine bristles change.
 using ActorDetail = std::array<bool,3>; // true = full tessellation
 inline constexpr ActorDetail fullActors{{true,true,true}};
@@ -48,6 +47,26 @@ inline bool fullActor(float pixels,bool previousFull){
     // Separate thresholds prevent oscillation at a pixel boundary.
     return !std::isfinite(pixels)||pixels>=(previousFull?100.f:125.f);
 }
+// Both imported head meshes fit this heading-independent envelope, including
+// the collar and maximum locomotion bob. Use drawable pixels (not render
+// target pixels) for conservative selection even if scaling fails.
+inline Bounds humanHeadEnvelope(const DrawSnapshot& s){
+    Bounds b;
+    b.include({s.position.x-.20f,1.45f,s.position.z-.20f});
+    b.include({s.position.x+.20f,1.96f,s.position.z+.20f});
+    return b;
+}
+inline bool fullHead(float pixels,bool previousFull){
+    return !std::isfinite(pixels)||pixels>=(previousFull?44.f:54.f);
+}
+struct HeadLod {
+    bool full=true;
+    void reset(){full=true;}
+    template<class Camera>
+    void select(const DrawSnapshot& s,const Camera& cam,int height,bool enabled){
+        full=!enabled||fullHead(actorPixels(humanHeadEnvelope(s),cam,height),full);
+    }
+};
 struct ActorLod {
     ActorDetail full=fullActors;
     void reset(){full=fullActors;}

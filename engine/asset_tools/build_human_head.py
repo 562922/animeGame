@@ -16,7 +16,11 @@ from mathutils import Vector
 from pathlib import Path
 
 SOURCE_SHA = "8e761e6624b8f54536409135d1636da63b32486a90d4897f84e121d144f6fb4c"
-source, output = map(Path, sys.argv[sys.argv.index("--")+1:])
+args = sys.argv[sys.argv.index("--")+1:]
+if len(args) not in (2,3) or (len(args)==3 and args[2]!="--compact"):
+    raise ValueError("Expected source output [--compact]")
+source, output = map(Path, args[:2])
+compact_lod = len(args)==3
 raw = source.read_bytes()
 if hashlib.sha256(raw).hexdigest() != SOURCE_SHA:
     raise ValueError("Unexpected upstream mesh revision")
@@ -111,7 +115,7 @@ def decimate(polys, target, name):
     result.calc_loop_triangles()
     return result
 
-skin_mesh=decimate([[transform(p,True) for p in poly] for poly in source_head],1800,"original-head-skin")
+skin_mesh=decimate([[transform(p,True) for p in poly] for poly in source_head],800 if compact_lod else 1800,"original-head-skin")
 
 # Scalp overlay clipped from the source head, kept above ears and forehead.
 # Offset before simplification to form a coherent cropped hair shell.
@@ -138,7 +142,7 @@ for poly in source_head:
         lift=.006+.007*t+.005*max(0.,math.sin(5*angle+4*t))**2*t
         out.append(q+radial*lift)
     hair_polys.append(out)
-hair_mesh=decimate(hair_polys,360,"original-head-hair")
+hair_mesh=decimate(hair_polys,200 if compact_lod else 360,"original-head-hair")
 
 def skin_color(p):
     x,y,z=inverse(p)
@@ -174,7 +178,21 @@ def mesh_data(mesh,color,kind):
         # The native client's sculpt convention is clockwise.
         if (positions[b]-positions[a]).cross(positions[c]-positions[a]).length_squared<=1e-14:
             continue
-        idx.extend((a,c,b))
+        # A heavily simplified crease can have a face whose averaged
+        # smooth vertex normals point to its opposite half-space. Preserve
+        # the original face winding, split that face's vertices and use its
+        # own normal rather than flipping a watertight surface or loosening
+        # the runtime's winding check.
+        face_normal=(positions[b]-positions[a]).cross(positions[c]-positions[a])
+        if compact_lod and face_normal.dot(normals[a]+normals[b]+normals[c])<=0:
+            normal=tuple(face_normal.normalized())
+            first=len(rows)
+            for k in (a,c,b):
+                p,_,uv,col=rows[k]
+                rows.append((p,normal,uv,col))
+            idx.extend((first,first+1,first+2))
+        else:
+            idx.extend((a,c,b))
     return rows,idx
 
 skin_rows,skin_indices=mesh_data(skin_mesh,skin_color,0)
@@ -183,8 +201,9 @@ hair_rows,hair_indices=mesh_data(hair_mesh,hair_color,1)
 # Original eye spheres fitted to the verified helper bounds. Simple
 # tessellated pupils/irises are vertex colors, not photographs.
 eye_rows,eye_indices=[],[]
-slices=16
-angles=[0.,.14,.25,.40,.50,.66,.94,1.32,1.85,2.44,math.pi]
+slices=10 if compact_lod else 16
+angles=([0.,.14,.40,.50,.94,1.85,math.pi] if compact_lod else
+        [0.,.14,.25,.40,.50,.66,.94,1.32,1.85,2.44,math.pi])
 for key in ("helper-l-eye","helper-r-eye"):
     p=[verts[i] for i in groups[key]]
     lo=Vector(tuple(min(v[i] for v in p) for i in range(3)))

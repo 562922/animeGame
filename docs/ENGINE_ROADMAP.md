@@ -3632,3 +3632,53 @@ The asset loaded/fallback markers, actual imported pose grid and
 input/scene/shadow tests pass. CMake stages the new file beside the
 other assets; CMake itself was unavailable in this build environment,
 so the strict direct native build and local asset staging were tested.
+
+### Imported head depth-independent LOD
+
+The same verified CC0-derived head now has a byte-reproducible compact
+tier: 694 vertices/1,200 triangles instead of 1,507/2,734 (56.1% fewer
+head triangles, 53.9% fewer local vertices). It keeps the original skin
+silhouette, tapered collar, sculpted eyes and hair shell. The native
+selector projects a conservative heading-independent bounding box
+including locomotion bob into actual drawable pixels. It uses 44 pixels
+to leave full and 54 to re-enter it; nonfinite/near-plane-crossing input
+selects full. At the normal 600-pixel-height field camera every orbit
+angle uses compact; 1080-pixel-height uses full. Close views retain full
+detail. Medium/Low retain their established procedural geometry.
+The fixed light mesh uses compact independently of camera size or orbit
+(and preserves the existing boar shadow policy). Where camera and light
+agree the existing shared geometry path is used; in differing tiers
+the light player is regenerated. This means a close or high-resolution
+camera can incur extra CPU mesh work; profiling on physical hardware is
+still required. `--full-head` restores the prior full imported head
+for both passes; `--adaptive-head` selects the adaptive path;
+`--procedural-head` restores the previous procedural head.
+The bounded loader, independent fallback, exact asset generation and
+eight-pose CPU/indexed geometry checks apply to both tiers. Fixed
+light geometry and bounds are byte-exact across camera tiers for normal,
+adaptive and legacy boars. Projection tests cover boundary hysteresis,
+actual 16-angle field camera selections, invalid/near-plane inputs and
+preset resets. No additional runtime library or network is required.
+
+Actual GLES3 and forced GLES2 field smoke captures match
+`008dc80a0964e55ff5833ea5e1b8a129d909d1442ffc1649ffb13c66ccc8b1d6`.
+The normal camera differs from the previous full-head capture at just 42
+pixels by more than three RGB levels (mean absolute channel difference
+0.00110 on the 0–255 scale), and the orbit at 56 such pixels (mean
+0.00103); all confined to the head/neck screen region. Enlarged
+side-by-side crops show the retained silhouette and hair/neck shape.
+The High peak actor mesh falls from 10,221 to 8,687 triangles.
+Explicit full-head and procedural screenshots match previous exact
+captures, and scaled GPU touch and SDL touch captures are unchanged.
+All eight JS tests and isolated save smoke, strict C++17 native build,
+UBSan loader and projection tests, native scripted title/movement/combat,
+shadow/geometry readbacks and pose tests pass.
+
+A sequential ABBA comparison (full/compact/compact/full, 960×600 High,
+uncapped, VSync off, 30 warm-up and 60 measured frames, Mesa llvmpipe
+software) measured complete-loop means 363.634/352.935/348.417/377.120 ms
+and render timer means 348.304/336.740/330.078/362.503 ms (59/60 queries
+each). Same route endpoint and deterministic submission counts for each
+tier. Geometry reduction is deterministic; mean loop/query improvement
+of about 5.3%/6.2% in this software experiment is not evidence of
+physical-device frame rate. All samples exceed the 8.33 ms budget.

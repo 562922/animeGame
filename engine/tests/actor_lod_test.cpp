@@ -45,5 +45,18 @@ int main(){
     // camera vectors and height are the actual projection, not world distance.
     e={{30,40},{},40,true};
     assert(actorPixels(boarEnvelope(e),cam,600)>far);
+    HeadLod head;
+    s.position={0,9};
+    head.select(s,cam,600,true);
+    assert(!head.full);
+    head.select(s,cam,1200,true);
+    assert(head.full);
+    assert(fullHead(44,true)&&!fullHead(43.99f,true));
+    assert(!fullHead(53.99f,false)&&fullHead(54,false));
+    assert(fullHead(49,true)&&!fullHead(49,false));
+    assert(fullHead(std::numeric_limits<float>::quiet_NaN(),false));
+    s.position={0,.25f};head.select(s,cam,600,true);assert(head.full);
+    s.position={0,50};head.select(s,cam,600,true);assert(!head.full);
+    head.select(s,cam,600,false);assert(head.full);
     std::cout<<"Actor projected envelope, size scaling, hysteresis, visibility and reset PASS\n";
 }
