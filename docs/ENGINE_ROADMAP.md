@@ -2971,3 +2971,87 @@ they retain a similar natural silhouette to the detailed layered
 models with fewer triangles and no consistent measured frame
 regression versus the original. The two reference options are
 preserved. The scene remains a bounded stylized development test.
+
+### Bounded High crafted-alloy reflection
+
+Forged metal on the original player armor, blade and bronze
+fittings can now use a rough microfacet-inspired lighting lobe.
+The existing authored tint is mapped to bounded approximate linear
+conductor reflectance; Schlick color Fresnel, a clamped GGX-style
+distribution and Smith-Schlick visibility produce narrower
+roughness-dependent direct highlights. The direct term still
+uses the ordinary shadow visibility. A low-frequency analytic
+sky/ground reflection supplies a cool broad metallic response
+with a grazing Fresnel edge and a small diffuse contribution
+for worn alloy. This is an original stylized LDR approximation,
+not a measured conductor spectrum, reflected-environment
+cubemap, HDR tone mapper or physically complete renderer.
+
+The shader branches only on High ForgedSteel pixels. Legacy
+Steel, skin, woven cloth, tanned leather, fur, environment
+materials, medium/low tiers and SDL retain the previous light
+path. The specialized environment shader contains no new alloy
+function; the actor and unified variants share the same
+implementation. There are no new textures, samplers, buffers,
+geometry, vertex attributes, draw calls or shadow casters.
+The new branch is enabled in High by default. Select
+`--microfacet-metal` explicitly, or
+`--legacy-metal-light` for the original.
+
+The actual GPU A/B diagnostic compares two metal tints at
+three normal incidences, sampling the same material map and
+geometry with the previous and new shader. The six High forged
+test cases changed 31,104 central pixels above three channel
+levels; 27 lower-detail/unrelated-material controls had zero
+unexpected differences above one channel level. No fully
+white-clipped central pixels; 18,432 incidence-sensitive pixels
+change. Specialized/unified common lighting comparison is
+exact across 5,308,416 channels. The ordinary High frame
+changes 727 pixels above five channels (mean .02244/255).
+A temporary actual close-player camera QA changes 12,356
+pixels above five (mean .34978/255); the breastplate and
+shoulders display a tighter coherent directional highlight,
+the blade reflects cool blue and warm bronze fittings retain
+their hue instead of all metal reading as white diffuse
+surfaces. The character and scene remain stylized original
+development art, not a completed AAA renderer or licensed
+reproduction.
+
+The actual High new-light capture matches across GLES3 and
+forced GLES2
+(`543858ce13fd7b4083912a8eda868039938c7f90cbd164c3d618034ab3c4ec79`).
+The explicit legacy-light capture matches preceding main
+(`b4ccfe1200bb70132599bbf3defcd1ada5d6b3c5ba31b8f0a5f827dcf9f7da9d`).
+An actual orbit frame changes 1,500 pixels above five channel
+levels, mean .03642/255. The 85→70 touch and SDL touch are
+unchanged. The isolated close-camera captures use the same
+world and actor pipeline, not an illustration or shipped
+camera change.
+
+The actual unified-material shader fallback gives the same
+High screenshot as the split shaders, and the final strict
+binary's default and explicit legacy-light smokes match their
+respective benchmark-option captures byte-for-byte. The
+native entry point, actual GLES3/GLES2/unified/SDL interaction
+checks, eight JavaScript regression tests and isolated legacy
+smoke pass.
+
+Mesa/llvmpipe offscreen High at 960×600, 60 warm-up / 240 measured
+frames uncapped/no VSync, original/microfacet/microfacet/original:
+
+| Metal light | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Original 1 | 325.239 | 311.759 |
+| Microfacet 1 | 297.002 | 283.104 |
+| Microfacet 2 | 305.926 | 292.155 |
+| Original 2 | 287.029 | 272.327 |
+
+All four runs yielded 239 GPU query samples, identical route endpoint
+x=2.318, z=2.613, yaw=1.467, defeated=1, submitted-count digest
+13906998343046022048 and 240 static shadow copies with no static
+rebakes/full rasterizations. The mean measured loop and GPU time
+differences are about -1.5% and -1.5%, within the variable software
+host's results, not a speedup or physical-device FPS claim. Enable the
+bounded High branch because it retains existing geometry and resources,
+improves the visible authored alloy response and has no consistent
+measured frame regression.

@@ -128,11 +128,48 @@ void weatherStone(vec3 p,float depth,inout vec3 color,inout float roughness,inou
     occlusion*=1.0-.09*moss;
 }
 )GLSL";
+// High crafted alloy lighting: bounded GGX-style direct reflection,
+// Schlick color Fresnel and a low-frequency analytic sky/ground lobe.
+// The scene has no reflected-environment cubemap or HDR tone mapper yet;
+// the direct lobe is capped to remain stable on this LDR GLES pipeline.
+inline constexpr const char* forgedMicrofacet=R"GLSL(
+float fresnelFifth(float x){float x2=x*x;return x2*x2*x;}
+vec3 forgedReflection(vec3 base,vec3 n,vec3 v,vec3 l,float direct,
+                     vec3 ambient,float occlusion,float roughness){
+    float r=clamp(roughness,.32,.55);
+    float nv=clamp(dot(n,v),.025,1.0);
+    float nl=max(dot(n,l),0.0);
+    // Existing authored tint is approximate linear reflectance, not a
+    // measured metal spectrum. Maintain warm bronze and cooler steel.
+    vec3 f0=clamp(vec3(.13)+base*.88,vec3(.10),vec3(.86));
+    vec3 sum=l+v;
+    vec3 h=sum*inversesqrt(max(dot(sum,sum),.0001));
+    float nh=clamp(dot(n,h),0.0,1.0),vh=clamp(dot(v,h),0.0,1.0);
+    float a=r*r,a2=a*a;
+    float denom=1.0+nh*nh*(a2-1.0);
+    float distribution=a2/max(3.14159265*denom*denom,.00032);
+    // Smith's Schlick-GGX visibility with NdotL cancelled analytically.
+    // The direct input already includes the ordinary shadow visibility.
+    float k=(r+1.0)*(r+1.0)*.125;
+    float geometry=4.0*(nv*(1.0-k)+k)*(nl*(1.0-k)+k);
+    vec3 fresnel=f0+(1.0-f0)*fresnelFifth(1.0-vh);
+    vec3 hot=fresnel*min(1.30,distribution*direct/max(geometry,.025))*vec3(.94,.85,.64);
+    vec3 reflection=reflect(-v,n);
+    float sky=smoothstep(-.40,.72,reflection.y);
+    sky=mix(sky,.5,r*r*.65);
+    vec3 environment=mix(vec3(.21,.19,.16),vec3(.61,.73,.87),sky);
+    vec3 edgeF=f0+(max(vec3(1.0-r*.45),f0)-f0)*fresnelFifth(1.0-nv);
+    // Worn alloy still has a small diffuse component; the reflected
+    // sky supplies broad cool highlights rather than baked edge bands.
+    vec3 diffuse=base*.18*(1.0-edgeF)*(ambient*occlusion+direct*vec3(.94,.85,.64));
+    return diffuse+edgeF*environment*occlusion+hot;
+}
+)GLSL";
 enum class MaterialPass {Unified,Environment,Actors};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false){
     const char* specialization=pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
     return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
@@ -173,7 +210,7 @@ vec3 reliefNormal(vec3 n,float material){
     return normalize(n-gradient);
 }
 #endif
-)GLSL"+aerialPerspective+(weather&&pass!=MaterialPass::Actors?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+R"GLSL(void main(){
+)GLSL"+aerialPerspective+(weather&&pass!=MaterialPass::Actors?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+(metal&&pass!=MaterialPass::Environment?std::string(forgedMicrofacet)+"#define AINCRAD_MICROFACET_METAL 1\n":"")+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-0.42,0.82,-0.27));
     vec3 viewDir=normalize(uEye-vPosition);
     float sun=max(dot(n,L),0.0);
@@ -443,6 +480,14 @@ vec3 reliefNormal(vec3 n,float material){
 #endif
     vec3 base=surface*surface; // approximate linear conversion
     vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);
+#if defined(AINCRAD_MICROFACET_METAL) && !defined(AINCRAD_ENVIRONMENT_ONLY)
+    // Preserve every other material and lower-preset lighting exactly.
+    if(forged&&uDetail==2){
+        vec3 reflected=forgedReflection(base,n,viewDir,L,direct,ambient,occlusion,roughness);
+        gl_FragColor=vec4(applyAerial(sqrt(max(reflected,vec3(0.0))),vDepth,uAtmosphere),1.0);
+        return;
+    }
+#endif
     vec3 lit=base*(ambient*occlusion+direct*vec3(0.94,0.85,0.64));
     float spec=(material>10.5&&material<11.5)?0.0:max(dot(n,normalize(L+viewDir)),0.0);
     spec*=spec;spec*=spec;
