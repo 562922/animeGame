@@ -3121,3 +3121,65 @@ enabled on High by default because its visible near-player quality
 improves without new resources or a consistent measured regression.
 The 85→70 touch and software touch captures are byte-identical to the
 preceding main. These are not physical device measurements.
+
+### High original player: swept short-hair sculpt
+
+The original player head now has a subtly asymmetrical, softer hairline
+and rounder raised swept locks. The existing 24 circumferential sectors
+and five bands (150 local vertices, 216 faces) are retained exactly. The
+new sculpt uses the existing triangulated scalp projection, a smoothly
+tapered swept ripple and localized pigment variation, with the eyebrows
+left clear. The offset hair surface, rather than the underlying skin,
+supplies area-weighted normals. Duplicated seam normals are merged and
+the collapsed crown shares one normal and color. Both shapes are cached
+as local CPU sculpts; there is no added per-frame tessellation, material,
+texture, draw, triangle, vertex, or caster count. No source likeness or
+art assets are reproduced. `--legacy-hair-shape` selects the preceding
+sculpt; `--legacy-head` still selects the older simplified head. Lower
+presets and all other actor geometry are unchanged.
+
+The actual sculpt test confirms 141 local hair vertices shift by over
+one millimeter, all 150 change position/normal/pigment across each of
+eight high-detail yaw/step/attack poses (1,200 total). Topology, UVs,
+face and facial features, unrelated player vertices, both seam geometry
+and normals/colors, finite unit normals and lower-detail geometry are
+exact. Both hair choices meet the same head envelope and winding tests.
+The 96-pose actual High/Low CPU/indexed/cache parity and 384 mixed-LOD
+fixed-caster parity tests pass; total full/compact actors remain
+8,483/6,056 triangles. Actual adaptive-actor smoke also passes.
+
+GLES3, forced GLES2 and unified High images match SHA-256
+`3f0c0267cb2190363939fd0d378a0ffdc767a4e3e221d66e99a559d6e2febd1b`;
+the explicit legacy-shape High image reproduces preceding main
+`1b1b2b3fbfa496ea8ee9313ef91586ff41c553bd16b690dda568f57823339733`.
+Straight/orbit images change 79/53 pixels by more than five channel
+levels (mean .004546/.003628 of 255). In an actual temporary 1.10 m
+close-player camera comparison, 4,158 pixels differ by more than five
+levels (mean .265144 of 255); the fuller hairline, directional waves
+and actual surface normals improve the head silhouette, though the
+development art remains stylized and lacks individual hair strands.
+The close camera is QA-only, not shipped. The 85→70 touch and SDL
+software touch captures match previous main byte-for-byte. Strict C++17,
+UBSan mesh/profile and pose tests, eight JavaScript tests, isolated
+legacy smoke, actual GPU GLES3/GLES2/unified/orbit/touch/actor-LOD
+and software touch all pass.
+
+Mesa/llvmpipe offscreen High 960×600, 30 warm-up / 120 measured frames,
+uncapped/no VSync, legacy/swept/swept/legacy:
+
+| Hair shape | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Legacy 1 | 295.683 | 285.235 |
+| Swept 1 | 321.845 | 309.797 |
+| Swept 2 | 311.425 | 299.999 |
+| Legacy 2 | 318.757 | 303.770 |
+
+All four have 119 GPU samples, identical submission digest
+17361882572901724176, 120 static shadow copies/no rebakes, and route end
+x=0.000, z=4.300, yaw=.733, defeated=1. The averaged sweep is about
+3.1% slower in loop cadence and 3.5% slower in GPU queries, but the
+paired results change sign, within the variable software host range.
+There is no measured physical-device performance claim. Keep the
+swept shape as the High default given unchanged geometry/dispatch
+budget and the fuller original silhouette; preserve the legacy
+diagnostic for future physical-device A/B.
