@@ -1,12 +1,19 @@
 #include "../client/human_head_asset.hpp"
 #include <cassert>
 #include <iostream>
+#include <string_view>
+#ifdef NDEBUG
+#error "The human-head asset checks require assertions in every build configuration"
+#endif
 using namespace aincrad_render;
 namespace hh=aincrad_render::human_head;
 int main(int argc,char** argv){
-    assert(argc==2||argc==3);
+    if(argc!=2&&(argc!=3||std::string_view(argv[2])!="--compact")){
+        std::cerr<<"Usage: cardinal-human-head-asset-tests <asset> [--compact]\n";return 2;
+    }
     const bool compact=argc==3;
-    const auto a=hh::load(argv[1]);assert(a);
+    const auto a=hh::load(argv[1]);
+    if(!a){std::cerr<<"Unable to load valid head asset: "<<argv[1]<<"\n";return 1;}
     assert(a->parts[0].vertices.size()==(compact?412u:913u)&&a->parts[0].indices.size()/3==(compact?800u:1799u));
     assert(a->parts[1].vertices.size()==(compact?132u:224u)&&a->parts[1].indices.size()/3==(compact?200u:359u));
     assert(a->parts[2].vertices.size()==(compact?150u:370u)&&a->parts[2].indices.size()/3==(compact?200u:576u));
@@ -62,9 +69,16 @@ int main(int argc,char** argv){
         std::cout<<"Eye "<<side<<" frontal aperture "<<visible[side]<<" samples, "<<dx<<" x "<<dy<<" grid cells\n";
     }
     assert(std::abs(int(visible[0])-int(visible[1]))<250);
-    std::ifstream in(argv[1],std::ios::binary|std::ios::ate);assert(in);
-    std::vector<std::uint8_t> bytes(std::size_t(in.tellg()));in.seekg(0);
-    assert(in.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size())));
+    std::ifstream in(argv[1],std::ios::binary|std::ios::ate);
+    if(!in){std::cerr<<"Unable to open head asset for corruption tests\n";return 1;}
+    const auto size=in.tellg();
+    if(size<12||size>std::streamoff(hh::maxBytes)){
+        std::cerr<<"Head asset size out of bounds\n";return 1;
+    }
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));in.seekg(0);
+    if(!in.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()))){
+        std::cerr<<"Unable to read complete head asset\n";return 1;
+    }
     const auto set32=[](auto& b,std::size_t offset,std::uint32_t x){
         for(unsigned j=0;j<4;j++)b[offset+j]=std::uint8_t(x>>(8*j));
     };

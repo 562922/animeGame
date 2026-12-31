@@ -378,10 +378,25 @@ endif()
 if(BUILD_TESTING)
   add_executable(cardinal-human-head-asset-tests tests/human_head_asset_test.cpp)
   target_compile_features(cardinal-human-head-asset-tests PRIVATE cxx_std_17)
+  # Geometry and decoder regressions must remain active in Release.
+  if(MSVC)
+    target_compile_options(cardinal-human-head-asset-tests PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(cardinal-human-head-asset-tests PRIVATE -UNDEBUG)
+  endif()
   add_test(NAME cardinal-human-head-asset COMMAND cardinal-human-head-asset-tests
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head.human")
   add_test(NAME cardinal-human-head-compact-asset COMMAND cardinal-human-head-asset-tests
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head_compact.human" --compact)
+endif()
+if(BUILD_TESTING AND TARGET project-aincrad)
+  # Source asset tests cannot detect a stale or missing runtime copy.
+  add_test(NAME cardinal-human-head-client-copy COMMAND ${CMAKE_COMMAND} -E compare_files
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head.human"
+    "$<TARGET_FILE_DIR:project-aincrad>/assets/original_head.human")
+  add_test(NAME cardinal-human-head-compact-client-copy COMMAND ${CMAKE_COMMAND} -E compare_files
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head_compact.human"
+    "$<TARGET_FILE_DIR:project-aincrad>/assets/original_head_compact.human")
 endif()
 
 if(BUILD_TESTING)

@@ -4690,3 +4690,52 @@ a speedup claim. Retain the additional High detail with the legacy
 switch because it adds no texture fetch or draw and the full-route
 tests did not demonstrate a consistent regression. Every measured
 frame exceeded 8.33 ms; no physical 120 FPS verification.
+
+### Release regression harness and copied head assets
+
+The recommended native Release entry point now protects the new eye
+aperture and asset decoder assertions. The human-head test target gets
+the same test-only `/UNDEBUG` (MSVC) or `-UNDEBUG` (other compilers) as
+adjacent targets and a compile-time guard if NDEBUG survives. Argument,
+asset open, bounds and complete file read failures are explicit;
+the read is no longer inside an assertion. The runtime library/client
+retains the ordinary Release flags. When the graphical target exists,
+two CTests compare its full and compact copied head payloads against
+the exact source files. Headless-only configuration keeps its two
+source-head tests but does not pretend to test client packaging.
+README distinguishes headless tests from an explicitly built client.
+
+Reproduced the regression first: CMake 3.31.10, GCC 14.2,
+`-S engine`, Release, baseline head test compiled with
+`-O3 -DNDEBUG`. Both exact previous round-eye assets incorrectly
+reported PASS (left/right apertures 7,834/7,964 and 7,234/7,465).
+After the change the compile command ends in `-UNDEBUG`, both
+current assets pass, and both prior assets fail the aperture
+assertion (exit 134 with core dumps disabled); missing asset and
+invalid option give exit 1 and 2. A direct NDEBUG-only compile
+fails the intentional guard; strict C++17 UBSan tests pass with
+assertions enabled. All tests used isolated old asset files, never
+replaced source assets.
+
+Clean Release configure explicitly built `project-aincrad` and all
+test targets. This cloud Debian host has SDL2 runtime 2.32.4 and
+matching verified release headers from SDL tag `release-2.32.4`
+(2359383fc187386204c3bb22de89655a494cd128); a scratch-only CMake package
+adapter bound the exact headers and installed shared library, without a
+system install or project dependency changes. Header and linked runtime
+versions agreed. All 40 CTests passed in 1.52 s, including
+`cardinal-input-edge-smoke`, both source-head and both copy checks.
+Replacing only the scratch output full head with the old asset and
+temporarily removing the compact copy made both copy tests fail; after
+restoring they both passed, hashes match the current source:
+full `253663bfd8df4cac062bb12ace07a25abaeda35633e51b9b1cefcb3560d7b9e6`,
+compact `4c49b233180836847b1ccc6a6962d02a80490b62f7c4064eb396314a65418d7a`.
+The separately configured headless Release target also passed both
+source tests. Eight JS unit tests and isolated legacy smoke passed.
+
+Actual offscreen GLES3 High Release client smoke positively loaded the
+copied CC0 head assets, passed prior 336-pose envelopes for each LOD and
+new hillside shader isolation, and reproduced the preceding screenshot
+byte-for-byte (`5ca3e8be6f1625622bd9c4bb8069a0f0172c655ca9f58380dd8c4bf40368b806`).
+No runtime graphics behavior, game state, or assets changed; no physical
+device performance or latency claim.

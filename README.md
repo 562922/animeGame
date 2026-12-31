@@ -16,8 +16,23 @@ library. With CMake 3.16+:
 cmake -S engine -B build/cardinal -DCMAKE_BUILD_TYPE=Release
 cmake --build build/cardinal --config Release
 ctest --test-dir build/cardinal -C Release --output-on-failure
-# Run project-aincrad from the CMake output (if SDL2 was found).
 ```
+
+To verify the graphical client rather than just the headless core, install the
+SDL2 development package and explicitly build the client target:
+
+```sh
+cmake -S engine -B build/cardinal -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build/cardinal --config Release --target project-aincrad
+cmake --build build/cardinal --config Release
+ctest --test-dir build/cardinal -C Release --output-on-failure
+```
+
+The client target must exist and build successfully. The test list should include
+`cardinal-input-edge-smoke`, `cardinal-human-head-asset`,
+`cardinal-human-head-compact-asset`, and both `cardinal-human-head-*-client-copy`
+checks; the latter verify the actual asset copies beside the executable.
+A successful headless-only CTest run does not establish graphical client support.
 
 Alternatively, on a system with GCC/Clang:
 
