@@ -1,4 +1,5 @@
 #include "../client/stone_facing.hpp"
+#include "../client/terrain_spans.hpp"
 #include "../client/gate_geometry.hpp"
 #include <map>
 #include <cassert>
@@ -30,6 +31,22 @@ int main(){
     bad=marks;bad[0].count=21;assert(!valid(bad,120));
     bad=marks;bad.back().first=120;assert(!valid(bad,120));
     bad=marks;bad.pop_back();assert(!valid(bad,120));
+    // Narrow terrain shader spans must be whole Grass/Earth
+    // triangles; mixed tags, rock, masonry and other surfaces stay
+    // in the original opaque pass. Intersect only visible spans.
+    std::vector<Vertex> ground(15);
+    for(std::size_t k=0;k<ground.size();k++)ground[k].surface=float(
+        k<3?Surface::Grass:k<6?Surface::Earth:k<9?Surface::Rock:k<12?Surface::Grass:Surface::Earth);
+    ground[10].surface=float(Surface::Earth);
+    const auto terrain=terrain_spans::mark(ground);
+    assert(terrain.size()==2&&terrain[0].first==0&&terrain[0].count==6&&terrain[1].first==12&&terrain[1].count==3);
+    assert(valid(terrain,ground.size(),9));
+    std::vector<DrawSpan> outside,inside;
+    split({{3,12}},terrain,outside,inside);
+    assert(outside.size()==1&&outside[0].first==6&&outside[0].count==6);
+    assert(inside.size()==2&&inside[0].first==3&&inside[0].count==3&&inside[1].first==12&&inside[1].count==3);
+    ground.pop_back();assert(terrain_spans::mark(ground).empty());
+    std::cout<<"Terrain span validation: complete triangle tags, mixed control, visibility partition and incomplete fallback PASS\n";
     namespace gate=aincrad_render::gate_geometry;
     // Each closed component shares every boundary edge exactly twice.
     using Key=std::array<int,3>;

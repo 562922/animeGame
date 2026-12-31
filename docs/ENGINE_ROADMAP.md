@@ -3350,3 +3350,95 @@ investigate static ground/terrain/rock shading and overdraw first
 with repeated controlled A/B. This single no-relief run was slower,
 not evidence that disabling relief improves speed. No actual
 hardware measurements, no performance gain claim for instrumentation.
+
+### Optional terrain-only static opaque specialization
+
+The pass diagnostic identifies the static opaque interval as the
+largest measured candidate. The broad opaque world shader supports
+many materials which never occur on most of the ground: stone, bark,
+canopy, rock and character surfaces. The new optional
+`--terrain-shader` specializes the shared world fragment source for
+whole immutable Grass/Earth triangles. It retains the exact gravel,
+meadow, verge, photo/normal/ARM, fallback, shadow and aerial equations,
+while compiling out nonterrain paths. The packed relief lookup uses
+only the ground sampler and chooses the existing RG/BA channel for
+Grass/Earth; the generic color fallback retains the same two channel
+and strength values. No new texture, vertex buffer, geometry, lighting
+model or shader extension is introduced.
+
+CPU initialization scans each existing static vertex buffer (original
+High, rock-filtered, fern-filtered) in triangle-aligned groups.
+A triangle is eligible only if all three material tags match the
+exact Grass or Earth enum. Mixed/other tags retain the general program.
+The immutable marks intersect only visible static spans, including
+the existing stone-facing split. Ground vertices keep original relative
+order and use the same VBO and texture units; remaining opaque
+spans retain their original program. This may add a program switch and
+multi-draw submission; compare actual performance rather than promise
+a gain. Low/Medium, the unified material reference/fallback, shadow
+casters and all actors/vegetation remain unchanged. Optional compilation
+or asset/path failure keeps the original shader; the explicit
+`--legacy-terrain-shader` selects that path.
+
+The actual GLSL A/B compares the terrain-specific program against the
+ordinary environment shader for Grass and Earth across 40 cases:
+procedural/photo modes, Low/Medium/High, near/fade/far and verge
+samples, sloped normals, and shadows enabled/disabled. All 655,360
+readback channels are exact. The UBSan span/stone-facing test validates
+whole-triangle tags, mixed-material exclusion, incomplete geometry
+fallback, and exact visibility partition. Strict native and eight
+isolated JavaScript tests plus legacy smoke pass.
+
+Before implementing this, an exploratory previous-main 60-frame
+static interval ablation with the same submission digest
+14432407398819864740 gave the following pairs. Some later measurements
+overlapped compilation and host load fluctuated, so these are
+directional observations, not a controlled speed claim:
+
+| Previous main option | Loop means (ms) | Selected static means (ms) |
+|---|---:|---:|
+| Baseline | 317.226 / 357.332 | 250.679 / 294.660 |
+| No photo meadow | 319.411 / 332.302 | 249.684 / 264.183 |
+| No photo ground | 279.462 / 323.306 | 222.260 / 267.010 |
+| No shadows | 198.390 / 188.210 | 74.363 / 73.625 |
+
+All maintain the same count digest and route. Shadow-disabled runs
+harvested 56/60 frames, others 59/60. The substantially smaller
+shadow-disabled loop suggests the shadow render/sampling path also
+deserves a controlled optimization pass; disabling shadows is a
+visual loss, not an acceptable default optimization. Selected
+static queries can include driver scheduling/backlog, so do not
+interpret these as exclusive shader times.
+
+Controlled High Mesa/llvmpipe 960×600, 30 warm-up / 120 measured
+frames, uncapped/no VSync, one selected-static-stage query per frame,
+legacy/narrow/narrow/legacy (no concurrent compile or smoke):
+
+| Terrain shader | Loop mean (ms) | Selected static mean (ms) |
+|---|---:|---:|
+| Legacy 1 | 297.538 | 232.259 |
+| Narrow 1 | 261.546 | 208.308 |
+| Narrow 2 | 288.314 | 227.863 |
+| Legacy 2 | 290.593 | 229.751 |
+
+All four runs have 119/120 complete GPU query samples, zero skipped,
+the same submission digest 17361882572901724176 and route. The
+specialized shader covers a peak 2,952 visible submitted vertices in
+one multi-draw API call, without changing the total workload. In these
+two pairs the average loop and selected-static means decrease by
+about 6.5% and 5.6%, although the second pair is nearly tied and
+software timing is variable. This supports enabling the optional
+resource on High by default provided actual readbacks stay exact.
+No physical-device speedup claim.
+
+Final High default, forced GLES2, no-cull, explicit legacy and
+unified-material reference captures are all byte-identical to prior
+main `96a4b8217d0a35f521a3c0334eb15dde1355e0cbd9657d6219db38ceeed39557`.
+The orbit capture matches prior main
+`9c738f99b9e3b9f0892455c9f51372600c93f5576691c91f9079e36b5a605aff`;
+GPU touch 85→70 and SDL touch also match exactly. A combined original
+static/ground fallback (no photo ground, photo meadow, scanned rock
+or photo fern) matches with narrow shader enabled/disabled
+`11708dde3b520c5c3d0229ebfaa5f1af5a90d39b4df6895fbf3b11abdb97edca`.
+All actual entry-point and isolation checks pass. Enable narrow
+terrain by default on High only; general path remains available.

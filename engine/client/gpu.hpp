@@ -14,6 +14,7 @@
 #include "distant_forest.hpp"
 #include "forest_impostor.hpp"
 #include "stone_facing.hpp"
+#include "terrain_spans.hpp"
 #include "shaders.hpp"
 #include "gpu_timer.hpp"
 #include "transient_depth.hpp"
@@ -188,8 +189,12 @@ class Gpu {
     std::array<GLsizei,maxBatch> batchCount{};
     std::array<const void*,maxBatch> batchOffsets{};
     GLint eye{},right{},up{},forward{},projection{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{},atmosphereEnabled{},photoMode{},meadowMode{};
-    GLuint actorProgram{};
-    struct ActorUniforms{GLint eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphere;} actorU{},barkU{};
+    GLuint actorProgram{},terrainProgram{};
+    std::array<std::vector<DrawSpan>,4> terrainMarked;
+    std::vector<DrawSpan> terrainBase,terrainVisible;
+    GLint terrainPhoto{},terrainMeadow{};
+    std::size_t terrainVertices{},terrainDraws{};
+    struct ActorUniforms{GLint eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphere;} actorU{},barkU{},terrainU{};
     ActorUniforms actorOrUnified()const{
         return actorProgram?actorU:ActorUniforms{eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphereEnabled};
     }
@@ -487,6 +492,54 @@ class Gpu {
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);
         gl.UseProgram(program);return draws;
+    }
+    void releaseTerrain(){
+        if(terrainProgram&&gl.DeleteProgram)gl.DeleteProgram(terrainProgram);
+        terrainProgram=0;terrainVertices=terrainDraws=0;
+        for(auto& v:terrainMarked)v.clear();
+        terrainBase.clear();terrainVisible.clear();
+    }
+    void initTerrain(const std::vector<Vertex>& high){
+        // Keep unified reference/fallback exactly as before. The
+        // narrow shader is an optional additional specialization.
+        if(!actorProgram)return;
+        try{
+            terrainMarked[1]=terrain_spans::mark(high);
+            if(terrainMarked[1].empty())return;
+            terrainProgram=link(shaders::worldVertex(),
+                shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Terrain,naturalMeadow));
+            terrainU=actorLocations(terrainProgram);
+            const auto loc=[&](const char* n){return gl.GetUniformLocation(terrainProgram,n);};
+            terrainPhoto=loc("uPhotoGround");terrainMeadow=loc("uPhotoMeadow");
+            gl.Uniform1i(loc("uGroundRelief"),3);gl.Uniform1i(loc("uMeadowDiffuse"),6);
+            gl.Uniform1i(loc("uPhotoDiffuse"),7);gl.Uniform1i(loc("uPhotoDetail"),0);
+            gl.Uniform1i(terrainPhoto,0);gl.Uniform1i(terrainMeadow,0);
+            terrainBase.reserve(256);terrainVisible.reserve(256);
+            if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Terrain shader setup failed");
+        }catch(const std::exception& e){
+            std::cerr<<"Optional terrain specialization fallback: "<<e.what()<<"\n";
+            gl.UseProgram(program);releaseTerrain();
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        }
+        gl.UseProgram(program);
+    }
+    template<class Camera>
+    std::size_t drawStaticBase(const Camera& cam,const std::vector<DrawSpan>& spans,unsigned variant,
+                               bool detailed,bool multi,int tier,int atmosphere){
+        if(!terrainProgram||!detailed||terrainMarked[variant].empty())
+            return drawSpans(spans,false,multi);
+        stone_facing::split(spans,terrainMarked[variant],terrainBase,terrainVisible);
+        if(terrainVisible.empty())return drawSpans(spans,false,multi);
+        // Reuse the bound static VBO and existing material texture units.
+        // Only fully eligible Grass/Earth ranges enter this shader.
+        gl.UseProgram(terrainProgram);
+        setActorView(terrainU,cam,tier,activeShadow,atmosphere,1.72f*screenH/screenW);
+        gl.Uniform1i(terrainPhoto,activePhoto);gl.Uniform1i(terrainMeadow,activeMeadow);
+        for(const auto span:terrainVisible)terrainVertices+=span.count;
+        terrainDraws=drawSpans(terrainVisible,false,multi);
+        gl.UseProgram(program);
+        drawsStatic=drawsStatic-spans.size()+terrainBase.size()+terrainVisible.size();
+        return terrainDraws+drawSpans(terrainBase,false,multi);
     }
     void releaseForestImpostors(){
         if(gl.DeleteBuffers)gl.DeleteBuffers(2,forestImpostorQuads);
@@ -911,7 +964,7 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        timer.release();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseForest();releaseStone();releaseBark();releaseStaticShadow();releasePackedCaster();
+        timer.release();releaseTerrain();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseForest();releaseStone();releaseBark();releaseStaticShadow();releasePackedCaster();
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(1,&volumeCloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
@@ -924,7 +977,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1091,6 +1144,7 @@ public:
         overlay.reserve(16000);
         if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("GL buffer initialization failed");
         initDense();initLeaves(leafMeshVertices,leafObjects,photoLeaves);
+        if(terrainSpecialization)initTerrain(high);
         std::cout<<"Depth renderer: "<<gl.GetString(GL_VERSION)<<" / "<<gl.GetString(GL_RENDERER)<<"\n";
         std::cout<<"Dense grass instancing: "<<(grassReady?gl.instancePath:"legacy geometry fallback")<<"\n";
     }
@@ -1117,6 +1171,7 @@ public:
         try{
             if(!completeRanges(ranges,filtered.size()))throw std::runtime_error("Invalid filtered scene ranges");
             rockPlacements=rocks;rockStaticRanges=ranges;rockSelection.reset(rocks.size());
+            if(terrainProgram)terrainMarked[2]=terrain_spans::mark(filtered);
             for(auto& v:rockUploaded)v.reserve(rocks.size());
             rockProgram=link(shaders::scannedRockVertex(),shaders::scannedRockFragment());
             gl.UseProgram(rockProgram);
@@ -1153,6 +1208,7 @@ public:
         try{
             if(!completeRanges(ranges,filtered.size()))throw std::runtime_error("Invalid fern-filtered ranges");
             fernPlacements=ferns;fernStaticRanges=ranges;fernSelection.reset(ferns.size());
+            if(terrainProgram)terrainMarked[3]=terrain_spans::mark(filtered);
             for(auto& v:fernUploaded)v.reserve(ferns.size());
             fernProgram=link(shaders::fernVertex(),shaders::leafFragment());
             gl.UseProgram(fernProgram);
@@ -1296,6 +1352,7 @@ public:
         gl.ActiveTexture(GL_TEXTURE0);gl.UseProgram(program);
     }
     void begin(int w,int h){
+        terrainVertices=terrainDraws=0;
         screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeSky=0;activeShadow=0;activePhoto=0;activeMeadow=0;activeStone=0;activeBark=0;stoneVertices=stoneDraws=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;forestInstances=forestTriangles=forestDraws=forestBytes=forestImpostors=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
@@ -1389,13 +1446,14 @@ public:
         bind(activeFern?fernStatic:activeRock?rockStatic:staticMeshes[i]);
         for(const auto& span:visible)submittedStatic+=span.count;
         activeStone=textured&&stoneReady?(detailed&&relief?2:1):0;
+        const unsigned variant=activeFern?3:activeRock?2:i;
+        const int materialTier=textured?(detailed&&relief?2:1):0;
         if(activeStone){
-            const unsigned variant=activeFern?3:activeRock?2:i;
             stone_facing::split(visible,stoneMarked[variant],stoneBase,stoneVisible);
             drawsStatic=stoneBase.size()+stoneVisible.size();
-            staticApiDraws=drawSpans(stoneBase,false,multi);
+            staticApiDraws=drawStaticBase(cam,stoneBase,variant,detailed,multi,materialTier,aerialMode);
             staticApiDraws+=drawStone(cam,stoneVisible,activeStone,multi,aerialMode);
-        }else staticApiDraws=drawSpans(visible,false,multi);
+        }else staticApiDraws=drawStaticBase(cam,visible,variant,detailed,multi,materialTier,aerialMode);
         // Fixed reference is available only for controlled benchmark runs.
         const int sceneHeight=(!fixedLod&&scaleApplied)?h:screenH;
         if(activeRock)drawRocks(cam,frustum,sceneHeight,culling,lod,relief,aerialMode);
@@ -1462,6 +1520,9 @@ public:
         }
     }
     bool splitMaterialShaders()const{return actorProgram!=0;}
+    bool terrainShaderAvailable()const{return terrainProgram!=0;}
+    std::size_t terrainShaderVertices()const{return terrainVertices;}
+    std::size_t terrainShaderDraws()const{return terrainDraws;}
     bool multiDrawArraysAvailable()const{return gl.MultiDrawArrays!=nullptr;}
     bool multiDrawElementsAvailable()const{return gl.MultiDrawElements!=nullptr;}
     std::size_t staticSubmissions()const{return staticApiDraws;}
@@ -2317,6 +2378,69 @@ public:
         std::cout<<"Human skin readback: affected="<<affected<<"; lower controls="<<controls
                  <<"; unexpected="<<unexpected<<"; white clipped="<<clipped<<"; shadowed="<<shadowed<<"; clean="<<clean<<"\n";
         return pass&&affected>4000&&shadowed>50&&clipped==0&&clean;
+    }
+    bool terrainSpecializationSmoke(){
+        if(!terrainProgram)return true;
+        begin(64,64);cacheValid=false;
+        if(!shadowTarget(512))return false;
+        const Vertex a{-1.2f,2,-1.2f,0,1,0,.7f,.7f,.7f,1},b{1.2f,2,-1.2f,0,1,0,.7f,.7f,.7f,1},
+            c{1.2f,2,1.2f,0,1,0,.7f,.7f,.7f,1},d{-1.2f,2,1.2f,0,1,0,.7f,.7f,.7f,1};
+        upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
+        beginShadow();bindPosition(stream,3,sizeof(Vertex));gl.DrawArrays(GL_TRIANGLES,0,6);endShadow();
+        if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        const ActorUniforms worldU{eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphereEnabled};
+        struct Camera{CullPoint eye{0,8,0},right{1,0,0},up{0,0,1},forward{0,-1,0};};
+        struct Case{int tier,photo,meadow;float height,x;CullPoint normal;};
+        const std::array<Case,10> cases{{
+            {0,0,0,8,0,{0,1,0}},{1,0,0,8,0,{0,1,0}},{2,0,0,8,0,{0,1,0}},
+            {1,1,1,8,4,{0,1,0}},{2,2,2,8,4,{0,1,0}},{2,2,2,25,0,{.16f,.95f,.18f}},
+            {2,2,2,42,0,{0,1,0}},{2,2,0,8,0,{0,1,0}},
+            {2,0,2,8,0,{.6f,.8f,0}},{2,2,2,8,0,{.8f,.6f,0}}
+        }};
+        unsigned maxDiff=0,changed=0,large=0,tests=0;
+        std::size_t compared=0;
+        using Image=std::array<unsigned char,64*64*4>;
+        for(const auto& t:cases)for(const auto surface:{Surface::Grass,Surface::Earth})for(int shadow:{0,2}){
+            const auto photo=photoReady?t.photo:0,meadow=meadowReady?t.meadow:0;
+            const Camera cam{{t.x,t.height,0}};
+            const auto v=[&](float x,float z){
+                const auto m=mapping(surface);
+                return Vertex{x,0,z,t.normal.x,t.normal.y,t.normal.z,.42f,.55f,.34f,1,
+                    x*m.repeats,z*m.repeats,float(surface),m.roughness};
+            };
+            const float half=t.height*.9f;
+            const auto a0=v(t.x-half,-half),b0=v(t.x+half,-half),c0=v(t.x+half,half),d0=v(t.x-half,half);
+            upload(stream,{a0,b0,c0,a0,c0,d0},GL_STREAM_DRAW);
+            gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
+            gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,meadow==2?meadowTextures[1]:reliefTextures[0]);
+            gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,meadow?meadowTextures[0]:cloudTexture);
+            gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
+            gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,photo?photoTextures[1]:0);
+            const auto read=[&](GLuint p,const ActorUniforms& u,GLint ph,GLint me){
+                gl.UseProgram(p);setActorView(u,cam,t.tier,shadow,2,1.72f);
+                gl.Uniform1i(ph,photo);gl.Uniform1i(me,meadow);
+                gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);gl.DrawArrays(GL_TRIANGLES,0,6);
+                Image img{};gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,img.data());return img;
+            };
+            const auto base=read(program,worldU,photoMode,meadowMode),special=read(terrainProgram,terrainU,terrainPhoto,terrainMeadow);
+            for(std::size_t k=0;k<base.size();k++){
+                const unsigned delta=unsigned(std::abs(int(base[k])-int(special[k])));
+                maxDiff=std::max(maxDiff,delta);changed+=delta!=0;large+=delta>1;
+            }
+            compared+=base.size();++tests;
+        }
+        gl.UseProgram(program);gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);
+        gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);
+        gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);
+        gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,cloudTexture);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);cacheValid=false;
+        const bool clean=check();
+        std::cout<<"Terrain specialized readback: "<<tests<<" cases, max/changed/>1="
+                 <<maxDiff<<"/"<<changed<<"/"<<large<<" of "<<compared<<" channels; clean="<<clean<<"\n";
+        return tests==40&&large==0&&clean;
     }
     bool materialSpecializationSmoke(){
         if(!actorProgram)return true; // intentional unified path

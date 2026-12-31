@@ -165,12 +165,13 @@ vec3 forgedReflection(vec3 base,vec3 n,vec3 v,vec3 l,float direct,
     return diffuse+edgeF*environment*occlusion+hot;
 }
 )GLSL";
-enum class MaterialPass {Unified,Environment,Actors};
+enum class MaterialPass {Unified,Environment,Actors,Terrain};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
 inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false){
-    const char* specialization=pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
+    const char* specialization=pass==MaterialPass::Terrain?"#define AINCRAD_ENVIRONMENT_ONLY 1\n#define AINCRAD_TERRAIN_ONLY 1\n":
+        pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
     return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
 uniform mediump int uDetail,uShadowQuality,uAtmosphere;
@@ -197,10 +198,15 @@ varying mediump vec3 vShadow;
 // Project the sampled height gradient onto the actual surface plane.
 // No derivative extension, extra vertex attributes or tangent seams required.
 vec3 reliefNormal(vec3 n,float material){
+#ifdef AINCRAD_TERRAIN_ONLY
+    vec4 encodedSlope=texture2D(uGroundRelief,vMaterial.xy);
+    vec2 slope=material<1.5?encodedSlope.rg:encodedSlope.ba;
+#else
     vec4 encodedSlope;
     if(material<2.5)encodedSlope=texture2D(uGroundRelief,vMaterial.xy);
     else encodedSlope=texture2D(uWallRelief,vMaterial.xy);
     vec2 slope=(material<1.5||(material>=2.5&&material<3.5))?encodedSlope.rg:encodedSlope.ba;
+#endif
     slope=(slope*255.0-128.0)/127.0;
     vec3 a=abs(n),gradient;
     if(a.y>=max(a.x,a.z))gradient=vec3(slope.x,0.0,slope.y);
@@ -210,7 +216,7 @@ vec3 reliefNormal(vec3 n,float material){
     return normalize(n-gradient);
 }
 #endif
-)GLSL"+aerialPerspective+(weather&&pass!=MaterialPass::Actors?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+(metal&&pass!=MaterialPass::Environment?std::string(forgedMicrofacet)+"#define AINCRAD_MICROFACET_METAL 1\n":"")+(metal&&forgeDetail&&pass!=MaterialPass::Environment?"#define AINCRAD_FORGE_DETAIL 1\n":"")+R"GLSL(void main(){
+)GLSL"+aerialPerspective+(weather&&pass!=MaterialPass::Actors&&pass!=MaterialPass::Terrain?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+(metal&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?std::string(forgedMicrofacet)+"#define AINCRAD_MICROFACET_METAL 1\n":"")+(metal&&forgeDetail&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_FORGE_DETAIL 1\n":"")+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-0.42,0.82,-0.27));
     vec3 viewDir=normalize(uEye-vPosition);
     float sun=max(dot(n,L),0.0);
@@ -236,14 +242,22 @@ vec3 reliefNormal(vec3 n,float material){
 #ifndef AINCRAD_ACTORS_ONLY
     // Only world-planar ground, masonry and bark use this path. Spherical
     // actor UVs and foliage need their own tangent/normal authoring later.
+#ifdef AINCRAD_TERRAIN_ONLY
+    // Selected only for validated whole Grass/Earth triangles. Compile
+    // away the unrelated wall/bark/rock/canopy material paths.
+    bool rich=uDetail>=2;
+    bool grassSurface=material<1.5;
+    bool photo=uPhotoGround>0&&!grassSurface&&n.y>.95;
+#else
     bool rich=uDetail>=2&&material>.5&&material<4.5;
-    bool relief=rich&&uDetail==2;
-    // The CC0 ground tile spans 3 metres. Use the actual ground coordinates
-    // rather than the procedural UV frequency of the legacy grayscale map.
     bool photo=uPhotoGround>0&&material>1.5&&material<2.5&&n.y>.95;
     bool grassSurface=material>.5&&material<1.5;
     bool rock=material>11.5&&material<12.5;
     bool cutStone=material>13.5&&material<14.5;
+#endif
+    bool relief=rich&&uDetail==2;
+    // The CC0 ground tile spans 3 metres. Use the actual ground coordinates
+    // rather than the procedural UV frequency of the legacy grayscale map.
     bool meadow=uPhotoMeadow>0&&grassSurface&&n.y>.15;
     vec2 meadowUv=vPosition.xz/2.1;
     float meadowWeight=1.0-smoothstep(14.0,36.0,max(vDepth,0.0));
@@ -326,7 +340,9 @@ vec3 reliefNormal(vec3 n,float material){
 #endif
         }
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
-    }else if(cutStone&&uDetail==2){
+    }
+#ifndef AINCRAD_TERRAIN_ONLY
+    else if(cutStone&&uDetail==2){
         // The original packed Earth slope is a seam-free granular field.
         // Use less amplitude for worked stone than for loose gravel.
         n=normalize(mix(n,reliefNormal(n,2.0),.52));
@@ -334,7 +350,9 @@ vec3 reliefNormal(vec3 n,float material){
     }else if(rock&&uDetail==2){
         n=reliefNormal(n,2.0);
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
-    }else if(relief&&!photo&&!meadow&&!(uPhotoMeadow==2&&grassSurface)){
+    }
+#endif
+    else if(relief&&!photo&&!meadow&&!(uPhotoMeadow==2&&grassSurface)){
         n=reliefNormal(n,material);
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
     }
@@ -373,13 +391,16 @@ vec3 reliefNormal(vec3 n,float material){
             occlusion=mix(occlusion,roadOcclusion,verge);
         }
 #endif
-    }else if(rock&&uDetail!=0){
+    }
+#ifndef AINCRAD_TERRAIN_ONLY
+    else if(rock&&uDetail!=0){
         vec4 noise=texture2D(uMaterials,vMaterial.xy);
         float grain=texture2D(uMaterials,vMaterial.xy*3.4).g;
         float lichen=smoothstep(.66,.84,noise.r)*smoothstep(.16,.75,n.y);
         surface*=clamp(.77+.30*noise.g+.27*grain,.72,1.12);
         surface=mix(surface,surface*vec3(.78,.98,.76),lichen*.45);
     }
+#endif
 #else
     if(false){}
 #endif
@@ -425,7 +446,7 @@ vec3 reliefNormal(vec3 n,float material){
         roughness=mix(.71,.88,1.0-crease);
     }
 #endif
-#ifndef AINCRAD_ACTORS_ONLY
+#if !defined(AINCRAD_ACTORS_ONLY) && !defined(AINCRAD_TERRAIN_ONLY)
     else if(cutStone&&uDetail!=0){
         // Individual dressed blocks already have real joints and bevels.
         // Granular packed noise adds color without another brick course.
@@ -454,7 +475,7 @@ vec3 reliefNormal(vec3 n,float material){
         occlusion=.95;
     }
 #endif
-#ifndef AINCRAD_ACTORS_ONLY
+#if !defined(AINCRAD_ACTORS_ONLY) && !defined(AINCRAD_TERRAIN_ONLY)
     else if(uPhotoMeadow>0&&material>10.5&&material<11.5){
         // Match the original geometry blades to the earthy mossy base.
         surface*=vec3(.83,.87,.80);
@@ -471,6 +492,18 @@ vec3 reliefNormal(vec3 n,float material){
             clamp(vColor.rgb/vec3(93.0,70.0,46.0)*255.0,vec3(.78),vec3(1.2));
     }
 #endif
+#ifdef AINCRAD_TERRAIN_ONLY
+    else if(uDetail!=0){
+        vec4 tiles=texture2D(uMaterials,vMaterial.xy);
+        float value=grassSurface?tiles.r:tiles.g;
+        float strength=grassSurface?1.50:1.30;
+        surface*=clamp(1.0+(value-.68)*strength,.45,1.30);
+        if(rich){
+            if(grassSurface)surface=mix(surface,surface*vec3(1.07,1.0,.91),smoothstep(.66,.85,value));
+            else surface*=mix(vec3(.94,.96,.99),vec3(1.035,1.01,.96),smoothstep(.56,.85,value));
+        }
+    }
+#else
     else if(uDetail!=0&&material>0.5&&material<9.5){
         vec4 tiles=texture2D(uMaterials,vMaterial.xy);
         float value=tiles.r;float strength=1.15;
@@ -495,6 +528,7 @@ vec3 reliefNormal(vec3 n,float material){
         }
         #endif
     }
+#endif
 #ifdef AINCRAD_PHOTO_BARK
     if(barkWeight>0.0&&barkWeight<1.0){
         vec3 photoColor=texture2D(uPhotoDiffuse,barkUv).rgb*
@@ -521,7 +555,11 @@ vec3 reliefNormal(vec3 n,float material){
     }
 #endif
     vec3 lit=base*(ambient*occlusion+direct*vec3(0.94,0.85,0.64));
+#ifdef AINCRAD_TERRAIN_ONLY
+    float spec=max(dot(n,normalize(L+viewDir)),0.0);
+#else
     float spec=(material>10.5&&material<11.5)?0.0:max(dot(n,normalize(L+viewDir)),0.0);
+#endif
     spec*=spec;spec*=spec;
     float wide=spec;spec*=spec;spec*=spec;
     spec=mix(spec,wide,roughness)*direct*mix(.23,.025,roughness);
