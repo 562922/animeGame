@@ -2801,3 +2801,89 @@ no-vegetation-LOD captures match the previous main under the same
 flags (`66120874e5e60777c73c21d2639f87a441cfcfecfce375861c5c9bd94605a914`
 and `24fb4223e0630311cbc244ffc8bd1129b04d494f181d98b872b8ad5b3e2a6d23`).
 All actual entry-point smokes passed.
+
+### Layered live conifer meshes
+
+The High-detail scenic conifers no longer need to be stacks of solid
+triangular pyramids. The new original conifer geometry has tapered
+opaque branch sprays arranged in irregular overlapping whorls,
+a narrower dense interior, bark trunk and top leader. High scene
+medium trees use a compact 238-face mesh (five whorls); the actual
+near forest tier uses 426 faces (six whorls) instead of 138.
+The five original shared template buffers other than high conifer
+are unchanged. An additional medium conifer buffer is used only for
+the High scene; ordinary low/medium presets retain the original
+102-face medium mesh. Both refined models use the exact original
+union of local bounds and ground anchor, so no placement, culling,
+collision, existing near/medium thresholds or shadow caster changes.
+The reference medium mesh remains the source for atlas extents;
+both legacy and natural impostor atlases match their prior bytes
+exactly. Runtime draws, instance layout, lighting shaders, texture
+units and material textures are unchanged. Additional static
+vertex storage is 56,808 bytes (the 238-face template and the
+288 extra high faces at 36 bytes/vertex).
+
+The `--layered-conifers` option requests the refined models,
+and `--legacy-conifers` restores the original templates.
+The shared eight-face spray helper is also used unchanged by the
+much denser bake-only conifer source, rather than copying its
+normal/UV generation.
+
+The strict UBSan forest test validates deterministic new mid and
+high mesh bytes, exact bounds, finite unit normals, nondegenerate
+triangles, preserved root/crown extent, all five untouched
+templates, exact 160 original placements, both unchanged atlases,
+and the existing wide-band/culling/mip tests. The new high conifer
+has 14 wood and 412 foliage faces. An enlarged source-render QA
+of eight view directions shows individual uneven branch tips and
+gaps rather than straight pyramid skirts. The actual High scene
+crop on the right horizon confirms the compact live mid mesh
+also renders those uneven tips and branch lobes. The ordinary
+High field frame changes 2,808 pixels above five RGB values
+(mean .11372/255), and retains 43 woodland instances, five draws
+and 24 impostors. The per-frame forest geometry changes from
+2,552 to 3,096 triangles (+544, four refined medium conifers);
+this is still below the 4,192 triangle workload before the
+wider natural atlas band. The actual high/medium/ultra diagnostic
+continues to pass the repeated/cache/rotation checks. The
+wide-band actual mid/card diagnostic with the new medium mesh
+has 2,174/2,564 covered pixels and 2,528 changed pixels,
+with unchanged hysteresis and repeated upload checks.
+
+The actual layered High frame agrees byte-for-byte across GLES3,
+forced GLES2 and the no-culling reference
+(`872db2001f3e25c13392e975c4ab4821569ed3753d54aa7f3d1b20b9534c9a6d`).
+The legacy conifer frame is identical to preceding main
+(`edcf07f174269fa9d131bd1b70086f44c827e0a2626ff019dc1d9671bcd87513`).
+The ordinary orbit endpoint, 85→70 touch smoke and SDL touch
+frames also match the prior captures exactly (no refined conifer
+visible in that orbit endpoint). The actual isolated High conifer
+diagnostic green coverage changes from 1,011 to 787 pixels
+with the narrower irregular silhouette, while medium/lower
+and ultra reference paths pass. Strict native build, UBSan
+forest test, eight Node unit tests and isolated legacy smoke pass.
+
+Mesa/llvmpipe offscreen High 960×600, 60 warm-up / 240 measured
+frames uncapped/no VSync, original/layered/layered/original:
+
+| Conifer meshes | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Original 1 | 158.574 | 150.639 |
+| Layered 1 | 171.332 | 163.716 |
+| Layered 2 | 156.402 | 149.143 |
+| Original 2 | 147.181 | 139.783 |
+
+All four runs yielded 239 GPU queries, identical route endpoint
+x=2.318, z=2.613, yaw=1.467, defeated=1, 240 static shadow copies
+with no static rebakes/full redraws, and the same peak 57 forest
+instances, five draws, 37 impostors and 42,408 uploaded instance
+bytes over 240 measured frames. Peak forest triangles change
+from 3,024 to 3,840, with stable submitted-count digests
+4541105663901163638 and 10229813651130466446. The measured average
+loop and GPU times rise about 7.2% and 7.7% on this variable
+software-only host. The more natural silhouette is useful, but
+keep it opt-in via `--layered-conifers` while a compact
+branch-volume variant or physical-device tests are evaluated.
+The original live models remain the default, and the refined
+High foliage is available without changing atlas/LOD settings.
+No physical-device FPS or AAA quality claim is made.

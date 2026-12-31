@@ -46,27 +46,7 @@ struct Sample {float depth{-1e20f};std::array<float,3> rgb{},normal{};bool hit{}
 // meshes, instance stream, collision or shadow pass. The small tapered
 // conifer sprays give irregular branch openings and tips rather than
 // treating each whorl as a solid pyramid.
-inline void needleSpray(std::vector<flora::Face>& out,flora::Point root,flora::Point tip,
-                        float width,float thickness,flora::Rgb color,std::uint32_t seed){
-    using namespace flora;
-    const auto axis=unit(tip-root),side=unit(cross(axis,Point{0,1,0})),up=unit(cross(side,axis));
-    const auto center=root+(tip-root)*.43f;
-    const std::array<Point,4> ring{center+side*width,center+up*thickness,center-side*width,center-up*thickness};
-    const auto face=[&](Point a,Point b,Point c,Point outward,float tone,unsigned i){
-        if(dot(cross(c-a,b-a),outward)<0)std::swap(b,c);
-        const auto n=unit(cross(c-a,b-a));
-        const auto uv=[&](Point p){const auto delta=p-root;return std::array<float,2>{dot(delta,axis)*1.7f,dot(delta,side)*3.f};};
-        out.push_back({{a,b,c},tint(color,tone*(.93f+.15f*random(seed+i))),Surface::Canopy,false,true,
-            {n,n,n},{uv(a),uv(b),uv(c)}});
-    };
-    for(unsigned i=0;i<4;i++){
-        const unsigned j=(i+1)%4;
-        const auto outward=(ring[i]+ring[j])*.5f-center;
-        const float tone=outward.y>=0?1.07f:.82f;
-        face(root,ring[i],ring[j],outward,tone,i);
-        face(tip,ring[j],ring[i],outward,tone,i+4);
-    }
-}
+using distant_forest::needleSpray;
 inline std::vector<flora::Face> bakeConifer(std::uint32_t seed){
     using namespace flora;
     std::vector<Face> faces;faces.reserve(6500);

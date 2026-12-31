@@ -8,7 +8,8 @@ namespace aincrad_render::distant_forest {
 // All instances are scenery beyond the playable area and noncasting.
 inline constexpr std::size_t maxPlacements=160;
 inline constexpr unsigned templateCount=6;
-inline constexpr std::array<std::size_t,templateCount> faceBudget{84,150,210,60,110,150};
+inline constexpr std::size_t layeredConiferBudget=430,layeredMidConiferBudget=240;
+inline constexpr std::array<std::size_t,templateCount> faceBudget{84,150,210,60,110,layeredConiferBudget};
 struct Vertex {float x,y,z,nx,ny,nz,u,v;std::uint8_t r,g,b,kind;};
 static_assert(sizeof(Vertex)==36,"Packed forest template vertex");
 using flora::Point;using flora::Rgb;using flora::Face;
@@ -93,7 +94,89 @@ inline std::vector<Face> conifer(std::uint32_t seed,unsigned tier){
     }
     return faces;
 }
-inline Templates makeTemplates(){
+// Tapered closed foliage spray shared by the high conifer mesh and the
+// much denser bake-only source. The asymmetric diamond cross section
+// makes each branch an opaque 3D volume rather than a flat card.
+inline void needleSpray(std::vector<flora::Face>& out,flora::Point root,flora::Point tip,
+                        float width,float thickness,flora::Rgb color,std::uint32_t seed){
+    using namespace flora;
+    const auto axis=unit(tip-root),side=unit(cross(axis,Point{0,1,0})),up=unit(cross(side,axis));
+    const auto center=root+(tip-root)*.43f;
+    const std::array<Point,4> ring{center+side*width,center+up*thickness,center-side*width,center-up*thickness};
+    const auto face=[&](Point a,Point b,Point c,Point outward,float tone,unsigned i){
+        if(dot(cross(c-a,b-a),outward)<0)std::swap(b,c);
+        const auto n=unit(cross(c-a,b-a));
+        const auto uv=[&](Point p){const auto delta=p-root;return std::array<float,2>{dot(delta,axis)*1.7f,dot(delta,side)*3.f};};
+        out.push_back({{a,b,c},tint(color,tone*(.93f+.15f*random(seed+i))),Surface::Canopy,false,true,
+            {n,n,n},{uv(a),uv(b),uv(c)}});
+    };
+    for(unsigned i=0;i<4;i++){
+        const unsigned j=(i+1)%4;
+        const auto outward=(ring[i]+ring[j])*.5f-center;
+        const float tone=outward.y>=0?1.07f:.82f;
+        face(root,ring[i],ring[j],outward,tone,i);
+        face(tip,ring[j],ring[i],outward,tone,i+4);
+    }
+}
+// Only the High-detail live conifer tiers use these radial branches.
+// Five or six overlapping central whorls maintain a dense inner crown,
+// and the separate tapered boughs leave natural gaps at the silhouette.
+inline std::vector<Face> layeredConifer(std::uint32_t seed,bool near=true){
+    std::vector<Face> faces;faces.reserve(near?layeredConiferBudget:layeredMidConiferBudget);
+    const float h=.94f+.12f*random(seed+1),w=.87f+.20f*random(seed+2);
+    const Rgb bark{84,64,43},green=tint({48,88,50},.94f+.14f*random(seed+5));
+    flora::smoothTube(faces,{0,0,0},{.07f,5.42f*h,.04f},.21f,.018f,near?7:5,bark,seed+11);
+    constexpr std::array<unsigned,6> branches{8,8,7,7,6,5},midBranches{5,5,4,4,3,0};
+    for(unsigned tier=0;tier<(near?6u:5u);tier++){
+        const float y=(1.14f+(near?.68f:.84f)*tier)*h,radius=(1.72f-(near?.235f:.294f)*tier)*w;
+        const float spin=2*pi*random(seed+tier*137u+81);
+        const auto count=near?branches[tier]:midBranches[tier];
+        const Point center{.017f*tier,y,.010f*tier};
+        // A narrower core than the old cone, with real bough volume
+        // filling its perimeter. Preserve dark interior foliage.
+        coniferTier(faces,center+Point{0,.04f*h,0},radius*(near?.48f:.54f),(near?.98f:1.15f)*h,
+            tint(green,.79f+.035f*tier),seed+tier*173u+29,0);
+        for(unsigned i=0;i<count;i++){
+            const auto k=seed+tier*941u+i*113u+71;
+            const float a=spin+2*pi*float(i)/count+.24f*(random(k)-.5f);
+            const Point dir{std::cos(a),0,std::sin(a)};
+            const float reach=radius*(.87f+.22f*random(k+1));
+            const Point root=center+Point{0,.29f*(random(k+2)-.5f),0};
+            const Point tip=root+dir*reach+Point{0,.23f-.20f*reach+.31f*(random(k+5)-.5f),0};
+            const Rgb color=tint(green,(.94f+.027f*tier)*(.86f+.24f*random(k+4)));
+            needleSpray(faces,root+dir*.035f,tip,reach*((near?.25f:.31f)+.045f*random(k+8)),
+                reach*((near?.21f:.25f)+.045f*random(k+9)),color,k+20);
+        }
+    }
+    coniferTier(faces,{.07f,4.91f*h,.04f},.39f*w,.83f*h,tint(green,1.13f),seed+9471,near?1:0);
+    return faces;
+}
+inline std::vector<Vertex> fitLayeredConifer(const Bounds& reference,bool near=true){
+    const auto faces=layeredConifer(7139,near);
+    Bounds source;
+    for(const auto& face:faces)for(const auto p:face.points)source.include({p.x,p.y,p.z});
+    // Fit each horizontal axis around the old ground anchor, while
+    // matching the prior crown height and remaining inside the exact
+    // enclosing bounds used by culling and all lower LODs.
+    const float sx=std::min(reference.hi.x/source.hi.x,reference.lo.x/source.lo.x);
+    const float sz=std::min(reference.hi.z/source.hi.z,reference.lo.z/source.lo.z);
+    const float sy=reference.hi.y/source.hi.y;
+    std::vector<Vertex> mesh;mesh.reserve(faces.size()*3);
+    for(const auto& face:faces){
+        const auto normal=unit(cross(face.points[2]-face.points[0],face.points[1]-face.points[0]));
+        const auto m=mapping(face.surface);
+        for(unsigned k=0;k<3;k++){
+            const auto p=face.points[k],n=face.smooth?face.normals[k]:normal;
+            const auto corrected=unit({n.x/sx,n.y/sy,n.z/sz});
+            mesh.push_back({std::clamp(p.x*sx,reference.lo.x,reference.hi.x),
+                std::clamp(p.y*sy,reference.lo.y,reference.hi.y),std::clamp(p.z*sz,reference.lo.z,reference.hi.z),
+                corrected.x,corrected.y,corrected.z,face.uv[k][0]*m.repeats,face.uv[k][1]*m.repeats,
+                face.color[0],face.color[1],face.color[2],std::uint8_t(face.surface==Surface::Bark?0:255)});
+        }
+    }
+    return mesh;
+}
+inline Templates makeTemplates(bool layered=false){
     Templates t;
     for(unsigned i=0;i<t.meshes.size();i++){
         const unsigned tier=i%3;
@@ -111,6 +194,9 @@ inline Templates makeTemplates(){
             }
         }
     }
+    // Keep the original union of all tiers, even with the high mesh
+    // replaced. Placement, projected extent and atlas charts stay exact.
+    if(layered)t.meshes[5]=fitLayeredConifer(t.bounds[1]);
     return t;
 }
 inline bool validTemplates(const Templates& t){

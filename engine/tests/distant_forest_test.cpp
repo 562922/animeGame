@@ -12,8 +12,52 @@ int main(){
         assert(t.meshes[i].size()==counts[i]*3&&t.meshes[i].size()==t2.meshes[i].size());
         assert(std::memcmp(t.meshes[i].data(),t2.meshes[i].data(),t.meshes[i].size()*sizeof(distant_forest::Vertex))==0);
     }
+    const auto rich=makeTemplates(true),richAgain=makeTemplates(true);
+    assert(validTemplates(rich)&&validTemplates(richAgain));
+    assert(rich.meshes[5].size()==426*3&&rich.meshes[5].size()/3<=layeredConiferBudget);
+    for(unsigned i=0;i<templateCount;i++){
+        const auto& mesh=rich.meshes[i];
+        assert(mesh.size()==richAgain.meshes[i].size());
+        assert(std::memcmp(mesh.data(),richAgain.meshes[i].data(),mesh.size()*sizeof(distant_forest::Vertex))==0);
+        if(i!=5)assert(mesh.size()==t.meshes[i].size()&&
+            std::memcmp(mesh.data(),t.meshes[i].data(),mesh.size()*sizeof(distant_forest::Vertex))==0);
+        const auto& b=rich.bounds[i/3];const auto& old=t.bounds[i/3];
+        assert(b.lo.x==old.lo.x&&b.lo.y==old.lo.y&&b.lo.z==old.lo.z&&b.hi.x==old.hi.x&&b.hi.y==old.hi.y&&b.hi.z==old.hi.z);
+        for(const auto& q:mesh)assert(q.x>=b.lo.x&&q.x<=b.hi.x&&q.y>=b.lo.y&&q.y<=b.hi.y&&q.z>=b.lo.z&&q.z<=b.hi.z);
+    }
+    const auto mid=fitLayeredConifer(t.bounds[1],false),midAgain=fitLayeredConifer(t.bounds[1],false);
+    assert(mid.size()==238*3&&mid.size()/3<=layeredMidConiferBudget&&mid.size()==midAgain.size());
+    assert(std::memcmp(mid.data(),midAgain.data(),mid.size()*sizeof(distant_forest::Vertex))==0);
+    const auto b=t.bounds[1];
+    for(const auto& q:mid){
+        const float normal=q.nx*q.nx+q.ny*q.ny+q.nz*q.nz;
+        assert(q.x>=b.lo.x&&q.x<=b.hi.x&&q.y>=b.lo.y&&q.y<=b.hi.y&&q.z>=b.lo.z&&q.z<=b.hi.z);
+        assert(std::isfinite(normal)&&std::abs(normal-1.f)<.002f&&std::isfinite(q.u)&&std::isfinite(q.v));
+    }
+    for(std::size_t i=0;i<mid.size();i+=3){
+        const auto a=mid[i],b=mid[i+1],c=mid[i+2];
+        const auto n=flora::cross({b.x-a.x,b.y-a.y,b.z-a.z},{c.x-a.x,c.y-a.y,c.z-a.z});
+        assert(flora::dot(n,n)>1e-12f);
+    }
+    std::cout<<"Layered High-detail medium conifer: "<<mid.size()/3<<" faces, finite normals, exact original envelope and deterministic source PASS\n";
+    unsigned bark=0,crown=0;float root=9.f,top=0;
+    for(std::size_t i=0;i<rich.meshes[5].size();i+=3){
+        const auto& v=rich.meshes[5][i];(v.kind?crown:bark)++;
+        for(std::size_t k=i;k<i+3;k++){
+            const auto& q=rich.meshes[5][k];root=std::min(root,q.y);top=std::max(top,q.y);
+        }
+    }
+    assert(bark==14&&crown==412&&root<.01f&&std::abs(top-t.bounds[1].hi.y)<1e-5f);
+    std::cout<<"Layered high conifer: "<<bark<<" bark + "<<crown<<" foliage faces, original exact envelope and five other meshes unchanged PASS\n";
     const auto p=placements(t),repeat=placements(t);
     assert(p.size()==160&&repeat.size()==p.size());
+    const auto richPlacements=placements(rich);assert(richPlacements.size()==p.size());
+    for(std::size_t i=0;i<p.size();i++){
+        const auto& a=p[i];const auto& b=richPlacements[i];
+        assert(a.variant==b.variant&&std::memcmp(&a.instance,&b.instance,sizeof(Instance))==0);
+        assert(a.bounds.lo.x==b.bounds.lo.x&&a.bounds.lo.y==b.bounds.lo.y&&a.bounds.lo.z==b.bounds.lo.z&&
+            a.bounds.hi.x==b.bounds.hi.x&&a.bounds.hi.y==b.bounds.hi.y&&a.bounds.hi.z==b.bounds.hi.z);
+    }
     unsigned variants[2]{};
     for(std::size_t i=0;i<p.size();i++){
         const auto& a=p[i];const auto& b=repeat[i];
@@ -122,6 +166,9 @@ int main(){
     }
     const auto natural=forest_impostor::makeAtlas(t,true),naturalAgain=forest_impostor::makeAtlas(t,true);
     assert(forest_impostor::validAtlas(natural)&&natural.rgba==naturalAgain.rgba);
+    const auto richOldAtlas=forest_impostor::makeAtlas(rich),richNewAtlas=forest_impostor::makeAtlas(rich,true);
+    assert(atlas.rgba==richOldAtlas.rgba&&natural.rgba==richNewAtlas.rgba);
+    std::cout<<"Both impostor atlases byte-identical after high conifer refinement PASS\n";
     unsigned silhouetteChanges=0,coniferPartial=0,originalConiferPartial=0;
     for(unsigned v=0;v<2;v++){
         const auto e=natural.extent[v],old=atlas.extent[v];
