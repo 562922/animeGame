@@ -3055,3 +3055,69 @@ host's results, not a speedup or physical-device FPS claim. Enable the
 bounded High branch because it retains existing geometry and resources,
 improves the visible authored alloy response and has no consistent
 measured frame regression.
+
+### High crafted alloy: mip-filtered directional micro-normal grain
+
+The High forged-alloy reflection path can now use a bounded stochastic
+micro-normal approximation, reusing two channels of the same directional
+grain lookup already used for surface color and roughness. The measured
+normalized red/alpha tile means (.7912/.7003) center the perturbation
+as the mip chain converges. No new texture, sample, geometry, vertex
+attribute, draw, shadow pass or extension is needed. This is not a
+reconstruction of a physical height field: it approximates the fine
+directional light variation of worked metal. Vertical/circumferential
+axes are perpendicular to the geometric normal and rotate with actor
+yaw; they smoothly lose amplitude at the poles rather than introducing
+a tangent discontinuity. A 7–16 m distance fade limits distant detail.
+The geometric normal remains the shadow receiver; redistribution of
+direct light is restricted by the original geometric sun gate. Environment
+shaders exclude the new branch. Medium/Low, ordinary Steel, skin, leather,
+cloth and fur are unchanged. `--legacy-forge-detail` retains the preceding
+High forged lighting exactly; `--legacy-metal-light` still disables both
+High alloy modifications.
+
+The actual GLSL A/B compares two crafted metal tints at three nonpolar
+incidences. 12,332 central pixels differ by more than three channel levels;
+30 controls (lower tiers, unrelated surfaces, both polar normals and fully
+faded depth) have zero unexpected differences above one level. No fully
+white-clipped central pixels; incidence-sensitive count 17,192. The
+existing microfacet test still passes with 31,104 affected pixels and
+27 controls. Split/unified specialization compares exactly across
+5,308,416 channels. GLES3, forced GLES2 and unified actual High screenshots
+share SHA-256
+`1b1b2b3fbfa496ea8ee9313ef91586ff41c553bd16b690dda568f57823339733`.
+Explicit legacy-detail reproduces the prior main capture
+`543858ce13fd7b4083912a8eda868039938c7f90cbd164c3d618034ab3c4ec79`;
+legacy-metal-light still reproduces its older capture
+`b4ccfe1200bb70132599bbf3defcd1ada5d6b3c5ba31b8f0a5f827dcf9f7da9d`.
+The straight/orbit images change respectively 30/96 pixels above five
+channel levels (mean .001720/.003850 of 255). A temporary close-player
+camera using the actual world/actor pipeline changes 2,099 pixels above
+five levels (mean .050944 of 255). The breastplate, arm and skirt plates
+now show fine directional glints and brushed grain rather than broad
+smooth patches, while warm fittings remain distinct. This is still
+stylized original development art, not AAA-equivalent fidelity.
+The camera edit was QA-only and is not shipped.
+Strict C++17 native build, UBSan material/periodicity test, eight isolated
+JavaScript regression tests, isolated legacy smoke, actual GPU
+GLES3/GLES2/unified/straight/orbit/85→70 touch, and SDL software touch
+pass. All playable bounds, input, and simulation remain unchanged.
+
+Mesa/llvmpipe offscreen High, 960×600, 30 warm-up / 120 measured frames,
+uncapped/no VSync, legacy/detail/detail/legacy:
+
+| Alloy micro-normal | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Legacy 1 | 309.078 | 298.033 |
+| Detail 1 | 286.208 | 274.855 |
+| Detail 2 | 305.365 | 290.696 |
+| Legacy 2 | 290.021 | 277.388 |
+
+All four runs have 119 GPU samples, the same submission digest
+17361882572901724176 and route end x=0.000, z=4.300, yaw=.733, defeated=1.
+The means differ by approximately -1.3% loop/-1.7% GPU, within the
+software host's variability, not a proven speedup. Keep the new branch
+enabled on High by default because its visible near-player quality
+improves without new resources or a consistent measured regression.
+The 85→70 touch and software touch captures are byte-identical to the
+preceding main. These are not physical device measurements.

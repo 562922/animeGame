@@ -169,7 +169,7 @@ enum class MaterialPass {Unified,Environment,Actors};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false){
     const char* specialization=pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
     return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
@@ -210,7 +210,7 @@ vec3 reliefNormal(vec3 n,float material){
     return normalize(n-gradient);
 }
 #endif
-)GLSL"+aerialPerspective+(weather&&pass!=MaterialPass::Actors?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+(metal&&pass!=MaterialPass::Environment?std::string(forgedMicrofacet)+"#define AINCRAD_MICROFACET_METAL 1\n":"")+R"GLSL(void main(){
+)GLSL"+aerialPerspective+(weather&&pass!=MaterialPass::Actors?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+(metal&&pass!=MaterialPass::Environment?std::string(forgedMicrofacet)+"#define AINCRAD_MICROFACET_METAL 1\n":"")+(metal&&forgeDetail&&pass!=MaterialPass::Environment?"#define AINCRAD_FORGE_DETAIL 1\n":"")+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-0.42,0.82,-0.27));
     vec3 viewDir=normalize(uEye-vPosition);
     float sun=max(dot(n,L),0.0);
@@ -222,6 +222,10 @@ vec3 reliefNormal(vec3 n,float material){
     bool woven=material>14.5&&material<15.5;
     bool forged=material>15.5&&material<16.5;
     bool tanned=material>16.5&&material<17.5;
+#ifdef AINCRAD_FORGE_DETAIL
+    vec3 alloyNormal=n;
+    float alloyDirect=direct;
+#endif
 #endif
 #ifndef AINCRAD_ACTORS_ONLY
     // Only world-planar ground, masonry and bark use this path. Spherical
@@ -390,6 +394,24 @@ vec3 reliefNormal(vec3 n,float material){
         surface*=mix(vec3(.84,.86,.87),vec3(1.10,1.09,1.06),patina);
         surface*=.95+.08*grain.a;
         roughness=mix(.32,.51,1.0-patina);
+#ifdef AINCRAD_FORGE_DETAIL
+        if(uDetail==2&&vDepth<16.0&&abs(n.y)<.9999){
+            // Bounded stochastic micro-normal approximation, not a height
+            // reconstruction. Reuse independent directional grain channels;
+            // their measured tile means center the signed offsets as mipmaps
+            // converge. Vertical/circumferential axes rotate with actor yaw.
+            // Keep both axes unnormalized to fade smoothly at the poles,
+            // without a tangent seam or unstable division near vertical n.
+            vec2 slope=clamp((grain.ra-vec2(.7912,.7003))*vec2(1.65,1.05),vec2(-.18),vec2(.18));
+            vec3 tangent=cross(vec3(0.0,1.0,0.0),n);
+            vec3 bitangent=cross(n,tangent);
+            float fade=1.0-smoothstep(7.0,16.0,max(vDepth,0.0));
+            alloyNormal=normalize(n+fade*(tangent*slope.x+bitangent*slope.y));
+            // The shadow lookup and geometric sun gate stay unchanged.
+            // Relief can redistribute the direct lobe only on lit faces.
+            alloyDirect=mix(direct,max(dot(alloyNormal,L),0.0)*visibility,smoothstep(0.0,.14,sun));
+        }
+#endif
     }else if(tanned&&uDetail!=0){
         vec4 grain=texture2D(uMaterials,vMaterial.xy*vec2(1.5,1.0));
         float crease=smoothstep(.44,.85,.64*grain.g+.36*grain.a);
@@ -483,7 +505,11 @@ vec3 reliefNormal(vec3 n,float material){
 #if defined(AINCRAD_MICROFACET_METAL) && !defined(AINCRAD_ENVIRONMENT_ONLY)
     // Preserve every other material and lower-preset lighting exactly.
     if(forged&&uDetail==2){
+#ifdef AINCRAD_FORGE_DETAIL
+        vec3 reflected=forgedReflection(base,alloyNormal,viewDir,L,alloyDirect,ambient,occlusion,roughness);
+#else
         vec3 reflected=forgedReflection(base,n,viewDir,L,direct,ambient,occlusion,roughness);
+#endif
         gl_FragColor=vec4(applyAerial(sqrt(max(reflected,vec3(0.0))),vDepth,uAtmosphere),1.0);
         return;
     }
