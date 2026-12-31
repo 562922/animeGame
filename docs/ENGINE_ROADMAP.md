@@ -1912,3 +1912,57 @@ opaque tree peak 18,618 vertices and leaf peak 7,236 vertices; the
 change has no extra geometry or measured performance regression in
 this comparison. Software-host variability prevents a hardware or
 throughput claim; physical mobile/desktop profiling is still needed.
+
+### Shared clear-near-field aerial perspective
+
+High detail uses one shared aerial-perspective function across the
+ordinary/specialized world (including actors and photo bark), photo
+stone, dense grass, leaf/fern cutouts, distant forest meshes/impostors,
+and scanned rocks. The new optical-depth curve has a clear first
+three meters, a restrained near-field extinction coefficient and a
+second gradual far-field term beyond 25m. Mix the approximate
+gamma-squared surface and unchanged sky-horizon color in linear
+light before returning display color. This maintains foreground
+contrast and muted warm/cool material separation while retaining
+far haze. It is a bounded artistic depth cue, not a calibrated
+atmospheric simulation; the existing sky projection, cloud sampling
+and sun direction are unchanged. No new texture, varying, draw,
+geometry or per-pixel noise loop.
+
+High detail activates it by default. `--legacy-aerial` retains the
+previous atmosphere mode, and `--no-atmosphere` still selects the old
+baseline fog/sky. Medium and Low use the previous response, and the
+SDL fallback is unchanged. The common function can change final
+floating-point rounding by one 8-bit channel value in the previous
+modes; it does not materially alter them.
+
+Strict CPU tests check the near clear range, bounded channel values,
+monotonic convergence to sky horizon, and reduced near dark-surface
+haze. A real shared shader readback tests 81 color/depth/mode
+combinations on both GLES3 and forced GLES2 (maximum channel error
+one against CPU reference); unified and split material shaders
+compare 5,308,416 color/alpha channels with zero difference including
+all three modes. New High core/EXT main smoke captures are exactly
+equal; SDL fallback exactly equals preceding build and old High
+reference and lower-tier touch capture differ at most one channel
+value. New High main versus legacy mean channel difference 5.3975/255
+(445,140 pixels with a channel difference >5); orbit 5.0297/255
+(425,720 pixels >5). Foreground grass, stone, road and character
+contrast improve together, rather than applying different fog
+colors to different materials.
+
+960×600 High, uncapped and no VSync, Mesa software GLES3, 60
+warm-up and 240 measured frames, legacy/new/new/legacy:
+
+| Run | Mean loop (ms) | Mean GPU elapsed query (ms) |
+| --- | ---: | ---: |
+| Legacy 1 | 285.186 | 273.905 |
+| Clear near 1 | 298.384 | 286.311 |
+| Clear near 2 | 332.301 | 320.044 |
+| Legacy 2 | 329.625 | 315.909 |
+
+All runs had identical submitted-count digest 10174699211597706291,
+same route endpoint and 239/240 GPU samples. Means differ by about
++2.6% loop and +2.8% GPU on a drifting software host. This is
+comparable, not a demonstrated throughput improvement; real GPU
+timings and physical device qualification remain necessary.

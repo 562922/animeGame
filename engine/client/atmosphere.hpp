@@ -2,6 +2,24 @@
 #include "material.hpp"
 
 namespace aincrad_render {
+// CPU reference for the shader's bounded aerial response; not a
+// physically fitted scattering or weather simulation.
+inline std::array<float,3> aerialColor(const std::array<float,3>& rgb,float depth,int tier) noexcept{
+    const float z=std::max(depth,0.f);
+    float haze=std::clamp(z*.012f,0.f,.85f);
+    std::array<float,3> horizon{.64f,.76f,.81f},out{};
+    if(tier!=0){haze=1.f-std::exp(-z*.015f);horizon={.65f,.765f,.82f};}
+    if(tier==2){
+        const float optical=.0065f*std::max(z-3.f,0.f)+.006f*std::max(z-25.f,0.f);
+        if(optical<=0.f)return rgb;
+        haze=1.f-std::exp(-optical);
+    }
+    for(unsigned i=0;i<3;i++){
+        if(tier==2)out[i]=std::sqrt(rgb[i]*rgb[i]*(1.f-haze)+horizon[i]*horizon[i]*haze);
+        else out[i]=rgb[i]*(1.f-haze)+horizon[i]*haze;
+    }
+    return out;
+}
 // Original repeatable weather field, not a photographed skybox. R contains
 // broad cumulus density, G the smaller-scale shape breakup, B a separate
 // high cirrus field. Baked once for bounded fragment costs.

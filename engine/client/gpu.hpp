@@ -198,7 +198,7 @@ class Gpu {
             loc("uDetail"),loc("uShadowQuality"),loc("uShadowTexel"),loc("uAtmosphere")};
     }
     template<class Camera>
-    void setActorView(const ActorUniforms& u,const Camera& cam,int tier,int shadow,bool atmosphere,float aspect){
+    void setActorView(const ActorUniforms& u,const Camera& cam,int tier,int shadow,int atmosphere,float aspect){
         gl.Uniform3f(u.eye,cam.eye.x,cam.eye.y,cam.eye.z);
         gl.Uniform3f(u.right,cam.right.x,cam.right.y,cam.right.z);
         gl.Uniform3f(u.up,cam.up.x,cam.up.y,cam.up.z);
@@ -206,7 +206,7 @@ class Gpu {
         gl.Uniform2f(u.projection,aspect,1.72f);
         gl.Uniform1i(u.detail,tier);gl.Uniform1i(u.shadowQuality,shadow);
         gl.Uniform2f(u.shadowTexel,1.f/std::max(1,shadowSize),1.f/std::max(1,shadowSize));
-        gl.Uniform1i(u.atmosphere,atmosphere?1:0);
+        gl.Uniform1i(u.atmosphere,atmosphere);
     }
 
     GLint skyRight{},skyUp{},skyForward{},skyProjection{},skyQuality{};
@@ -342,14 +342,14 @@ class Gpu {
         rockInstances+=list.size();rockTriangles+=list.size()*std::size_t(rockCounts[tier])/3;++rockDraws;
     }
     template<class Camera>
-    void drawRocks(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,bool lod,bool relief,bool atmosphere){
+    void drawRocks(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,bool lod,bool relief,int atmosphere){
         scanned_rock::select(rockPlacements,frustum,cullPoint(cam.eye),sceneHeight,culling,lod,rockSelection);
         gl.UseProgram(rockProgram);
         gl.Uniform3f(rockU.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(rockU.right,cam.right.x,cam.right.y,cam.right.z);
         gl.Uniform3f(rockU.up,cam.up.x,cam.up.y,cam.up.z);gl.Uniform3f(rockU.forward,cam.forward.x,cam.forward.y,cam.forward.z);
         gl.Uniform2f(rockU.projection,1.72f*screenH/screenW,1.72f);
         gl.Uniform1i(rockU.shadow,activeShadow);gl.Uniform2f(rockU.shadowTexel,1.f/std::max(1,shadowSize),1.f/std::max(1,shadowSize));
-        gl.Uniform1i(rockU.relief,relief?1:0);gl.Uniform1i(rockU.atmosphere,atmosphere?1:0);
+        gl.Uniform1i(rockU.relief,relief?1:0);gl.Uniform1i(rockU.atmosphere,atmosphere);
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,rockTextures[1]);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,rockTextures[0]);
         for(unsigned i=0;i<3;i++)rockBatch(i,rockSelection.visible[i]);
@@ -365,14 +365,14 @@ class Gpu {
         fernPlacements.clear();fernStaticRanges.clear();fernSelection={};
     }
     template<class Camera>
-    void drawFerns(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,bool lod,bool atmosphere){
+    void drawFerns(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,bool lod,int atmosphere){
         using V=photo_fern::Vertex;using I=photo_fern::Instance;
         photo_fern::select(fernPlacements,frustum,cullPoint(cam.eye),sceneHeight,culling,lod,fernSelection);
         gl.UseProgram(fernProgram);
         gl.Uniform3f(fernU.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(fernU.right,cam.right.x,cam.right.y,cam.right.z);
         gl.Uniform3f(fernU.up,cam.up.x,cam.up.y,cam.up.z);gl.Uniform3f(fernU.forward,cam.forward.x,cam.forward.y,cam.forward.z);
         gl.Uniform2f(fernU.projection,1.72f*screenH/screenW,1.72f);
-        gl.Uniform1i(fernU.shadow,activeShadow);gl.Uniform1i(fernU.atmosphere,atmosphere?1:0);
+        gl.Uniform1i(fernU.shadow,activeShadow);gl.Uniform1i(fernU.atmosphere,atmosphere);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,fernTexture);
         for(unsigned tier=0;tier<4;tier++){
             const auto& list=fernSelection.visible[tier];if(list.empty())continue;
@@ -414,7 +414,7 @@ class Gpu {
         stoneBase.clear();stoneVisible.clear();
     }
     template<class Camera>
-    std::size_t drawStone(const Camera& cam,const std::vector<DrawSpan>& spans,int tier,bool multi,bool atmosphere){
+    std::size_t drawStone(const Camera& cam,const std::vector<DrawSpan>& spans,int tier,bool multi,int atmosphere){
         if(spans.empty())return 0;
         gl.UseProgram(stoneProgram);
         gl.Uniform3f(stoneU.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(stoneU.right,cam.right.x,cam.right.y,cam.right.z);
@@ -422,7 +422,7 @@ class Gpu {
         gl.Uniform2f(stoneU.projection,1.72f*screenH/screenW,1.72f);
         gl.Uniform1i(stoneU.tier,tier);gl.Uniform1i(stoneU.shadow,activeShadow);
         gl.Uniform2f(stoneU.shadowTexel,1.f/std::max(1,shadowSize),1.f/std::max(1,shadowSize));
-        gl.Uniform1i(stoneU.atmosphere,atmosphere?1:0);
+        gl.Uniform1i(stoneU.atmosphere,atmosphere);
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,stoneTextures[0]);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,stoneTextures[1]);
         for(const auto s:spans)stoneVertices+=s.count;
@@ -480,14 +480,14 @@ class Gpu {
         forestProgram=0;forestReady=false;forestPlacements.clear();forestSelection={};
     }
     template<class Camera>
-    void drawForest(const Camera& cam,const Frustum& f,int sceneHeight,bool culling,bool lod,bool detailed,bool atmosphere){
+    void drawForest(const Camera& cam,const Frustum& f,int sceneHeight,bool culling,bool lod,bool detailed,int atmosphere){
         using V=distant_forest::Vertex;using I=distant_forest::Instance;
         distant_forest::select(forestPlacements,f,cullPoint(cam.eye),sceneHeight,culling,lod,detailed,forestSelection,fullForestLod,forestImpostorReady?&forestImpostorRadius:nullptr);
         gl.UseProgram(forestProgram);
         gl.Uniform3f(forestU.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(forestU.right,cam.right.x,cam.right.y,cam.right.z);
         gl.Uniform3f(forestU.up,cam.up.x,cam.up.y,cam.up.z);gl.Uniform3f(forestU.forward,cam.forward.x,cam.forward.y,cam.forward.z);
         gl.Uniform2f(forestU.projection,1.72f*screenH/screenW,1.72f);
-        gl.Uniform1i(forestU.atmosphere,atmosphere?1:0);
+        gl.Uniform1i(forestU.atmosphere,atmosphere);
         gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
         gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,canopyTexture);
         gl.ActiveTexture(GL_TEXTURE0);
@@ -518,7 +518,7 @@ class Gpu {
             const auto& u=forestImpostorU;
             gl.Uniform3f(u.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(u.right,cam.right.x,cam.right.y,cam.right.z);
             gl.Uniform3f(u.up,cam.up.x,cam.up.y,cam.up.z);gl.Uniform3f(u.forward,cam.forward.x,cam.forward.y,cam.forward.z);
-            gl.Uniform2f(u.projection,1.72f*screenH/screenW,1.72f);gl.Uniform1i(u.atmosphere,atmosphere?1:0);
+            gl.Uniform2f(u.projection,1.72f*screenH/screenW,1.72f);gl.Uniform1i(u.atmosphere,atmosphere);
             gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,forestImpostorTextures[0]);
             gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,forestImpostorTextures[1]);
             gl.ActiveTexture(GL_TEXTURE0);
@@ -600,7 +600,7 @@ class Gpu {
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
     }
     template<class Camera>
-    void drawLeaves(const Camera& cam,const Frustum& frustum,bool culling,bool multi,bool atmosphere){
+    void drawLeaves(const Camera& cam,const Frustum& frustum,bool culling,bool multi,int atmosphere){
         leaf_cards::spans(activeAiry?airyLeafRanges:leafRanges,vegetation,frustum,culling,visible);
         if(visible.empty())return;
         gl.UseProgram(leafProgram);
@@ -609,7 +609,7 @@ class Gpu {
         gl.Uniform3f(leafU.up,cam.up.x,cam.up.y,cam.up.z);
         gl.Uniform3f(leafU.forward,cam.forward.x,cam.forward.y,cam.forward.z);
         gl.Uniform2f(leafU.projection,1.72f*screenH/screenW,1.72f);
-        gl.Uniform1i(leafU.shadow,activeShadow);gl.Uniform1i(leafU.atmosphere,atmosphere?1:0);
+        gl.Uniform1i(leafU.shadow,activeShadow);gl.Uniform1i(leafU.atmosphere,atmosphere);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,leafTexture);
         bind(activeAiry?airyLeafMesh:leafMesh);for(const auto s:visible)leafVertices+=s.count;
         leafDraws=drawSpans(visible,false,multi);
@@ -678,7 +678,7 @@ class Gpu {
         for(unsigned i=1;i<4;i++)gl.Divisor(i,0);
     }
     template<class Camera>
-    void drawDense(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,float wind,bool atmosphere,bool cache){
+    void drawDense(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,float wind,int atmosphere,bool cache){
         dense_grass::select(grassField,frustum,cullPoint(cam.eye),sceneHeight,culling,grassSelection);
         gl.UseProgram(grassProgram);
         gl.Uniform3f(grassU.eye,cam.eye.x,cam.eye.y,cam.eye.z);
@@ -689,7 +689,7 @@ class Gpu {
         gl.Uniform1f(grassU.wind,wind);
         gl.Uniform1i(grassU.shadowQuality,activeShadow);
         gl.Uniform2f(grassU.shadowTexel,1.f/std::max(1,shadowSize),1.f/std::max(1,shadowSize));
-        gl.Uniform1i(grassU.atmosphere,atmosphere?1:0);gl.Uniform1i(grassU.meadow,activeMeadow);
+        gl.Uniform1i(grassU.atmosphere,atmosphere);gl.Uniform1i(grassU.meadow,activeMeadow);
         for(unsigned i=0;i<2;i++){
             const auto& list=grassSelection.visible[i];
             if(list.empty())continue;
@@ -1206,8 +1206,9 @@ public:
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true,bool denseGrass=true,float windPhase=0,bool grassCache=true,bool leafCards=true,bool fixedLod=false){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true,bool denseGrass=true,float windPhase=0,bool grassCache=true,bool leafCards=true,bool fixedLod=false,bool clearAerial=true){
         const unsigned i=detailed?1:0;
+        const int aerialMode=atmosphere?(detailed&&clearAerial?2:1):0;
         activeRock=detailed&&rockReady;const unsigned casterKey=i+(activeRock?2u:0u);
         upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
         frameVertices=dynamic.size();frameIndices=indices.size();
@@ -1227,7 +1228,7 @@ public:
                 endShadow();cacheCasters(casterKey,dynamic,indices);++shadowUpdates;
             }
         }
-        gl.UseProgram(program);activeShadow=shadowLevel;gl.Uniform1i(shadowQuality,shadowLevel);gl.Uniform1i(atmosphereEnabled,atmosphere?1:0);
+        gl.UseProgram(program);activeShadow=shadowLevel;gl.Uniform1i(shadowQuality,shadowLevel);gl.Uniform1i(atmosphereEnabled,aerialMode);
         const int w=std::max(1,screenW*int(scale)/100),h=std::max(1,screenH*int(scale)/100);
         scaleApplied=scale<100&&scaledTarget(w,h);
         if(scaleApplied){gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,w,h);}
@@ -1273,11 +1274,11 @@ public:
             stone_facing::split(visible,stoneMarked[variant],stoneBase,stoneVisible);
             drawsStatic=stoneBase.size()+stoneVisible.size();
             staticApiDraws=drawSpans(stoneBase,false,multi);
-            staticApiDraws+=drawStone(cam,stoneVisible,activeStone,multi,atmosphere);
+            staticApiDraws+=drawStone(cam,stoneVisible,activeStone,multi,aerialMode);
         }else staticApiDraws=drawSpans(visible,false,multi);
         // Fixed reference is available only for controlled benchmark runs.
         const int sceneHeight=(!fixedLod&&scaleApplied)?h:screenH;
-        if(activeRock)drawRocks(cam,frustum,sceneHeight,culling,lod,relief,atmosphere);
+        if(activeRock)drawRocks(cam,frustum,sceneHeight,culling,lod,relief,aerialMode);
         activeDense=denseGrass&&cover&&lod&&detailed&&grassReady;
         activeAiry=detailed&&leafCards&&airyReady&&leafPhotoReady;
         vegetationSpans(activeAiry?airyTrees:trees,frustum,cullPoint(cam.eye),sceneHeight,detailed,lod,culling,vegetation,visible,cover&&!activeDense);
@@ -1288,7 +1289,7 @@ public:
         // the unified/environment/actor shaders remain unchanged.
         if(detailed&&textured&&barkReady&&!visible.empty()){
             activeBark=relief?2:1;
-            gl.UseProgram(barkProgram);setActorView(barkU,cam,activeBark,activeShadow,atmosphere,1.72f*screenH/screenW);
+            gl.UseProgram(barkProgram);setActorView(barkU,cam,activeBark,activeShadow,aerialMode,1.72f*screenH/screenW);
             gl.Uniform1i(barkTier,activeBark);gl.Uniform1i(barkMeadow,activeMeadow);
             gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,barkTextures[0]);
             gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,barkTextures[1]);
@@ -1304,10 +1305,10 @@ public:
             vegetation.coverSubmitted=coverOnlySelection.coverSubmitted;vegetation.coverByTier=coverOnlySelection.coverByTier;
             bind(treeMesh);staticApiDraws+=drawSpans(visible,false,multi);
         }
-        if(detailed&&forestReady)drawForest(cam,frustum,sceneHeight,culling,lod,detailed,atmosphere);
+        if(detailed&&forestReady)drawForest(cam,frustum,sceneHeight,culling,lod,detailed,aerialMode);
         if(actorProgram){
             gl.UseProgram(actorProgram);
-            setActorView(actorU,cam,textured?(detailed&&relief?2:1):0,activeShadow,atmosphere,1.72f*screenH/screenW);
+            setActorView(actorU,cam,textured?(detailed&&relief?2:1):0,activeShadow,aerialMode,1.72f*screenH/screenW);
         }
         bind(stream);
         submittedActors=0;drawsActors=0;actorApiDraws=0;
@@ -1319,9 +1320,9 @@ public:
             drawsActors=visible.size();actorApiDraws=drawSpans(visible,true,multi);
         }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=actorApiDraws=1;}
         if(actorProgram)gl.UseProgram(program);
-        if(activeDense)drawDense(cam,frustum,sceneHeight,culling,windPhase,atmosphere,grassCache);
-        if(leafCards&&leafReady&&detailed)drawLeaves(cam,frustum,culling,multi,atmosphere);
-        if(activeFern)drawFerns(cam,frustum,sceneHeight,culling,lod,atmosphere);
+        if(activeDense)drawDense(cam,frustum,sceneHeight,culling,windPhase,aerialMode,grassCache);
+        if(leafCards&&leafReady&&detailed)drawLeaves(cam,frustum,culling,multi,aerialMode);
+        if(activeFern)drawFerns(cam,frustum,sceneHeight,culling,lod,aerialMode);
         if(skyLast){
             gl.DepthMask(GL_FALSE);drawSky();gl.DepthMask(GL_TRUE);
         }
@@ -1710,6 +1711,31 @@ public:
         indexUploads=n;indexReuses=r;cacheValid=false;
         return valid&&check();
     }
+    bool aerialSmoke(){
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        const auto fragment=std::string(shaders::precision)+
+            "uniform vec3 uColor;uniform float uDepth;uniform int uTier;\n"+shaders::aerialPerspective+
+            "void main(){gl_FragColor=vec4(applyAerial(uColor,uDepth,uTier),1.0);}";
+        const GLuint p=link(shaders::fullscreenVertex,fragment);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Disable(GL_DEPTH_TEST);gl.UseProgram(p);
+        const GLint color=gl.GetUniformLocation(p,"uColor"),depth=gl.GetUniformLocation(p,"uDepth"),tier=gl.GetUniformLocation(p,"uTier");
+        unsigned samples=0,maxDiff=0;
+        for(int mode=0;mode<3;mode++)for(const auto rgb:{std::array<float,3>{.08f,.18f,.10f},
+            std::array<float,3>{.32f,.57f,.28f},std::array<float,3>{.93f,.86f,.72f}}){
+            gl.Uniform1i(tier,mode);gl.Uniform3f(color,rgb[0],rgb[1],rgb[2]);
+            for(float distance:{-1.f,0.f,3.f,5.f,10.f,25.f,40.f,90.f,179.f}){
+                gl.Uniform1f(depth,distance);fullscreen(p);
+                std::array<unsigned char,4> pixel{};gl.ReadPixels(32,32,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel.data());
+                const auto expected=aerialColor(rgb,distance,mode);
+                for(unsigned c=0;c<3;c++)maxDiff=std::max(maxDiff,unsigned(std::abs(int(pixel[c])-int(std::lround(std::clamp(expected[c],0.f,1.f)*255.f)))));
+                ++samples;
+            }
+        }
+        gl.UseProgram(program);gl.DeleteProgram(p);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
+        std::cout<<"Shared aerial perspective samples="<<samples<<"; max channel error="<<maxDiff<<"\n";
+        return samples==81&&maxDiff<=2&&check();
+    }
     bool skySmoke(){
         begin(64,64);if(!scaledTarget(64,64))return false;
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
@@ -1939,7 +1965,7 @@ public:
                     c{7,0,7,0,1,0,.62f,.57f,.51f,1,2,2,m,r},d{-7,0,7,0,1,0,.62f,.57f,.51f,1,0,2,m,r};
                 upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
                 std::array<unsigned char,64*64*4> baseline{},specialized{};
-                for(int tier=0;tier<3;tier++)for(int shadow:{0,2})for(bool haze:{false,true}){
+                for(int tier=0;tier<3;tier++)for(int shadow:{0,2})for(int haze:{0,1,2}){
                     const auto read=[&](GLuint p,const ActorUniforms& u,auto& out){
                         gl.UseProgram(p);setActorView(u,cam,tier,shadow,haze,1.72f);
                         gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);gl.DrawArrays(GL_TRIANGLES,0,6);

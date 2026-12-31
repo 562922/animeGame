@@ -76,6 +76,24 @@ float shadowVisibility(vec3 n,vec3 L,float slope){
     return mix(visibility,1.0,smoothstep(.45,.50,edge));
 }
 )GLSL";
+// Match every world material and distant impostor to the same sky
+// horizon. Tier 2 is a clear near field transitioning to far haze,
+// mixing approximately linear light rather than display-space RGB.
+inline constexpr const char* aerialPerspective=R"GLSL(vec3 applyAerial(vec3 rgb,float depth,int tier){
+    float z=max(depth,0.0);
+    if(tier==2){
+        float optical=.0065*max(z-3.0,0.0)+.006*max(z-25.0,0.0);
+        if(optical<=0.0)return rgb;
+        float haze=1.0-exp(-optical);
+        const vec3 horizon=vec3(.65,.765,.82);
+        return sqrt(mix(rgb*rgb,horizon*horizon,haze));
+    }
+    float haze=clamp(z*.012,0.0,.85);
+    vec3 horizon=vec3(.64,.76,.81);
+    if(tier!=0){haze=1.0-exp(-z*.015);horizon=vec3(.65,.765,.82);}
+    return mix(rgb,horizon,haze);
+}
+)GLSL";
 enum class MaterialPass {Unified,Environment,Actors};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
@@ -121,7 +139,7 @@ vec3 reliefNormal(vec3 n,float material){
     return normalize(n-gradient);
 }
 #endif
-void main(){
+)GLSL"+aerialPerspective+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-0.42,0.82,-0.27));
     vec3 viewDir=normalize(uEye-vPosition);
     float sun=max(dot(n,L),0.0);
@@ -408,15 +426,7 @@ void main(){
     #endif
     lit+=spec*vec3(1.0,0.92,0.78);
     vec3 srgb=sqrt(max(lit,vec3(0.0)));
-    float haze=clamp(max(vDepth,0.0)*0.012,0.0,0.85);
-    vec3 horizon=vec3(.64,.76,.81);
-    if(uAtmosphere!=0){
-        // Distance-dependent atmospheric extinction, matched to the sky
-        // horizon palette. This is a simple aerial perspective model.
-        haze=1.0-exp(-max(vDepth,0.0)*.015);
-        horizon=vec3(.65,.765,.82);
-    }
-    gl_FragColor=vec4(mix(srgb,horizon,haze),1.0);
+    gl_FragColor=vec4(applyAerial(srgb,vDepth,uAtmosphere),1.0);
 })GLSL";}
 // Photo facing on continuous vertical tower shafts. Uses the same
 // packed light visibility and scene projection as ordinary opaque world.
@@ -428,7 +438,7 @@ uniform mediump vec3 uEye;
 varying mediump vec4 vColor;
 varying mediump vec3 vNormal,vPosition;
 varying mediump float vDepth;
-)GLSL"+lightVarying+shadowSampling+R"GLSL(void main(){
+)GLSL"+lightVarying+shadowSampling+aerialPerspective+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-.42,.82,-.27));
     float sun=max(dot(n,L),0.0),visibility=shadowVisibility(n,L,sun);
     float direct=sun*visibility,roughness=.82,occlusion=1.0;
@@ -459,10 +469,7 @@ varying mediump float vDepth;
     spec=mix(spec,wide,roughness)*direct*mix(.23,.025,roughness);
     lit+=spec*vec3(1.0,.92,.78);
     vec3 rgb=sqrt(max(lit,vec3(0.0)));
-    float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
-    vec3 horizon=vec3(.64,.76,.81);
-    if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
-    gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
+    gl_FragColor=vec4(applyAerial(rgb,vDepth,uAtmosphere),1.0);
 })GLSL";}
 // Compact instanced opaque foliage. Only the shared tuft geometry is
 // per-vertex; the four standard attributes carry local position, origin,
@@ -541,7 +548,7 @@ float visibility(vec3 L){
     }else v=tap(vShadow.xy,receiver);
     return mix(v,1.0,smoothstep(.45,.50,max(abs(vShadow.x-.5),abs(vShadow.y-.5))));
 }
-void main(){
+)GLSL"+aerialPerspective+R"GLSL(void main(){
     vec3 L=normalize(vec3(-.42,.82,-.27));
     vec3 base=vGrass*vGrass;
 #ifdef AINCRAD_BLADE_LIGHT
@@ -554,10 +561,7 @@ void main(){
     // upward diffuse normal avoids metallic specular and extra samplers.
     vec3 srgb=sqrt(max(base*(vec3(.42,.53,.65)+direct*vec3(.94,.85,.64)),vec3(0.0)));
 #endif
-    float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
-    vec3 horizon=vec3(.64,.76,.81);
-    if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
-    gl_FragColor=vec4(mix(srgb,horizon,haze),1.0);
+    gl_FragColor=vec4(applyAerial(srgb,vDepth,uAtmosphere),1.0);
 })GLSL";}
 // Alpha testing is deliberately isolated from the opaque world and grass.
 inline std::string leafFragment(){return std::string(precision)+R"GLSL(
@@ -566,7 +570,7 @@ uniform mediump int uShadowQuality,uAtmosphere,uPhotoLeaf;
 varying mediump vec4 vColor,vMaterial;
 varying mediump vec3 vNormal;
 varying mediump float vDepth;
-)GLSL"+lightVarying+R"GLSL(void main(){
+)GLSL"+lightVarying+aerialPerspective+R"GLSL(void main(){
     vec4 leaf=texture2D(uLeaves,vMaterial.xy);
     if(leaf.a<.5)discard;
     vec3 L=normalize(vec3(-.42,.82,-.27));
@@ -583,10 +587,7 @@ varying mediump float vDepth;
     // relative multiplier. Keep their color spaces independent.
     vec3 base=uPhotoLeaf!=0?leaf.rgb*clamp(vColor.rgb/vec3(.30,.43,.20),vec3(0.0),vec3(1.25))*.91:vColor.rgb*leaf.rgb;
     vec3 rgb=base*sqrt(vec3(.54,.65,.67)+shadow*(diffuse+transmission)*vec3(.85,.83,.55));
-    float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
-    vec3 horizon=vec3(.64,.76,.81);
-    if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
-    gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
+    gl_FragColor=vec4(applyAerial(rgb,vDepth,uAtmosphere),1.0);
 })GLSL";}
 // Shared foliage fragment with a compact instanced fern vertex layout.
 // No alpha discard or extra sampler in the opaque world program.
@@ -647,7 +648,7 @@ varying mediump vec4 vColor;
 varying mediump vec2 vUv;
 varying mediump vec3 vNormal;
 varying mediump float vDepth;
-void main(){
+)GLSL"+aerialPerspective+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-.42,.82,-.27));
     vec3 surface=vColor.rgb;
     if(vColor.a>.5){
@@ -660,10 +661,7 @@ void main(){
     float hemi=.5+.5*n.y,sun=max(dot(n,L),0.0);
     vec3 ambient=mix(vec3(.23,.25,.27),vec3(.42,.53,.65),hemi);
     vec3 rgb=surface*sqrt(ambient+sun*vec3(.94,.85,.64));
-    float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
-    vec3 horizon=vec3(.64,.76,.81);
-    if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
-    gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
+    gl_FragColor=vec4(applyAerial(rgb,vDepth,uAtmosphere),1.0);
 }
 )GLSL";}
 // Ultra-distant view-dependent impostors retain original diffuse and local
@@ -702,7 +700,7 @@ uniform sampler2D uAtlasColor,uAtlasNormal;
 uniform mediump int uAtmosphere;
 varying mediump vec2 vUv,vRotation;
 varying mediump float vDepth;
-void main(){
+)GLSL"+aerialPerspective+R"GLSL(void main(){
     vec4 a=texture2D(uAtlasColor,vUv);
     if(a.a<.40)discard;
     vec4 b=texture2D(uAtlasNormal,vUv);
@@ -713,10 +711,7 @@ void main(){
     float hemi=.5+.5*n.y,sun=max(dot(n,L),0.0);
     vec3 ambient=mix(vec3(.23,.25,.27),vec3(.42,.53,.65),hemi);
     vec3 rgb=(a.rgb/a.a)*sqrt(ambient+sun*vec3(.94,.85,.64));
-    float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
-    vec3 horizon=vec3(.64,.76,.81);
-    if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
-    gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
+    gl_FragColor=vec4(applyAerial(rgb,vDepth,uAtmosphere),1.0);
 }
 )GLSL";}
 // A separate instanced photo-rock pipeline. Two material samplers and the
@@ -752,7 +747,7 @@ varying mediump float vHand,vDepth;
 )GLSL"+lightVarying+R"GLSL(float tap(vec2 uv,float receiver){
     vec2 d=texture2D(uShadowMap,uv).rg;return step(receiver,d.r+d.g/255.0);
 }
-void main(){
+)GLSL"+aerialPerspective+R"GLSL(void main(){
     vec3 N=normalize(vNormal),L=normalize(vec3(-.42,.82,-.27));
     float slope=max(dot(N,L),0.0),visibility=1.0;
     if(uShadowQuality!=0&&slope>.045&&vShadow.z>0.0&&vShadow.z<1.0&&vShadow.x>0.0&&vShadow.x<1.0&&vShadow.y>0.0&&vShadow.y<1.0){
@@ -778,10 +773,7 @@ void main(){
     float spec=max(dot(N,normalize(L+normalize(uEye-vPoint))),0.0);spec*=spec;spec*=spec;
     lit+=spec*direct*mix(.055,.017,rough)*vec3(1.0,.92,.78);
     vec3 rgb=sqrt(max(lit,vec3(0.0)));
-    float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
-    vec3 horizon=vec3(.64,.76,.81);
-    if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}
-    gl_FragColor=vec4(mix(rgb,horizon,haze),1.0);
+    gl_FragColor=vec4(applyAerial(rgb,vDepth,uAtmosphere),1.0);
 })GLSL";}
 inline std::string shadowVertex(){return std::string(R"GLSL(attribute vec3 aPosition;
 )GLSL")+lightVarying+lightCoordinates+R"GLSL(void main(){vShadow=lightCoordinates(aPosition);gl_Position=vec4(vShadow*2.0-1.0,1.0);}
