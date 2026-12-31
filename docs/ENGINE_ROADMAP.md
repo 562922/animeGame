@@ -3882,3 +3882,79 @@ High software scheduling variance prevents a general performance
 claim, and none is a physical-display 120 FPS measurement. The
 visual improvement, fixed lengths and unchanged tessellation justify
 the default, with explicit baseline available for physical testing.
+
+### Coherent upper-body counter-motion
+
+Walk and strike responses now rotate a shared upper-body rig in the
+existing actor-root frame. The gait's distance phase counter-rotates
+shoulders against the forward foot, with a modest forward lean;
+during the already-observed strike response, a smooth weapon-side
+load and through-center follow-through uses the same continuous
+weight/sweep as arm IK. The tunic, chest and rivets, shoulder armor,
+fixed-length arms, grip and weapon share one rigid local basis about
+the waist pivot. The lower body, planted-foot solver, tassets, belt
+and buckle remain root-aligned. The head counter-rotates about its
+attached neck pivot, whose translation follows the upper-body rig,
+so gaze stays largely root-directed without separating the collar.
+No animation-driven root motion, collision/hit change, gameplay
+heading change, input change, new geometry or new dependency.
+
+The local bases and pivot translation are precomposed with the
+actor's root transform once per pose, and then reused for positions
+and normals. The identity path retains the original arithmetic.
+`--legacy-torso` restores the preceding unrotated torso/head and
+arms; `--coherent-torso` is the default for the crafted player in
+all quality tiers. This is an incremental rigid hierarchy, not
+a fully skinned production rig; it still needs original articulated
+limb/boot/hand geometry, animation weight blending, deformation
+and material quality improvements.
+
+Standalone strict C++17/UBSan torso checks sample 119,860 combinations
+of distance phase, stride and strike age, verifying finite angle
+bounds, counter-turn, exact inactive endpoints and continuous response.
+Existing 19,362 arm and 8,646 gait, pose/presentation UBSan tests and
+eight JS/isolated save tests pass. The actual mesh pose grid compares
+64 pairs: all triangles preserve individual squared edge lengths,
+topology and enemy/legacy streams; 21,370 lower fabric/leather samples
+are byte-exact, CPU/indexed positions match, and the player remains
+above ground. The existing 144 arm, 64 gait, cuirass, 96-pose and
+384-combination actor tests and independent fixed head/boar light
+streams pass. Both imported head tiers stay inside the unchanged
+conservative LOD envelope through 336 full-body poses each:
+506,352 full and 233,184 compact actual head vertices checked,
+so normal 600p compact/1080p full selection and fixed shadow tier
+remain valid despite the head's motion.
+
+Actual native GLES3 and forced GLES2 High field captures match
+`fd4585e7c0374fc9e643283be3f6de8b5df8136fc24133091ae3a69924e8cc0c`;
+the legacy torso flag reproduces prior main exactly
+`e725fdc10d04e33b706331a8ec137757016f5c4bdcad2154a68e2897d6b2c823`.
+The settled orbit capture is unchanged (identity motion):
+`0c765afddc5591d35f99e85adba0f0c5b3ebdd3201037a3980e7766455b4e35f`.
+GPU touch 85→70 and SDL touch pass with intentional pose changes,
+and the actual synthetic 120-Hz presentation smoke passes with
+108 half-tick moving samples, 108 orbit samples and 156 ticks.
+The latter is interpolation validation, not a physical FPS result.
+Native QA-only close-view captures compare identical movement and
+strike ticks (30/40 walking, 68/73/78 during the sweep), with
+12,492–24,867 changed pixels above five levels per image: the torso
+participates in the blade trajectory, the head remains attached
+and predominantly forward, and lower stance/belt remain unchanged.
+The ordinary High field sample differs at 686 pixels above three
+RGB levels (mean absolute channel difference 0.02268), confined to
+the actor/shadow region. Geometry peak 8,663 compact-head or 10,197
+full-head triangles remains the same; 6,012 final dynamic vertices.
+The camera/frame QA modifications are not included.
+
+Sequential ABBA (legacy/coherent/coherent/legacy, llvmpipe
+960×600 High, 30 warm-up, 120 measured including combat, uncapped
+and VSync off) loop means 373.242/319.800/333.753/339.462 ms;
+GPU query means 360.597/306.951/321.779/325.391 ms (119/120
+queries each). Mesh CPU medians 0.412/0.430/0.640/0.383 ms.
+All runs have the same endpoint (x=0, z=4.3, yaw=.733, defeated=1),
+camera/light index sums 2,946,360 each and submission digest
+16176088354149499472. Both pairs favor coherent on overall software
+timing (~8.3% average loop/query improvement), but the second pair
+is near tied and local transform CPU is slightly higher. No general
+speedup or physical FPS claim; visual improvement and unchanged
+tessellation justify the default.
