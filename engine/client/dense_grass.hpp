@@ -14,7 +14,7 @@ using flora::random;
 // the instance chooses horizontal spread, height, yaw and leaf color.
 inline constexpr float localRadius=.55f,windRadius=.05f;
 inline constexpr unsigned highBlades=7,lowBlades=4;
-inline std::vector<Point> tuft(bool detailed){
+inline std::vector<Point> tuft(bool detailed,bool curved=true){
     std::vector<Point> out;out.reserve((detailed?highBlades*9:lowBlades*3));
     for(unsigned i=0;i<(detailed?highBlades:lowBlades);i++){
         const float a=2*flora::pi*float(i)/highBlades+.29f*random(i*97+8);
@@ -22,23 +22,44 @@ inline std::vector<Point> tuft(bool detailed){
         const float height=.68f+.30f*random(i*71+11),lean=.18f+.18f*random(i*71+21);
         const float width=.035f+.030f*random(i*71+31);
         const Point root=along*(.035f+.075f*random(i*71+41));
-        const Point mid=root+Point{0,height*.58f,0}+along*(lean*.28f);
-        const Point tip=root+Point{0,height,0}+along*lean;
-        const Point left=root-side*width,right=root+side*width;
-        const Point ml=mid-side*(width*.55f),mr=mid+side*(width*.55f);
+        Point mid=root+Point{0,height*.58f,0}+along*(lean*.28f);
+        Point tip=root+Point{0,height,0}+along*lean;
+        float rootWidth=width,midWidth=width*.55f;
+        if(curved&&detailed){
+            // Narrow leaf sheaths and broad lower-middle blades replace
+            // the old broad-based stiff triangle silhouette. Preserve
+            // each low-tier blade's root-center and tip exactly. The
+            // extra three near blades include longer reclining leaves
+            // for natural variance without a higher face budget.
+            rootWidth=width*(.43f+.12f*random(i*113u+517u));
+            midWidth=width*(.88f+.15f*random(i*113u+627u));
+            if(i<lowBlades){
+                mid=root+Point{0,height*(.52f+.17f*random(i*113u+391u)),0}
+                    +along*(lean*(.31f+.18f*random(i*113u+421u)));
+            }else{
+                const float outerHeight=height*(.75f+.16f*random(i*113u+701u));
+                const float outerLean=std::min(.43f,lean+.055f+.018f*random(i*113u+811u));
+                tip=root+Point{0,outerHeight,0}+along*outerLean;
+                mid=root+Point{0,outerHeight*(.81f+.10f*random(i*113u+479u)),0}
+                    +along*(outerLean*(.39f+.13f*random(i*113u+449u)));
+            }
+        }
+        const Point left=root-side*rootWidth,right=root+side*rootWidth;
+        const Point ml=mid-side*midWidth,mr=mid+side*midWidth;
         if(detailed)out.insert(out.end(),{left,right,mr,left,mr,ml,ml,mr,tip});
         else out.insert(out.end(),{left,right,tip});
     }
     return out;
 }
-// Shared static blade frame, not a per-instance attribute. The original
-// silhouette is preserved bit-for-bit. Lower/high tiers share the same
-// root and tip samples; the detailed midpoint blends segment normals.
+// Shared static blade frame, not a per-instance attribute. The low
+// silhouette and its lighting are unchanged. The new detailed template
+// shares the low blade center anchors and tips; the curved midpoint
+// blends the segment normals. The reference preserves every old sample.
 struct BladeVertex{Point p,n;float tint{};};
 static_assert(sizeof(BladeVertex)==28&&offsetof(BladeVertex,n)==12&&offsetof(BladeVertex,tint)==24,
     "Dense grass static blade layout");
-inline std::vector<BladeVertex> litTuft(bool detailed){
-    const auto high=tuft(true),positions=tuft(detailed);
+inline std::vector<BladeVertex> litTuft(bool detailed,bool curved=true){
+    const auto high=tuft(true,detailed&&curved),positions=tuft(detailed,curved);
     std::vector<BladeVertex> out;out.reserve(positions.size());
     constexpr std::array<unsigned,9> rings{0,0,1,0,1,1,1,1,2};
     const unsigned stride=detailed?9:3;

@@ -4,7 +4,7 @@
 using namespace aincrad_render;
 using namespace dense_grass;
 int main(){
-    const auto high=tuft(true),low=tuft(false);
+    const auto high=tuft(true,false),low=tuft(false,false);
     assert(high.size()==highBlades*9&&low.size()==lowBlades*3);
     for(const auto& list:{high,low})for(std::size_t i=0;i<list.size();i+=3){
         const auto area=flora::cross(list[i+1]-list[i],list[i+2]-list[i]);
@@ -17,7 +17,7 @@ int main(){
         const auto equal=[](Point a,Point b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
         assert(equal(low[i*3],high[i*9])&&equal(low[i*3+1],high[i*9+1])&&equal(low[i*3+2],high[i*9+8]));
     }
-    const auto highLit=litTuft(true),lowLit=litTuft(false);
+    const auto highLit=litTuft(true,false),lowLit=litTuft(false,false);
     const auto equal=[](Point a,Point b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
     assert(highLit.size()==high.size()&&lowLit.size()==low.size());
     for(unsigned tier=0;tier<2;tier++){
@@ -38,6 +38,39 @@ int main(){
             assert(lowLit[i*3].tint==highLit[k].tint&&lowLit[i*3+2].tint==highLit[k+8].tint);
         }
     }
+    const auto curved=tuft(true,true),curvedAgain=tuft(true,true),curvedLow=tuft(false,true);
+    const auto curvedLit=litTuft(true,true),curvedLowLit=litTuft(false,true);
+    assert(curved.size()==high.size()&&curvedLow.size()==low.size()&&curvedLit.size()==highLit.size());
+    for(std::size_t i=0;i<low.size();++i){
+        assert(equal(curvedLow[i],low[i])&&equal(curvedLowLit[i].p,lowLit[i].p)&&
+               equal(curvedLowLit[i].n,lowLit[i].n)&&curvedLowLit[i].tint==lowLit[i].tint);
+    }
+    for(std::size_t i=0;i<curved.size();i+=3){
+        const auto area=flora::cross(curved[i+1]-curved[i],curved[i+2]-curved[i]);
+        assert(flora::dot(area,area)>1e-10f);
+        for(unsigned j=0;j<3;++j){
+            const auto p=curved[i+j];const auto& v=curvedLit[i+j];
+            assert(equal(p,curvedAgain[i+j])&&equal(p,v.p));
+            assert(p.y>=0&&p.y<=1&&std::hypot(p.x,p.z)<=localRadius);
+            assert(std::abs(flora::dot(v.n,v.n)-1.f)<1e-5f);
+        }
+    }
+    for(unsigned i=0;i<highBlades;++i){
+        const auto k=i*9;
+        const auto center=[](Point a,Point b){return (a+b)*.5f;};
+        const Point difference=center(curved[k],curved[k+1])-center(high[k],high[k+1]);
+        assert(flora::dot(difference,difference)<1e-12f);
+        const auto sqWidth=[](Point a,Point b){return flora::dot(a-b,a-b);};
+        assert(sqWidth(curved[k],curved[k+1])<sqWidth(high[k],high[k+1]));
+        assert(sqWidth(curved[k+2],curved[k+5])>sqWidth(curved[k],curved[k+1]));
+        const auto side=flora::unit(curved[k+1]-curved[k]);
+        for(unsigned j=0;j<9;++j)assert(std::abs(flora::dot(side,curvedLit[k+j].n))<1e-5f);
+        assert(equal(curvedLit[k+2].n,curvedLit[k+5].n)&&equal(curvedLit[k+5].n,curvedLit[k+7].n));
+        if(i<lowBlades)assert(equal(curved[k+8],high[k+8]));
+        else assert(curved[k+8].y<high[k+8].y&&
+            std::hypot(curved[k+8].x,curved[k+8].z)>std::hypot(high[k+8].x,high[k+8].z));
+    }
+    std::cout<<"Curved high blades: exact 21/4 triangle budget, low mesh/lighting parity, narrow roots, shared anchor/tips and conservative bounds PASS\n";
     // Shader uses the same inverse-transpose as a scaled/rotated/sheared
     // surface, multiplied by width*height to avoid reciprocals.
     for(const auto& v:highLit)for(float w:{.2f,.48f})for(float h:{.12f,.5f})for(float a:{0.f,.9f,2.1f}){
@@ -81,7 +114,7 @@ int main(){
         for(std::size_t i=patch.first;i<patch.first+patch.high;i++){
             const auto& a=field.instances[i],&b=again.instances[i];
             assert(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.cs==b.cs&&a.sn==b.sn&&a.width==b.width&&a.height==b.height&&a.r==b.r&&a.g==b.g&&a.b==b.b);
-            for(const auto v:high){
+            for(const auto& geometry:{high,curved})for(const auto v:geometry){
                 const auto p=transformed(a,v);
                 assert(p.x-windRadius>=patch.bounds.lo.x-.0001f&&p.x+windRadius<=patch.bounds.hi.x+.0001f);
                 assert(p.z-windRadius>=patch.bounds.lo.z-.0001f&&p.z+windRadius<=patch.bounds.hi.z+.0001f);

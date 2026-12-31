@@ -2347,3 +2347,69 @@ each produce exactly 699 compact cluster-frames, 125,820 flower
 vertices and zero refined clusters; no duplicate flower draw through
 the cover-only pass. Disabling scenery produces zero flower frames
 and vertices. All checks complete successfully.
+
+### Curved near-meadow grass blades at the same vertex budget
+
+The native dense grass High shared tuft now uses narrower leaf sheaths,
+broader lower-mid blades, varied middle bends and three reclining outer
+leaves with longer lean and lower tips. The first four blade centers
+and tips remain co-located with the existing low template; low positions,
+normals and color tint are byte-identical to the original. The shared
+high template still contains seven blades and 21 triangles; the low
+template has four blades/four triangles. Original instance positions,
+yaw, width/height fields, colors, 144 patch layout, all LOD thresholds,
+instance/index traffic, wind shear, bounds and shader are unchanged.
+No new sampler, draw call, texture, or per-frame allocation. The new
+high shape uses the existing per-vertex inverse-scale/wind normal
+transformation; use `--legacy-tufts` for the exact old high template.
+The lower/SDL/optional dense-grass-off paths are unchanged. The existing
+`--legacy-grass-light` remains an independent lighting diagnostic.
+
+Strict UBSan CPU tests verify all original and curved faces are
+nondegenerate and finite, share the same triangle counts, the low mesh
+and its lighting are exact, each high root center and first four tips
+are stable, roots narrow and middle widths increase, outer blades lean
+farther at lower height, normals are unit and perpendicular to blade
+width, and every original/new transformed vertex with wind padding
+stays inside existing cluster and road/boundary bounds across all
+11,035 tuft instances. The actual existing GLES grass light readback
+continues comparing equal silhouettes with/without lighting.
+
+Integration: strict C++17 native client build, isolated UBSan dense
+grass test, eight Node tests and isolated legacy smoke pass. Actual
+GLES3 and forced GLES2 new high image are byte-identical
+(ecfd203b7f66febe0f389992eca922c995b7ad39ae4774c0718148b61814016e).
+`--legacy-tufts` matches prior main byte-for-byte; the GLES2 85→70
+touch and SDL touch images are unchanged. At 960×600 the normal
+straight/orbit captures differ in 13,914/5,076 pixels above five
+channel values (mean absolute RGB channel difference .6937/.2323 of
+255). The same temporary close-camera setup previously used for
+flower QA (not a shipped camera change) shows narrower grass bases,
+more relaxed lateral shoots and broad leaf middles: mean absolute
+difference 3.5196/255, 75,694 pixels above five. The flowers, ground,
+trees and scene structure are retained. Fine detail is still a
+stylized low-poly leaf kit, not photoreal imagery.
+
+Mesa/llvmpipe High, 960×600, uncapped/no VSync, 60 warm-up and 240
+measured frames, legacy/curved/curved/legacy:
+
+| Mode | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Legacy 1 | 282.108 | 271.366 |
+| Curved 1 | 272.620 | 263.102 |
+| Curved 2 | 316.180 | 304.494 |
+| Legacy 2 | 298.459 | 288.213 |
+
+239 GPU queries each, identical submitted count digest
+10174699211597706291, actor/vegetation/static counts, grass peak
+2,460 instances and 22,777 triangles, and route endpoint x=2.318,
+z=2.613, yaw=1.467, defeated=1. Mean loop/GPU times are about
+1.4% higher in the drifting software environment, comparable within
+the observed spread. Geometry and resource counts are unchanged;
+keep the curved High template as the default and retain the
+exact diagnostic. No demonstrated physical-device speed gain or
+120 FPS certification.
+Two extra 60-frame/30-warm-up checks confirm the independent
+`--legacy-grass-light` still draws the modern high shape with 21,423
+peak grass triangles and lighting disabled, and `--no-dense-grass`
+submits zero dense instances/triangles/draws. Both complete.
