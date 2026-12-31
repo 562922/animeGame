@@ -171,6 +171,14 @@ root pipes with 70 triangles instead of 80 and keeps the same crown
 anchors, cards, medium/low trees and compact shadow proxy. The visual
 roots do not add collision. `--legacy-roots` restores the previous near
 trunk and root mesh for comparison.
+Near high-detail original tree bark uses the CC0 Bark Brown 02 photo
+surface. Per-face chart tags keep the planar UV and tangent normal
+aligned on curved trunks and roots; color/relief fade into the original
+procedural bark with distance. The existing tree batch uses a dedicated
+material variant and temporarily reuses the two photo texture units.
+No extra geometry, simultaneous sampler or draw call; lower presets,
+distant forest and missing/invalid asset paths retain procedural bark.
+`--no-photo-bark` restores the earlier material for comparison.
 The GPU path
 is a foundation for richer materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target

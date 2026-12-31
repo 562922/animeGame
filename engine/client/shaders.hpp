@@ -80,14 +80,17 @@ enum class MaterialPass {Unified,Environment,Actors};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false){
     const char* specialization=pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
-    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
+    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
 uniform mediump int uDetail,uShadowQuality,uAtmosphere;
 #ifndef AINCRAD_ACTORS_ONLY
 uniform sampler2D uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail,uMeadowDiffuse;
 uniform mediump int uPhotoGround,uPhotoMeadow;
+#ifdef AINCRAD_PHOTO_BARK
+uniform mediump int uBarkTier;
+#endif
 #endif
 uniform mediump vec2 uShadowTexel;
 uniform mediump vec3 uEye;
@@ -158,6 +161,33 @@ void main(){
         verge=(1.0-smoothstep(3.6,3.6+width,abs(vPosition.x)))*
             smoothstep(0.0,1.2,24.0-abs(vPosition.z))*meadowWeight;
     }
+#endif
+#ifdef AINCRAD_PHOTO_BARK
+    // The tree draw temporarily owns the same two photo texture units.
+    // Per-face chart tags match the authored planar UVs even where smooth
+    // normals cross a dominant-axis boundary. One metre source tile.
+    float barkWeight=0.0;
+    vec2 barkUv=vMaterial.xy/.80;
+    if(uBarkTier>0&&material>3.5&&material<4.5&&vColor.a<.9)
+        barkWeight=1.0-smoothstep(12.0,30.0,max(vDepth,0.0));
+    if(barkWeight>0.0&&uBarkTier==2){
+        vec4 map=texture2D(uPhotoDetail,barkUv);
+        vec2 xy=(map.rg*255.0-128.0)/127.0*.82;
+        vec3 axisU=vColor.a<.38?vec3(1,0,0):vColor.a<.64?vec3(0,0,1):vec3(1,0,0);
+        vec3 axisV=vColor.a<.38?vec3(0,0,1):vec3(0,1,0);
+        vec3 t=axisU-n*dot(n,axisU);
+        vec3 photoNormal=n;
+        if(dot(t,t)>.02){
+            vec3 T=normalize(t),B=normalize(cross(n,T));
+            if(dot(B,axisV)<0.0)B=-B;
+            photoNormal=normalize(T*xy.x+B*xy.y+n*sqrt(max(.02,1.0-dot(xy,xy))));
+        }
+        if(barkWeight<1.0&&relief)n=reliefNormal(n,material);
+        n=normalize(mix(n,photoNormal,barkWeight));
+        roughness=mix(roughness,clamp(map.b,.18,1.0),barkWeight);
+        occlusion=mix(occlusion,mix(.60,1.0,map.a),barkWeight);
+        direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
+    }else
 #endif
     if(photo&&uPhotoGround==2){
         vec4 d=texture2D(uPhotoDetail,photoUv);
@@ -317,6 +347,13 @@ void main(){
         surface*=mix(vec3(.59,.64,.63),vec3(1.24,1.18,1.04),leaf);
     }
 #endif
+#ifdef AINCRAD_PHOTO_BARK
+    else if(barkWeight>=1.0){
+        // The ordinary packed-noise color can be skipped at full weight.
+        surface=texture2D(uPhotoDiffuse,barkUv).rgb*
+            clamp(vColor.rgb/vec3(93.0,70.0,46.0)*255.0,vec3(.78),vec3(1.2));
+    }
+#endif
     else if(uDetail!=0&&material>0.5&&material<9.5){
         vec4 tiles=texture2D(uMaterials,vMaterial.xy);
         float value=tiles.r;float strength=1.15;
@@ -341,6 +378,13 @@ void main(){
         }
         #endif
     }
+#ifdef AINCRAD_PHOTO_BARK
+    if(barkWeight>0.0&&barkWeight<1.0){
+        vec3 photoColor=texture2D(uPhotoDiffuse,barkUv).rgb*
+            clamp(vColor.rgb/vec3(93.0,70.0,46.0)*255.0,vec3(.78),vec3(1.2));
+        surface=mix(surface,photoColor,barkWeight);
+    }
+#endif
     vec3 base=surface*surface; // approximate linear conversion
     vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);
     vec3 lit=base*(ambient*occlusion+direct*vec3(0.94,0.85,0.64));

@@ -243,3 +243,33 @@ fit original cut-stone trim. The photo includes mortar, so only
 continuous tower shaft vertical facings use it; individual existing
 arch stones, caps and curbs retain their original material. No SDK,
 game engine, live download, or source anime artwork is used.
+
+## Photo tree bark — Bark Brown 02
+
+- [Poly Haven Bark Brown 02](https://polyhaven.com/a/bark_brown_02),
+  by Rob Tuytel, [CC0](https://polyhaven.com/license), documented 1 m tile
+  width. Retrieved December 30, 2026 from the provider
+  [file listing](https://api.polyhaven.com/files/bark_brown_02). Verified
+  byte counts and MD5 against the provider listing, and recorded SHA-256.
+
+| Source file | Bytes | SHA-256 |
+| --- | ---: | --- |
+| bark_brown_02_diff_1k.jpg | 659,592 | `920fa0bed0c9d78c1d530e99795113afd532d7db746de440f4a85d7c83ed0f1a` |
+| bark_brown_02_nor_gl_1k.jpg | 1,015,623 | `0d5e691e8ad8bcd093a3587887fda2a6b4a948b5708a4f256f7919584c6eb857` |
+| bark_brown_02_arm_1k.jpg | 232,742 | `6bd86d37b3b9b40cc30a4b661e382ec41fa7463a8b1144ff44708b19fa675af1` |
+
+Reproduce from the verified source JPEGs using Pillow and NumPy:
+
+```sh
+python3 engine/asset_tools/prepare_bark_brown_02.py /path/to/verified/source engine/assets/bark_brown_02.ground
+```
+
+The existing versioned, checksummed surface format stores 256²
+linear-light-reduced diffuse RGB and signed normal XY, roughness and AO
+in RGBA. Exact 458,764 bytes, SHA-256
+`e0adfbd5fb14cc5a71b5c0dd7c872dceedfa6151ef3115a14a8a67e9eb749f13`.
+The source maps are CC0; no protected preview render, displacement map,
+metallic map, or game art is included. The original tree's planar chart
+and smooth surface normal provide the local tangent basis; the texture
+is drawn only with the existing high-detail tree batch, fading to the
+original procedural bark at distance. No live download.

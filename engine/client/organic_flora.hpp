@@ -3,6 +3,24 @@
 #include "leaf_cards.hpp"
 
 namespace aincrad_render::flora {
+// Planar UVs are chosen per authored face rather than per interpolated
+// fragment normal. Encode the exact chart in the otherwise unused alpha
+// of the opaque tree vertex; the SDL/legacy color paths ignore this tag.
+// Values 64/128/192 identify XZ/ZY/XY, 255 means not an authored bark chart.
+inline std::uint8_t barkChart(const Face& f){
+    if(f.surface!=Surface::Bark||!f.smooth)return 255;
+    bool xz=true,zy=true,xy=true;
+    for(unsigned i=0;i<3;i++){
+        const auto p=f.points[i];const auto uv=f.uv[i];
+        xz=xz&&(uv[0]==p.x&&uv[1]==p.z);
+        zy=zy&&(uv[0]==p.z&&uv[1]==p.y);
+        xy=xy&&(uv[0]==p.x&&uv[1]==p.y);
+    }
+    if(xz)return 64;
+    if(zy)return 128;
+    if(xy)return 192;
+    return 255;
+}
 // A second original broadleaf kit with smoothly tapered wood, uneven
 // branch lengths, nested crown lobes and fine peripheral leaf geometry.
 // LODs retain the same principal branch/crown positions and envelope.

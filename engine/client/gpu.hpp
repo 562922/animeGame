@@ -167,6 +167,9 @@ class Gpu {
     std::array<std::vector<DrawSpan>,4> stoneMarked;
     std::vector<DrawSpan> stoneBase,stoneVisible;
     bool stoneReady{};int activeStone{};
+    GLuint barkProgram{},barkTextures[2]{};
+    bool barkReady{};int activeBark{};GLint barkTier{},barkMeadow{};
+
     std::size_t stoneVertices{},stoneDraws{};
     bool photoReady{},meadowReady{},fullMeadowSampling{},naturalMeadow{};
     bool shadowUnavailable{},softwareDriver{};
@@ -181,7 +184,7 @@ class Gpu {
     std::array<const void*,maxBatch> batchOffsets{};
     GLint eye{},right{},up{},forward{},projection{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{},atmosphereEnabled{},photoMode{},meadowMode{};
     GLuint actorProgram{};
-    struct ActorUniforms{GLint eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphere;} actorU{};
+    struct ActorUniforms{GLint eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphere;} actorU{},barkU{};
     ActorUniforms actorOrUnified()const{
         return actorProgram?actorU:ActorUniforms{eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphereEnabled};
     }
@@ -389,6 +392,16 @@ class Gpu {
             fernInstances+=list.size();fernTriangles+=list.size()*std::size_t(fernCounts[tier])/3;++fernDraws;
         }
         gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);gl.UseProgram(program);
+    }
+    void releaseBark(){
+        if(gl.DeleteTextures)gl.DeleteTextures(2,barkTextures);
+        if(barkProgram&&gl.DeleteProgram)gl.DeleteProgram(barkProgram);
+        barkProgram=barkTextures[0]=barkTextures[1]=0;barkReady=false;activeBark=0;
+    }
+    void restoreBarkBindings(){
+        gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);
+        gl.UseProgram(program);
     }
     void releaseStone(){
         if(gl.DeleteTextures)gl.DeleteTextures(2,stoneTextures);
@@ -821,7 +834,7 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        timer.release();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseForest();releaseStone();releaseStaticShadow();
+        timer.release();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseForest();releaseStone();releaseBark();releaseStaticShadow();
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
@@ -1074,6 +1087,39 @@ public:
         }
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
     }
+    void initBark(const GroundAsset& asset){
+        if(asset.diffuse.size()!=photoGroundPixels*3||asset.detail.size()!=photoGroundPixels*4)return;
+        try{
+            barkProgram=link(shaders::worldVertex(),
+                shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Environment,naturalMeadow,true));
+            barkU=actorLocations(barkProgram);
+            const auto loc=[&](const char* n){return gl.GetUniformLocation(barkProgram,n);};
+            barkTier=loc("uBarkTier");barkMeadow=loc("uPhotoMeadow");
+            gl.Uniform1i(loc("uGroundRelief"),3);gl.Uniform1i(loc("uWallRelief"),4);
+            gl.Uniform1i(loc("uCanopy"),5);gl.Uniform1i(loc("uMeadowDiffuse"),6);
+            gl.Uniform1i(loc("uPhotoDiffuse"),7);gl.Uniform1i(loc("uPhotoDetail"),0);
+            gl.Uniform1i(loc("uPhotoGround"),0);gl.Uniform1i(barkMeadow,0);gl.Uniform1i(barkTier,0);
+            gl.GenTextures(2,barkTextures);
+            for(unsigned i=0;i<2;i++){
+                const auto& bytes=i?asset.detail:asset.diffuse;
+                const GLenum format=i?GL_RGBA:GL_RGB;
+                gl.ActiveTexture(i?GL_TEXTURE0:GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,barkTextures[i]);
+                gl.TexImage2D(GL_TEXTURE_2D,0,format,photoGroundSize,photoGroundSize,0,format,GL_UNSIGNED_BYTE,bytes.data());
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+                gl.GenerateMipmap(GL_TEXTURE_2D);
+            }
+            if(!barkTextures[0]||!barkTextures[1]||barkTier<0||gl.GetError()!=GL_NO_ERROR)
+                throw std::runtime_error("Photo bark GPU allocation failed");
+            barkReady=true;
+        }catch(const std::exception& e){
+            std::cerr<<"Optional photo bark fallback: "<<e.what()<<"\n";releaseBark();
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        }
+        restoreBarkBindings();
+    }
     void initStone(const GroundAsset& asset,const std::array<std::vector<DrawSpan>,4>& marks,std::size_t highExpected=stone_facing::shaftVertices){
         if(asset.diffuse.size()!=photoGroundPixels*3||asset.detail.size()!=photoGroundPixels*4)return;
         try{
@@ -1140,7 +1186,7 @@ public:
         gl.ActiveTexture(GL_TEXTURE0);gl.UseProgram(program);
     }
     void begin(int w,int h){
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeStone=0;stoneVertices=stoneDraws=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;forestInstances=forestTriangles=forestDraws=forestBytes=forestImpostors=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeShadow=0;activePhoto=0;activeMeadow=0;activeStone=0;activeBark=0;stoneVertices=stoneDraws=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;forestInstances=forestTriangles=forestDraws=forestBytes=forestImpostors=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -1222,7 +1268,18 @@ public:
         vegetationSpans(activeAiry?airyTrees:trees,frustum,cullPoint(cam.eye),sceneHeight,detailed,lod,culling,vegetation,visible,cover&&!activeDense);
         totalStatic+=vegetation.baseline;submittedStatic+=vegetation.submitted;drawsStatic+=visible.size();
         bind(activeAiry?airyTreeMesh:treeMesh);
-        staticApiDraws+=drawSpans(visible,false,multi);
+        // The existing tree batch contains no Earth or Grass terrain.
+        // Only the optional tree shader owns units 7/0 during this draw;
+        // the unified/environment/actor shaders remain unchanged.
+        if(detailed&&textured&&barkReady&&!visible.empty()){
+            activeBark=relief?2:1;
+            gl.UseProgram(barkProgram);setActorView(barkU,cam,activeBark,activeShadow,atmosphere,1.72f*screenH/screenW);
+            gl.Uniform1i(barkTier,activeBark);gl.Uniform1i(barkMeadow,activeMeadow);
+            gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,barkTextures[0]);
+            gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,barkTextures[1]);
+            staticApiDraws+=drawSpans(visible,false,multi);
+            restoreBarkBindings();
+        }else staticApiDraws+=drawSpans(visible,false,multi);
         // The alternate buffer contains only trees. Preserve the separately
         // stored original ground cover on devices with no dense instancing.
         if(activeAiry&&cover&&!activeDense){
@@ -1301,6 +1358,8 @@ public:
     std::size_t denseGrassReuses()const{return grassReuses;}
     const std::array<std::size_t,2>& denseGrassPatches()const{return grassSelection.patches;}
     bool stonePhotoAvailable()const{return stoneReady;}
+    bool barkPhotoAvailable()const{return barkReady;}
+    int barkPhotoTier()const{return activeBark;}
     int stonePhotoTier()const{return activeStone;}
     std::size_t stoneFacingVertices()const{return stoneVertices;}
     std::size_t stoneFacingDraws()const{return stoneDraws;}
@@ -1865,6 +1924,56 @@ public:
         gl.Uniform1i(photoMode,0);gl.Uniform1i(detail,0);
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.BindTexture(GL_TEXTURE_2D,0);
         return valid&&check();
+    }
+    bool barkPhotoSmoke(){
+        if(!barkReady)return false;
+        begin(96,96);if(!scaledTarget(96,96))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        gl.UseProgram(barkProgram);gl.Uniform1i(barkU.shadowQuality,0);gl.Uniform1i(barkU.detail,2);
+        gl.Uniform1i(barkMeadow,0);gl.Uniform1i(barkU.atmosphere,0);gl.Uniform2f(barkU.projection,1,1);
+        gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);
+        gl.ActiveTexture(GL_TEXTURE4);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[1]);
+        gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,barkTextures[0]);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,barkTextures[1]);
+        using Image=std::array<unsigned char,96*96*4>;
+        unsigned colorCount=0,reliefCount=0,controls=0;bool valid=true;
+        for(unsigned plane=0;plane<3;plane++)for(float sign:{-1.f,1.f}){
+            const CullPoint n=plane==0?CullPoint{0,sign,0}:plane==1?CullPoint{sign,0,0}:CullPoint{0,0,sign};
+            const CullPoint U=plane==1?CullPoint{0,0,1}:CullPoint{1,0,0},V=plane==0?CullPoint{0,0,1}:CullPoint{0,1,0};
+            const auto mesh=[&](float r,float chart,Surface material){
+                const auto v=[&](float u,float w){
+                    return Vertex{U.x*u+V.x*w,U.y*u+V.y*w,U.z*u+V.z*w,n.x,n.y,n.z,93.f/255,70.f/255,46.f/255,chart,u*.8f,w*.8f,float(material),.90f};
+                };
+                const auto a=v(-r,-r),b=v(r,-r),c=v(r,r),d=v(-r,r);
+                return std::vector<Vertex>{a,b,c,a,c,d};
+            };
+            const auto render=[&](float distance,int tier,float chart,Surface material){
+                gl.Uniform3f(barkU.eye,n.x*distance,n.y*distance,n.z*distance);
+                gl.Uniform3f(barkU.right,U.x,U.y,U.z);gl.Uniform3f(barkU.up,V.x,V.y,V.z);
+                gl.Uniform3f(barkU.forward,-n.x,-n.y,-n.z);gl.Uniform1i(barkTier,tier);
+                gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+                upload(stream,mesh(distance*1.25f,chart,material),GL_STREAM_DRAW);gl.DrawArrays(GL_TRIANGLES,0,6);
+                Image image{};gl.ReadPixels(0,0,96,96,GL_RGBA,GL_UNSIGNED_BYTE,image.data());return image;
+            };
+            const float chart=float(64*(plane+1))/255.f;
+            const auto old=render(3,0,chart,Surface::Bark),photo=render(3,1,chart,Surface::Bark),relief=render(3,2,chart,Surface::Bark);
+            unsigned changed=0,detailChanged=0;
+            for(std::size_t i=0;i<old.size();i+=4){
+                changed+=std::abs(int(old[i])-int(photo[i]))>5;
+                detailChanged+=std::abs(int(photo[i])-int(relief[i]))>2;
+            }
+            valid=valid&&changed>300&&detailChanged>100;colorCount+=changed;reliefCount+=detailChanged;
+            valid=valid&&render(32,0,chart,Surface::Bark)==render(32,2,chart,Surface::Bark);
+            valid=valid&&render(3,0,1,Surface::Bark)==render(3,2,1,Surface::Bark);
+            valid=valid&&render(3,0,chart,Surface::GrassBlade)==render(3,2,chart,Surface::GrassBlade);
+            controls+=3;
+        }
+        gl.Uniform1i(barkTier,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
+        gl.Disable(GL_DEPTH_TEST);restoreBarkBindings();
+        const bool clean=check();
+        std::cout<<"Bark photo six-direction color/relief="<<colorCount<<"/"<<reliefCount<<"; controls="<<controls<<"; clean="<<clean<<"\n";
+        return valid&&clean;
     }
     bool stoneFacingSmoke(){
         if(!stoneReady)return false;

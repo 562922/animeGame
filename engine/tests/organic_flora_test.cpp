@@ -20,7 +20,16 @@ void check(const std::vector<Face>& mesh,std::size_t budget,bool high){
             for(float uv:f.uv[i])assert(std::isfinite(uv));
             top=std::max(top,p.y);
         }
-        if(f.surface==Surface::Bark){assert(f.castsShadow);++bark;}
+        if(f.surface==Surface::Bark){
+            assert(f.castsShadow);++bark;
+            const auto chart=barkChart(f);assert(chart==64||chart==128||chart==192);
+            for(unsigned i=0;i<3;i++){
+                const auto p=f.points[i];const auto uv=f.uv[i];
+                if(chart==64)assert(uv[0]==p.x&&uv[1]==p.z);
+                else if(chart==128)assert(uv[0]==p.z&&uv[1]==p.y);
+                else assert(uv[0]==p.x&&uv[1]==p.y);
+            }
+        }
         else if(f.surface==Surface::Canopy){assert(f.castsShadow);++crown;}
         else{assert(f.surface==Surface::Foliage&&!f.castsShadow);++leaves;}
     }
@@ -48,7 +57,7 @@ void checkRoot(std::uint32_t seed){
     std::map<Edge,unsigned> edges;
     unsigned connected=0,rootTips=0;
     for(const auto& f:root){
-        assert(f.surface==Surface::Bark&&f.smooth&&f.castsShadow);
+        assert(f.surface==Surface::Bark&&f.smooth&&f.castsShadow);assert(barkChart(f)!=255);
         const auto area=cross(f.points[2]-f.points[0],f.points[1]-f.points[0]);
         assert(dot(area,area)>1e-10f&&dot(area,f.normals[0]+f.normals[1]+f.normals[2])>0.f);
         for(unsigned j=0;j<3;j++){
