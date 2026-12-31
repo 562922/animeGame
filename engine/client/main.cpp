@@ -1547,7 +1547,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     std::size_t maxStoneVertices=0,maxStoneDraws=0;
     std::size_t maxGrassInstances=0,maxGrassTriangles=0,maxGrassBytes=0,maxGrassDraws=0,sumGrassBytes=0,sumGrassUploads=0,sumGrassReuses=0;
     unsigned startStaticBakes=0,startStaticCopies=0,startStaticFullDraws=0,startShadowUpdates=0,startShadowReuses=0;
-    std::uint64_t startStaticVertices=0,workloadDigest=14695981039346656037ull;
+    std::uint64_t startStaticVertices=0,startDepthDiscards=0,workloadDigest=14695981039346656037ull;
     BenchClock::time_point previousStart{};
     const auto size=[&](int& w,int& h){if(gpu)SDL_GL_GetDrawableSize(window,&w,&h);else SDL_GetRendererOutputSize(renderer,&w,&h);};
     size(expectedW,expectedH);
@@ -1588,6 +1588,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
             timer->begin();
         }
         if(measured&&route==0&&gpu){
+            startDepthDiscards=gpu->sceneDepthDiscards();
             startStaticBakes=gpu->bakedStaticShadows();startStaticCopies=gpu->copiedStaticShadows();
             startStaticFullDraws=gpu->fullStaticShadowDraws();startStaticVertices=gpu->drawnStaticShadowVertices();
             startShadowUpdates=gpu->updatedShadows();startShadowReuses=gpu->reusedShadows();
@@ -1668,7 +1669,14 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     std::cout<<"Detail tier="<<(app.detailed()?"high":app.settings.quality==Quality::Low?"low":"medium")
         <<"; LOD reference height="<<(options.fixedLod?expectedH:sceneH)
         <<"; fixed LOD="<<options.fixedLod<<"\n";
-    if(gpu)std::cout<<"Submitted count digest="<<workloadDigest<<"\n";
+    if(gpu){
+        const auto discarded=gpu->sceneDepthDiscards()-startDepthDiscards;
+        if(discarded!=(measuredScale&&gpu->sceneDepthDiscardRequested()&&gpu->sceneDepthDiscardAvailable()?options.frames:0u)){
+            std::cerr<<"Unexpected scaled depth discard count; no completed result\n";return 1;
+        }
+        std::cout<<"Submitted count digest="<<workloadDigest<<"\n";
+        std::cout<<"Scaled depth discard requested="<<gpu->sceneDepthDiscardRequested()<<"; API="<<gpu->sceneDepthDiscardPath()<<"; measured calls="<<discarded<<"\n";
+    }
     std::cout<<"Shadows requested="<<app.shadows<<" actual tier="<<activeShadow<<"; culling="<<app.culling
         <<"; relief="<<app.relief<<"; vegetation LOD="<<app.lod<<"; atmosphere="<<app.atmosphere
         <<"; sky last="<<app.skyLast<<"; ground cover="<<app.cover<<"; multi-draw="<<app.multi<<"; landscape="<<(app.modernLandscape?"stitched":"legacy")<<"; scenery="<<app.sceneryEnabled<<"; organic trees="<<app.organicTrees<<"; compact tree shadow proxy="<<(app.organicTrees&&!app.fullTreeShadows)<<"; compact rock shadow proxy="<<(app.sceneryEnabled&&!app.fullRockShadows)
@@ -1722,9 +1730,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,noPhotoBark=false,legacyGrassLight=false,uncachedProfiles=false,unifiedMaterialShader=false;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,noPhotoBark=false,legacyGrassLight=false,uncachedProfiles=false,unifiedMaterialShader=false,discardSceneDepth=false;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;unsigned meshFrames=0;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--discard-scene-depth")discardSceneDepth=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],96,20000);
         if(!v){std::cerr<<"--mesh-benchmark expects 96..20000 poses\n";return 2;}meshFrames=*v;
     }else if(a=="--benchmark"&&i+1<argc){
@@ -1817,6 +1825,8 @@ int main(int argc,char** argv){
                 }
                 gpu=std::make_unique<aincrad_render::Gpu>();gpu->init(low,high,lowCast,highCast,lowRanges,highRanges,trees,treeRanges,asset?&*asset:nullptr,meadowAsset?&*meadowAsset:nullptr,app.renderScratch.vegetation.cards,app.renderScratch.vegetation.cardRanges,photoLeaves?&*photoLeaves:nullptr,fullMeadowSampling,!unifiedMaterialShader,!legacyMeadow,!legacyGrassLight);
                 gpu->staticShadowCache(!noStaticShadowCache);
+                gpu->discardSceneDepth(discardSceneDepth);
+                std::cout<<"Scaled depth discard: "<<gpu->sceneDepthDiscardPath()<<"; requested="<<gpu->sceneDepthDiscardRequested()<<"\n";
                 std::cout<<"Material shaders: "<<(gpu->splitMaterialShaders()?"specialized environment and actors":"unified fallback/reference")<<"\n";
                 std::cout<<"Static shadow cache: "<<(gpu->staticShadowCacheAvailable()?"GLES3 color + depth copy":"full caster raster fallback")<<"\n";
                 if(gpu->photoLeafAvailable()&&!solidCanopy&&!noLeafCards&&!legacyTrees){
@@ -2042,6 +2052,7 @@ int main(int argc,char** argv){
         if(smoke&&issue&&scripted==0&&app.game){std::cerr<<"Offline menu launched a network session unexpectedly\n";cleanup();return 1;}
         if(smoke&&frame>=(motionSmoke?311:155)) {
             bool ok=(!motionSmoke||(motionTrace&&smoothSamples==108&&turnSamples==108&&clock.ticks()==156))&&modelTest&&shadowToggleTest&&shadowTierTest&&(!orbitSmoke||(app.game&&std::abs(app.game->yaw())>1.f))&&(touchSmoke?(app.touchVisible&&app.settings.renderScale==70&&(gpu?gpu->didScale():app.sceneTarget!=nullptr)):app.privatePerm)&&!app.perm&&app.selection==0&&app.game&&app.game->position().z>4.f&&app.game->position().z<4.4f&&saved&&app.game->defeats()>0&&(!gpu||gpu->check());
+            if(gpu)std::cout<<"Scaled depth discard calls during smoke: "<<gpu->sceneDepthDiscards()<<"\n";
             if(motionSmoke)std::cout<<"120 Hz synthetic presentation: "<<smoothSamples<<" half-tick moving samples, "<<turnSamples<<" orbit samples, "<<clock.ticks()<<" simulation ticks; "<<(motionTrace&&smoothSamples==108&&turnSamples==108&&clock.ticks()==156?"PASS":"FAIL")<<"\n";
             if(profile&&!renderMs.empty()){
                 std::sort(renderMs.begin(),renderMs.end());

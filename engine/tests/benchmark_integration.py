@@ -68,6 +68,21 @@ if args.gpu:
     disabled = run("--gpu", *common, "--benchmark-cap", "0", "--benchmark-no-gpu-timer")
     assert verify(disabled)[1] == state, disabled
     assert "GPU elapsed query unavailable: disabled" in disabled, disabled
+    def verify_depth(output, requested, scaled, frames=60):
+        m = re.search(r"Scaled depth discard requested=(\d+); API=(GLES3 core|EXT|unavailable); measured calls=(\d+)", output)
+        assert m and int(m[1]) == requested, output
+        assert int(m[3]) == (frames if requested and scaled and m[2] != "unavailable" else 0), output
+        return m[2]
+    verify_depth(gl, 0, True)
+    verify_depth(disabled, 0, True)
+    retained = run("--gpu", *common, "--benchmark-cap", "0", "--discard-scene-depth")
+    assert verify(retained)[1] == state
+    verify_depth(retained, 1, True)
+    direct = run("--gpu", "--benchmark", "60", "--benchmark-warmup", "30",
+                 "--benchmark-size", "640x420", "--scale", "100",
+                 "--benchmark-no-vsync", "--benchmark-cap", "0", "--discard-scene-depth")
+    assert "scale applied=0" in direct
+    verify_depth(direct, 1, False)
     controlled = ("--gpu", "--benchmark", "60", "--benchmark-warmup", "30",
                   "--benchmark-size", "640x420", "--benchmark-cap", "0",
                   "--benchmark-no-vsync", "--benchmark-high-quality")
@@ -81,6 +96,8 @@ if args.gpu:
         assert f"Detail tier=high; LOD reference height={lod}; fixed LOD={fixed}" in out, out
         assert "actual tier=2" in out and "Benchmark complete" in out, out
         assert re.search(r"Route final state: (.*)", out)[1] == state, out
+    for out in (fixed70,fixed85,adaptive70):
+        verify_depth(out, 0, True)
     digest = lambda out: re.search(r"Submitted count digest=(\d+)", out)[1]
     assert digest(fixed70) == digest(fixed85), (fixed70, fixed85)
 print("Benchmark CLI, fixed preset/route, cap cadence and fallback integration passed")

@@ -1814,3 +1814,50 @@ sensitivity but does not isolate all pipeline costs or guarantee that
 differences between the separate series exceed host scheduling noise.
 Renderer settings are unchanged outside the diagnostic mode. No
 physical GPU or 120 FPS device qualification has been established.
+
+### Experimental transient scaled-scene depth attachment
+
+A private scaled framebuffer has a depth renderbuffer that is cleared
+before every world pass and never read after the world/sky render. The
+`--discard-scene-depth` experiment allows the current GLES context to
+discard only GL_DEPTH_ATTACHMENT immediately before switching back to
+the drawable and blitting the retained color. It does not invalidate
+the default framebuffer, color attachment, shadow maps or debug
+readback targets. Use GLES3 core glInvalidateFramebuffer or (only
+if advertised) GLES2 GL_EXT_discard_framebuffer with a valid entry
+point. Missing support or native-resolution rendering is a no-op.
+The hint is **off by default**, including on mobile, pending physical
+tile-GPU measurements. It is not a guaranteed bandwidth saving.
+
+References: [Arm framebuffer handling](https://developer.arm.com/community/arm-community-blogs/b/mobile-graphics-and-gaming-blog/posts/mali-performance-2-how-to-correctly-handle-framebuffers),
+[Khronos EXT discard framebuffer](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_discard_framebuffer.txt).
+
+Correctness: mock API dispatch verifies core/EXT, unavailable and
+disabled paths, exact one depth attachment and no direct path.
+Actual GLES3 core and forced GLES2 EXT, 85% orbit and multi-touch
+85-to-70% routes, produced byte-identical framebuffer screenshots
+with and without the hint, each enabled run issuing 154 discard
+calls, each disabled run zero. Native 100% High and SDL fallback
+also match the preceding commit exactly. The integration test checks
+measured call counts for all scaled frames and zero for the direct
+drawable and disabled paths.
+
+At fixed High quality, 70% scaled target (672×420), fixed 600 reference
+height, 960×600 output, software Mesa GLES3, uncapped and VSync off,
+60 warm-up/240 measured frames per run:
+
+| Trial | Mean loop (ms) | Mean GPU elapsed query (ms) | Discard calls |
+| --- | ---: | ---: | ---: |
+| Retain | 306.501 | 295.705 | 0 |
+| Discard | 329.991 | 318.435 | 240 |
+| Discard | 323.860 | 312.662 | 240 |
+| Retain | 274.524 | 264.278 | 0 |
+
+All four runs had the same route endpoint, 239/240 completed GPU
+samples, and submitted-count digest 10174699211597706291. The
+hint did not improve this software-driver workload; mean loop and
+GPU query timings were approximately 12.5% and 12.7% higher,
+respectively, in these noisy host runs. It remains explicit opt-in
+for controlled physical tiler tests. A supported physical mobile GPU,
+bandwidth counters where available, and independent frame/image
+comparisons are required before selecting it automatically.

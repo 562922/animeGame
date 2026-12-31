@@ -16,6 +16,7 @@
 #include "stone_facing.hpp"
 #include "shaders.hpp"
 #include "gpu_timer.hpp"
+#include "transient_depth.hpp"
 #ifndef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
 #define SDL_USE_BUILTIN_OPENGL_DEFINITIONS
 #endif
@@ -68,6 +69,7 @@ struct Gl {
     DrawInstancedProc DrawInstanced{};DivisorProc Divisor{};
     using BlitFramebufferProc=void (GL_APIENTRYP)(GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLbitfield,GLenum);
     BlitFramebufferProc BlitFramebuffer{};
+    TransientDepth transientDepth;
     const char* instancePath{"unavailable"};
     void load(){
 #define LOAD(type,name) name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));if(!name)throw std::runtime_error("Missing GL function " #name);
@@ -80,6 +82,7 @@ struct Gl {
         const bool core=std::strncmp(v,"OpenGL ES ",10)==0&&v[10]>='3'&&v[10]<='9';
         // Only GLES3 core has the color + depth framebuffer copy contract
         // used below. Do not infer extension support from a non-null proc.
+        transientDepth.load(core,SDL_GL_ExtensionSupported("GL_EXT_discard_framebuffer"),SDL_GL_GetProcAddress);
         if(core)BlitFramebuffer=reinterpret_cast<BlitFramebufferProc>(SDL_GL_GetProcAddress("glBlitFramebuffer"));
         const auto instancing=[&](const char* draw,const char* divisor,const char* path){
             const auto d=reinterpret_cast<DrawInstancedProc>(SDL_GL_GetProcAddress(draw));
@@ -1324,6 +1327,9 @@ public:
         }
         gl.Disable(GL_DEPTH_TEST);
         if(scaleApplied){
+            // All world depth users have finished. Color is still needed
+            // by the blit; next frame clears depth before any scene draw.
+            gl.transientDepth.finishScaledScene(true);
             gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
             gl.BindTexture(GL_TEXTURE_2D,color);fullscreen(blitProgram);gl.BindTexture(GL_TEXTURE_2D,0);
         }
@@ -1381,6 +1387,11 @@ public:
     bool fullMeadowSamples()const{return fullMeadowSampling;}
     bool meadowPhotoAvailable()const{return meadowReady;}
     int meadowPhotoTier()const{return activeMeadow;}
+    void discardSceneDepth(bool requested){gl.transientDepth.request(requested);}
+    bool sceneDepthDiscardRequested()const{return gl.transientDepth.enabled();}
+    bool sceneDepthDiscardAvailable()const{return gl.transientDepth.available();}
+    const char* sceneDepthDiscardPath()const{return gl.transientDepth.path();}
+    std::uint64_t sceneDepthDiscards()const{return gl.transientDepth.count();}
     bool didScale()const{return scaleApplied;}
     int sceneWidth()const{return scaleApplied?targetW:screenW;}
     int sceneHeight()const{return scaleApplied?targetH:screenH;}
