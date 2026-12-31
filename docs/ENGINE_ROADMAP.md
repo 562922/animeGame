@@ -4947,3 +4947,112 @@ Clean CMake 3.31.10 Release built the explicit SDL client and all test
 targets using the previously verified matching SDL 2.32.4 headers/runtime
 adapter. All 40 CTests passed in 1.91 s, including forest attachments,
 asset copies and input edge regression.
+
+### 128-pixel native forest impostors and expanded High band
+
+The original natural woodland atlas can now bake its existing 16
+directional views at 128×128 pixels per tile, twice the linear
+resolution of the previous 64×64 tier. Both versions use the same
+original rich bake-only geometry, view directions, world extents,
+color/normal premultiplication and 2×2 coverage supersampling.
+The old 256×256 pair stays available for lower presets and fallback;
+the new High pair is 512×512 each (2,097,152 extra base RGBA bytes;
+2,796,200 bytes including complete mip chains, about 2.67 MiB).
+No extra live shader texture lookup or sampler unit, draw or instance
+format. The existing vertex shader receives the tile resolution
+uniform and samples half-texel-inset bounds of the correct tile.
+
+Power-of-two tile alignment keeps mip footprints independent through
+the 4×4 atlas (one texel per view). For the new High pair only,
+override the final cross-view 2×2 and 1×1 mip levels with transparent
+texels; ES2 retains a complete mip chain, and subpixel trees fade
+instead of blending with neighboring directional views. The same
+premultiplied coverage and normal validation applies to both atlas
+sizes, with scaled gutter/coverage bounds. GPU capacity and upload
+errors fall back to the original 64px atlas without losing forest
+meshes. High uses the 128px natural pair by default;
+`--legacy-forest-atlas-resolution` restores the 64px pair,
+`--high-forest-atlas` explicitly requests High. Non-natural
+and disabled-atlas paths remain unchanged, and lower presets always
+bind the original pair.
+
+High 128px permits a wider mid-mesh-to-card hysteresis band:
+enter below 72 projected pixels, retain until 84 (formerly 50/62);
+near meshes selected by baseline hysteresis are **never** reduced.
+Switching atlas resolution resets only the expanded-band card history,
+not baseline tier history. Same instance coordinates, culling bounds,
+view extents and world/game state. In the actual fixed test frustum,
+29→47 cards, 2,698→422 triangles, 49→49 visible instances and
+baseline near selection unchanged. The ordinary straight gameplay
+capture has 43 forest instances, 2,848→410 triangles,
+5→4 draw calls and 24→41 impostors, with zero additional steady
+instance upload bytes; this is optimization of the scenic pass,
+not the full frame budget.
+
+Strict UBSan forest tests preserve both old atlas variants' exact
+bytes, deterministic 128px bake (including when clustered live
+meshes are selected), all sixteen direction extents, complete
+premultiplied coverage/mip checks, placement/cull/LOD regressions.
+Partial coverage samples 2,902→7,090; 3,914 downsampled texels differ
+by over three coverage levels, maintaining per-view coverage bounds.
+O2 CPU bake timings on this host (64/128/128/64/64/128):
+76.114/132.220/125.823/72.341/66.045/128.985 ms. Deterministic
+base-map digest 4199892822873015996 (64) and 5842206564373573007
+(128). This is a one-time optional High initialization cost, not
+per-frame work. Actual GPU 64/128 card readback for both species
+and two angles: coverage 5,038/4,906, 1,662 pixels differ by over
+three levels; four exact lower-preset comparisons and 28 actual
+band/draw-count checks pass, including switching back to the
+legacy band after a High card and preserving a near-tier mesh.
+
+Actual High straight capture differs above three levels on
+6,064 pixels, 5,227 above five, mean .1720/255. The original
+far woodland seen through the gateway has more detailed irregular
+leaf silhouettes and less faceted canopy volume (same original
+rich bake, now shown at appropriate projected size). The new
+High screenshot `a4495a217fbb8c28bdbc4019040ec13f0d33d72f0fd5c1804d03e8905fff4762`
+and legacy `501334cd30f847ff4a247cd51ad4b0becdd30539dc83251b6689691b534b6107`
+show the retained explicit fallback; the legacy frame matches the
+preceding main byte-for-byte. Still a bounded stylized original
+development scene, not photorealistic or AAA; directional cards
+retain eight azimuths per species and are not appropriate for
+the existing near mesh tier.
+Forced GLES2 matches High GLES3 exactly. Orbit High
+`54928e26dc708d0f0e89877783c166390a2b384cd5fd65f6ad3b86375659ff74`
+differs on 2,696 pixels above three levels, 2,008 above five,
+mean .0706/255; legacy orbit identical to prior main. GPU 85→70
+touch and SDL touch captures unchanged. No-impostor and legacy
+atlas-art smoke paths pass. Strict native C++17, eight Node tests,
+isolated legacy smoke and all 170 synthetic input edge checks pass.
+
+Mesa llvmpipe 960×600 High, 60 warm-up/240 measured route frames,
+uncapped/no VSync. Same executable, 64/128/128/64 followed by reverse:
+
+| Mode | Full loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| 64px 1 | 32.622 | 31.679 |
+| 128px 1 | 33.095 | 32.036 |
+| 128px 2 | 32.410 | 31.419 |
+| 64px 2 | 32.946 | 31.918 |
+| 128px 3 | 34.647 | 33.552 |
+| 64px 3 | 32.715 | 31.730 |
+| 64px 4 | 35.671 | 34.359 |
+| 128px 4 | 30.840 | 29.933 |
+
+Each run has 239/240 GPU queries, unchanged actor camera/light
+indices 5,441,880 each, fixed route x=2.318 z=2.613 yaw=1.467
+defeated=1. Per-mode submitted-count digest 6334279981632609296
+(64px) and 574601944808059608 (128px); forest-specific change
+reduces peak triangles 3,468→1,212 (65.1%), peak draws 5→4,
+same 57 peak instances, 37→53 peak cards. Instance uploads
+42,408→56,184 bytes over the route as more objects cross the new
+band. First grouped frame times are effectively tied, second
+slightly favorable for 128px, with substantial host variation.
+Retain High visual improvement and measured reduction in forest
+geometry/draws, but do not claim universal or full-frame speedup.
+All measured frames exceed 8.33ms; no physical 120 FPS proof.
+
+Clean native Release CMake build explicitly compiled the SDL2 client
+and all test targets with the verified matching SDL2 2.32.4 adapter.
+All 40 CTests passed (2.29 s), including the expanded forest test,
+input queue and runtime asset copy checks.

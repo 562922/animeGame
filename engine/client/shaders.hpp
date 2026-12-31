@@ -958,7 +958,7 @@ attribute vec2 aPosition,aMaterial,aRotation;
 attribute vec4 aInstance;
 uniform mediump vec3 uEye,uRight,uUp,uForward;
 uniform mediump vec2 uProjection;
-uniform mediump float uVariant;
+uniform mediump float uVariant,uTileResolution;
 varying mediump vec2 vUv,vRotation;
 varying mediump float vDepth;
 void main(){
@@ -970,7 +970,7 @@ void main(){
     float octant=mod(floor(atan(local.x,z)*1.273239545+.5)+8.0,8.0);
     float tile=uVariant*8.0+octant;
     vec2 tileXY=vec2(mod(tile,4.0),floor(tile/4.0));
-    vUv=(tileXY*64.0+vec2(.5)+aMaterial*63.0)/256.0;
+    vUv=(tileXY*uTileResolution+vec2(.5)+aMaterial*(uTileResolution-1.0))/(4.0*uTileResolution);
     vec3 right=vec3(-dir.y,0.0,dir.x);
     vec3 p=aInstance.xyz+(right*aPosition.x+vec3(0.0,aPosition.y,0.0))*aInstance.w;
     vRotation=aRotation;

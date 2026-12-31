@@ -153,10 +153,10 @@ class Gpu {
     std::vector<distant_forest::Placement> forestPlacements;
     distant_forest::Selection forestSelection;
     std::array<std::vector<distant_forest::Instance>,distant_forest::templateCount> forestUploaded;
-    bool forestReady{},fullForestLod{},forestImpostorReady{},naturalForestAtlas{},wideForestRequested{};
-    GLuint forestImpostorProgram{},forestImpostorTextures[2]{},forestImpostorQuads[2]{};
+    bool forestReady{},fullForestLod{},forestImpostorReady{},naturalForestAtlas{},wideForestRequested{},forestHighAtlasReady{};
+    GLuint forestImpostorProgram{},forestImpostorTextures[2]{},forestHighImpostorTextures[2]{},forestImpostorQuads[2]{};
     ForestUniforms forestImpostorU{};
-    GLint forestVariant{};
+    GLint forestVariant{},forestTileResolution{};
     std::array<float,2> forestImpostorRadius{};
     std::size_t forestImpostors{};
     std::size_t forestInstances{},forestTriangles{},forestDraws{},forestBytes{};
@@ -545,12 +545,50 @@ class Gpu {
     }
     void releaseForestImpostors(){
         if(gl.DeleteBuffers)gl.DeleteBuffers(2,forestImpostorQuads);
-        if(gl.DeleteTextures)gl.DeleteTextures(2,forestImpostorTextures);
+        if(gl.DeleteTextures){gl.DeleteTextures(2,forestImpostorTextures);gl.DeleteTextures(2,forestHighImpostorTextures);}
         if(forestImpostorProgram&&gl.DeleteProgram)gl.DeleteProgram(forestImpostorProgram);
-        for(unsigned i=0;i<2;i++)forestImpostorQuads[i]=forestImpostorTextures[i]=0;
-        forestImpostorProgram=0;forestImpostorReady=false;naturalForestAtlas=false;
+        for(unsigned i=0;i<2;i++)forestImpostorQuads[i]=forestImpostorTextures[i]=forestHighImpostorTextures[i]=0;
+        forestImpostorProgram=0;forestImpostorReady=false;naturalForestAtlas=false;forestHighAtlasReady=false;
     }
-    void initForestImpostors(const distant_forest::Templates& t,bool natural){
+    void initHighForestAtlas(const distant_forest::Templates& t){
+        // The 64px pair remains allocated for lower presets and any
+        // failed High allocation. Both modes use the same quad/draw,
+        // two texture units, local normals and directional indexing.
+        try{
+            GLint maximum{};gl.GetIntegerv(GL_MAX_TEXTURE_SIZE,&maximum);
+            if(maximum<forest_impostor::highAtlasSize)throw std::runtime_error("High forest atlas exceeds texture capacity");
+            const auto atlas=forest_impostor::makeAtlas(t,true,true);
+            if(!forest_impostor::validAtlas(atlas))throw std::runtime_error("Invalid high forest atlas");
+            gl.GenTextures(2,forestHighImpostorTextures);
+            for(unsigned i=0;i<2;i++){
+                gl.ActiveTexture(GL_TEXTURE1+(i?4:0));gl.BindTexture(GL_TEXTURE_2D,forestHighImpostorTextures[i]);
+                gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,atlas.size(),atlas.size(),0,GL_RGBA,GL_UNSIGNED_BYTE,atlas.rgba[i].data());
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+                gl.GenerateMipmap(GL_TEXTURE_2D);
+                // Through the aligned 4x4 atlas (one texel/view),
+                // mip footprints are wholly inside individual tiles.
+                // On ES2 a complete mip chain is mandatory; replace
+                // the final cross-tile 2x2/1x1 levels with transparent
+                // texels so subpixel trees fade rather than mix views.
+                constexpr std::array<std::uint8_t,16> transparent{};
+                gl.TexImage2D(GL_TEXTURE_2D,8,GL_RGBA,2,2,0,GL_RGBA,GL_UNSIGNED_BYTE,transparent.data());
+                gl.TexImage2D(GL_TEXTURE_2D,9,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,transparent.data());
+                if(!forestHighImpostorTextures[i]||gl.GetError()!=GL_NO_ERROR)
+                    throw std::runtime_error("High forest texture allocation failed");
+            }
+            forestHighAtlasReady=true;
+            std::cout<<"High forest atlas: 16 natural 128px color/normal views; independent mip tail\n";
+        }catch(const std::exception& e){
+            std::cerr<<"Optional High forest atlas fallback: "<<e.what()<<"\n";
+            gl.DeleteTextures(2,forestHighImpostorTextures);
+            forestHighImpostorTextures[0]=forestHighImpostorTextures[1]=0;forestHighAtlasReady=false;
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        }
+    }
+    void initForestImpostors(const distant_forest::Templates& t,bool natural,bool high){
         try{
             auto atlas=forest_impostor::makeAtlas(t,natural);
             if(natural&&!forest_impostor::validAtlas(atlas)){
@@ -561,7 +599,7 @@ class Gpu {
             gl.UseProgram(forestImpostorProgram);
             const auto loc=[&](const char* name){return gl.GetUniformLocation(forestImpostorProgram,name);};
             forestImpostorU={loc("uEye"),loc("uRight"),loc("uUp"),loc("uForward"),loc("uProjection"),loc("uAtmosphere")};
-            forestVariant=loc("uVariant");gl.Uniform1i(loc("uAtlasColor"),1);gl.Uniform1i(loc("uAtlasNormal"),5);
+            forestVariant=loc("uVariant");forestTileResolution=loc("uTileResolution");gl.Uniform1f(forestTileResolution,64.f);gl.Uniform1i(loc("uAtlasColor"),1);gl.Uniform1i(loc("uAtlasNormal"),5);
             gl.GenTextures(2,forestImpostorTextures);gl.GenBuffers(2,forestImpostorQuads);
             for(unsigned i=0;i<2;i++){
                 gl.ActiveTexture(GL_TEXTURE1+(i?4:0));gl.BindTexture(GL_TEXTURE_2D,forestImpostorTextures[i]);
@@ -579,6 +617,7 @@ class Gpu {
             }
             if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Forest impostor GPU initialization failed");
             forestImpostorReady=true;naturalForestAtlas=natural;std::cout<<"Distant forest ultra impostors: 16 "<<(natural?"natural foliage":"original")<<" color/normal views\n";
+            if(high&&natural)initHighForestAtlas(t);
         }catch(const std::exception& e){
             std::cerr<<"Optional forest impostor fallback: "<<e.what()<<"\n";releaseForestImpostors();
             for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
@@ -597,7 +636,8 @@ class Gpu {
     template<class Camera>
     void drawForest(const Camera& cam,const Frustum& f,int sceneHeight,bool culling,bool lod,bool detailed,int atmosphere){
         using V=distant_forest::Vertex;using I=distant_forest::Instance;
-        distant_forest::select(forestPlacements,f,cullPoint(cam.eye),sceneHeight,culling,lod,detailed,forestSelection,fullForestLod,forestImpostorReady?&forestImpostorRadius:nullptr,wideForestRequested&&naturalForestAtlas);
+        const bool highCards=detailed&&forestHighAtlasReady;
+        distant_forest::select(forestPlacements,f,cullPoint(cam.eye),sceneHeight,culling,lod,detailed,forestSelection,fullForestLod,forestImpostorReady?&forestImpostorRadius:nullptr,wideForestRequested&&naturalForestAtlas,highCards);
         gl.UseProgram(forestProgram);
         gl.Uniform3f(forestU.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(forestU.right,cam.right.x,cam.right.y,cam.right.z);
         gl.Uniform3f(forestU.up,cam.up.x,cam.up.y,cam.up.z);gl.Uniform3f(forestU.forward,cam.forward.x,cam.forward.y,cam.forward.z);
@@ -637,8 +677,10 @@ class Gpu {
             gl.Uniform3f(u.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(u.right,cam.right.x,cam.right.y,cam.right.z);
             gl.Uniform3f(u.up,cam.up.x,cam.up.y,cam.up.z);gl.Uniform3f(u.forward,cam.forward.x,cam.forward.y,cam.forward.z);
             gl.Uniform2f(u.projection,1.72f*screenH/screenW,1.72f);gl.Uniform1i(u.atmosphere,atmosphere);
-            gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,forestImpostorTextures[0]);
-            gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,forestImpostorTextures[1]);
+            gl.Uniform1f(forestTileResolution,highCards?128.f:64.f);
+            const auto* atlas=highCards?forestHighImpostorTextures:forestImpostorTextures;
+            gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,atlas[0]);
+            gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,atlas[1]);
             gl.ActiveTexture(GL_TEXTURE0);
             for(unsigned variant=0;variant<2;variant++){
                 const unsigned tier=variant*3;const auto& list=forestSelection.visible[tier];if(list.empty())continue;
@@ -1324,7 +1366,7 @@ public:
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
     }
-    void initForest(bool fullLod=false,bool impostors=true,bool natural=false,bool wide=false,bool layered=false,bool compact=false,bool clustered=false){
+    void initForest(bool fullLod=false,bool impostors=true,bool natural=false,bool wide=false,bool layered=false,bool compact=false,bool clustered=false,bool highAtlas=false){
         fullForestLod=fullLod;wideForestRequested=wide;
         if(!gl.DrawInstanced||!gl.Divisor)return;
         try{
@@ -1367,7 +1409,7 @@ public:
             }
             if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Forest GPU allocation failed");
             forestReady=true;
-            if(impostors&&!fullLod)initForestImpostors(t,natural);
+            if(impostors&&!fullLod)initForestImpostors(t,natural,highAtlas);
             std::cout<<"Distant woodland "<<forestPlacements.size()<<" placements, six shared meshes; "<<(compact?"compact High-detail conifers":layered?"layered High-detail conifers":"original conifers")<<"; "<<(clustered?"clustered High-detail broadleaf":"original broadleaf")<<"\n";
         }catch(const std::exception& e){
             std::cerr<<"Optional distant forest fallback: "<<e.what()<<"\n";releaseForest();
@@ -1881,6 +1923,7 @@ public:
     bool wideForestSmoke(){
         if(!wideForestImpostorsAvailable())return true;
         begin(192,192);if(!scaledTarget(192,192))return false;
+        const bool savedHigh=forestHighAtlasReady;forestHighAtlasReady=false;
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,192,192);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
         struct Camera{CullPoint eye{0,0,0},right{1,0,0},up{0,1,0},forward{0,0,1};};
@@ -1924,13 +1967,75 @@ public:
             valid=valid&&a>200&&b>200&&b*3>a*2&&b*2<a*3&&changes>100;
             oldCovered+=a;newCovered+=b;changed+=changes;
         }
-        wideForestRequested=true;
+        wideForestRequested=true;forestHighAtlasReady=savedHigh;
         forestPlacements=std::move(saved);forestSelection.reset(forestPlacements.size());
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
         const bool clean=check();
         std::cout<<"Wide forest band actual mid/card coverage="<<oldCovered<<"/"<<newCovered
             <<"; changed pixels="<<changed<<"; hysteresis/cache/fallback="<<valid<<"; clean="<<clean<<"\n";
         return valid&&clean;
+    }
+    // Actual 64/128px card readback with the same world position,
+    // direction, quad and shader. Verify the new projected band and
+    // the lower preset's old texture pair rather than just CPU bytes.
+    bool highForestAtlasSmoke(){
+        if(!forestHighAtlasReady)return true;
+        begin(192,192);if(!scaledTarget(192,192))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,192,192);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        struct Camera{CullPoint eye{0,0,0},right{1,0,0},up{0,1,0},forward{0,0,1};};
+        const Camera cam;const Frustum f(cam,192,192);
+        auto saved=std::move(forestPlacements);
+        const auto t=distant_forest::makeTemplates();
+        const bool savedWide=wideForestRequested,savedFull=fullForestLod;
+        wideForestRequested=true;fullForestLod=false;
+        using Image=std::array<unsigned char,192*192*4>;
+        bool valid=true;unsigned changed=0,oldCovered=0,newCovered=0,controls=0,bandTests=0;
+        for(unsigned variant=0;variant<2;variant++)for(float yaw:{0.f,.78539816f}){
+            forestPlacements={distant_forest::place(t,{0,-1.7f,8,.60f,std::cos(yaw),std::sin(yaw)},variant)};
+            const float perPixel=projectedExtent(forestPlacements[0].bounds,cam.eye,1);
+            const auto read=[&](bool high,float target,bool detailed,bool reset,unsigned triangles,bool card){
+                forestHighAtlasReady=high;if(reset)forestSelection.reset(1);
+                const auto before=forestTriangles,trees=forestInstances,cards=forestImpostors,draws=forestDraws;
+                gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+                drawForest(cam,f,std::max(1,int(std::lround(target/perPixel))),false,true,detailed,0);
+                valid=valid&&forestInstances-trees==1&&forestImpostors-cards==(card?1u:0u)&&
+                    forestTriangles-before==triangles&&forestDraws-draws==1;
+                Image image{};gl.ReadPixels(0,0,192,192,GL_RGBA,GL_UNSIGNED_BYTE,image.data());return image;
+            };
+            const auto a=read(false,30,true,true,2,true),b=read(true,30,true,true,2,true);
+            unsigned ca=0,cb=0,differences=0;
+            for(std::size_t k=0;k<a.size();k+=4){
+                ca+=a[k]+a[k+1]+a[k+2]>30;cb+=b[k]+b[k+1]+b[k+2]>30;
+                differences+=std::abs(int(a[k])-int(b[k]))>3||std::abs(int(a[k+1])-int(b[k+1]))>3||
+                    std::abs(int(a[k+2])-int(b[k+2]))>3;
+            }
+            valid=valid&&ca>200&&cb*5>=ca*4&&cb*4<=ca*5&&differences>100;
+            oldCovered+=ca;newCovered+=cb;changed+=differences;
+            valid=(read(false,30,false,true,2,true)==read(true,30,false,true,2,true))&&valid;++controls;
+            const unsigned mid=unsigned(variant==1&&forestRichMid?forestRichMidCount:forestCounts[variant*3+1])/3;
+            const unsigned near=unsigned(forestCounts[variant*3+2])/3;
+            // At 60px, legacy uses the live medium mesh and High uses
+            // a detailed card. Retain that card to 78px, but never
+            // lower a baseline near mesh when its hysteresis engages.
+            read(false,60,true,true,mid,false);++bandTests;
+            read(true,60,true,true,2,true);++bandTests;
+            read(true,78,true,false,2,true);++bandTests;
+            read(true,86,true,false,near,false);++bandTests;
+            read(true,70,true,false,near,false);++bandTests;
+            read(true,58,true,false,2,true);++bandTests;
+            // Switch back to the lower-resolution band with a fresh
+            // expanded-band history, independent of prior High card.
+            read(false,58,true,false,mid,false);++bandTests;
+        }
+        forestHighAtlasReady=true;wideForestRequested=savedWide;fullForestLod=savedFull;
+        forestPlacements=std::move(saved);forestSelection.reset(forestPlacements.size());
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
+        const bool clean=check();
+        std::cout<<"High forest atlas actual 64/128 coverage="<<oldCovered<<"/"<<newCovered
+            <<"; changed="<<changed<<"; exact lower="<<controls<<"; band checks="<<bandTests
+            <<"; valid="<<valid<<"; clean="<<clean<<"\n";
+        return valid&&controls==4&&bandTests==28&&clean;
     }
     bool photoFernSmoke(){
         if(!fernReady)return false;

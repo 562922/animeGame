@@ -7,11 +7,13 @@ namespace aincrad_render::forest_impostor {
 // Eight horizontal viewing directions per species, 64x64 tiles with gutter.
 // RGB is premultiplied by geometric coverage in both maps, so normal and
 // color filtering do not introduce dark silhouettes or transparent normals.
-inline constexpr int tileSize=64,atlasSize=256,views=8;
+inline constexpr int tileSize=64,atlasSize=256,highTileSize=128,highAtlasSize=512,views=8;
 struct Extent {float halfWidth,bottom,top;};
 struct QuadVertex {float x,y,u,v;};
 static_assert(sizeof(QuadVertex)==16,"Compact billboard vertex");
 struct Atlas {
+    int tile{tileSize};
+    constexpr int size()const{return tile*4;}
     std::array<Extent,2> extent{};
     std::array<std::vector<std::uint8_t>,2> rgba{};
 };
@@ -112,11 +114,12 @@ inline std::vector<distant_forest::Vertex> naturalBakeMesh(const distant_forest:
     }
     return out;
 }
-inline Atlas makeAtlas(const distant_forest::Templates& t,bool natural=false){
-    Atlas result;
-    for(auto& m:result.rgba)m.resize(std::size_t(atlasSize)*atlasSize*4);
+inline Atlas makeAtlas(const distant_forest::Templates& t,bool natural=false,bool high=false){
+    Atlas result;result.tile=high?highTileSize:tileSize;
+    const int tile=result.tile,atlas=result.size();
+    for(auto& m:result.rgba)m.resize(std::size_t(atlas)*atlas*4);
     const auto materials=makeMaterialTexture(),canopy=flora::makeCanopyTexture();
-    constexpr int res=tileSize*2;
+    const int res=tile*2;
     const auto encode=[](float v){return std::uint8_t(std::lround(std::clamp(v,0.f,1.f)*255.f));};
     std::vector<Sample> samples(std::size_t(res)*res);
     for(unsigned type=0;type<2;type++){
@@ -158,14 +161,14 @@ inline Atlas makeAtlas(const distant_forest::Templates& t,bool natural=false){
                     out={z,col,{n.x*.5f+.5f,n.y*.5f+.5f,n.z*.5f+.5f},true};
                 }
             }
-            const unsigned tile=type*views+angle,ox=(tile%4)*tileSize,oy=(tile/4)*tileSize;
-            for(int y=0;y<tileSize;y++)for(int x=0;x<tileSize;x++){
+            const unsigned slot=type*views+angle,ox=(slot%4)*tile,oy=(slot/4)*tile;
+            for(int y=0;y<tile;y++)for(int x=0;x<tile;x++){
                 std::array<float,3> color{},normal{};unsigned hits=0;
                 for(int dy=0;dy<2;dy++)for(int dx=0;dx<2;dx++){
                     const auto& s=samples[std::size_t(y*2+dy)*res+x*2+dx];if(!s.hit)continue;
                     for(unsigned k=0;k<3;k++){color[k]+=s.rgb[k];normal[k]+=s.normal[k];}++hits;
                 }
-                const auto offset=(std::size_t(oy+y)*atlasSize+ox+x)*4;
+                const auto offset=(std::size_t(oy+y)*atlas+ox+x)*4;
                 for(unsigned k=0;k<3;k++){
                     result.rgba[0][offset+k]=encode(color[k]*.25f);
                     result.rgba[1][offset+k]=encode(normal[k]*.25f);
@@ -177,22 +180,24 @@ inline Atlas makeAtlas(const distant_forest::Templates& t,bool natural=false){
     return result;
 }
 inline bool validAtlas(const Atlas& a){
-    const auto size=std::size_t(atlasSize)*atlasSize*4;
+    if(a.tile!=tileSize&&a.tile!=highTileSize)return false;
+    const int tilePixels=a.tile,atlas=a.size(),scale=a.tile/tileSize;
+    const auto size=std::size_t(atlas)*atlas*4;
     if(a.rgba[0].size()!=size||a.rgba[1].size()!=size)return false;
     for(const auto& e:a.extent)if(!std::isfinite(e.halfWidth)||!std::isfinite(e.top)||!std::isfinite(e.bottom)||
         e.halfWidth<=0||e.bottom>=0||e.top<=0)return false;
     for(unsigned tile=0;tile<16;tile++){
         unsigned covered=0,partial=0;
-        for(int y=0;y<tileSize;y++)for(int x=0;x<tileSize;x++){
-            const auto i=(std::size_t((tile/4)*tileSize+y)*atlasSize+(tile%4)*tileSize+x)*4;
+        for(int y=0;y<tilePixels;y++)for(int x=0;x<tilePixels;x++){
+            const auto i=(std::size_t((tile/4)*tilePixels+y)*atlas+(tile%4)*tilePixels+x)*4;
             const auto coverage=a.rgba[0][i+3];
             if(a.rgba[1][i+3]!=coverage)return false;
             for(unsigned k=0;k<3;k++)if(a.rgba[0][i+k]>coverage||a.rgba[1][i+k]>coverage)return false;
-            if((x<2||x>=tileSize-2||y<2||y>=tileSize-2)&&coverage)return false;
+            if((x<2*scale||x>=tilePixels-2*scale||y<2*scale||y>=tilePixels-2*scale)&&coverage)return false;
             if(coverage>127)++covered;
             if(coverage>0&&coverage<255)++partial;
         }
-        if(covered<200||covered>3000||partial<20)return false;
+        if(covered<200u*scale*scale||covered>3000u*scale*scale||partial<20u*scale)return false;
     }
     return true;
 }

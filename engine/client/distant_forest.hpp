@@ -391,17 +391,20 @@ inline std::vector<Placement> placements(const Templates& t){
 }
 // Keep the baseline hysteresis independent of the optional wider
 // atlas band so a quality/path change has no residual LOD history.
-inline constexpr float wideEnterPixels=50.f,wideExitPixels=62.f;
+inline constexpr float wideEnterPixels=50.f,wideExitPixels=62.f,highWideEnterPixels=72.f,highWideExitPixels=84.f;
 struct Selection {
     std::vector<unsigned char> tier,wideUltra;
+    unsigned wideMode{};
     std::array<std::vector<Instance>,templateCount> visible;
-    void reset(std::size_t n){tier.assign(n,0);wideUltra.assign(n,0);for(auto& v:visible){v.clear();v.reserve(n);}}
+    void reset(std::size_t n){tier.assign(n,0);wideUltra.assign(n,0);wideMode=0;for(auto& v:visible){v.clear();v.reserve(n);}}
 };
 inline void select(const std::vector<Placement>& trees,const Frustum& f,CullPoint eye,int height,
-                   bool culling,bool lod,bool detailed,Selection& state,bool full=false,const std::array<float,2>* impostorRadius=nullptr,bool wide=false){
+                   bool culling,bool lod,bool detailed,Selection& state,bool full=false,const std::array<float,2>* impostorRadius=nullptr,bool wide=false,bool highAtlas=false){
     if(state.tier.size()!=trees.size()||state.wideUltra.size()!=trees.size())state.reset(trees.size());
     for(auto& v:state.visible)v.clear();
     const bool wideActive=wide&&impostorRadius&&detailed&&lod&&!full;
+    const unsigned mode=wideActive?(highAtlas?2u:1u):0u;
+    if(state.wideMode!=mode){std::fill(state.wideUltra.begin(),state.wideUltra.end(),0);state.wideMode=mode;}
     for(std::size_t i=0;i<trees.size();i++){
         const auto& tree=trees[i];
         const float pixels=projectedExtent(tree.bounds,eye,height);
@@ -414,7 +417,11 @@ inline void select(const std::vector<Placement>& trees,const Frustum& f,CullPoin
             // 64-pixel tiles have about 56 effective visible texels.
             // A prior card can remain until 62 px; a prior mesh switches
             // only below 50 px. Near tier is never lowered by this band.
-            if(selected==1&&pixels<(state.wideUltra[i]?wideExitPixels:wideEnterPixels))selected=0;
+            // Twice the tile resolution permits a wider High-scene
+            // card band without lowering any baseline near mesh.
+            const float enter=highAtlas?highWideEnterPixels:wideEnterPixels;
+            const float exit=highAtlas?highWideExitPixels:wideExitPixels;
+            if(selected==1&&pixels<(state.wideUltra[i]?exit:enter))selected=0;
             state.wideUltra[i]=selected==0;
         }else state.wideUltra[i]=0;
         Bounds bounds=tree.bounds;

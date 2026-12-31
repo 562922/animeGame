@@ -258,6 +258,19 @@ int main(){
     assert(run(49,true)==0&&run(49,true,true,false)==2&&run(45,true,true,true,true)==1);
     assert(run(49,true,true,true,false,false)==1&&run(49,false)==1);
     assert(run(90,true)==2&&run(70,true)==2&&run(61,true)==1&&run(49,true)==0);
+    // The high-resolution card band keeps baseline near-tier
+    // hysteresis, and changing atlas resolution clears only card history.
+    Selection highSel,highBaseline;
+    const auto runHigh=[&](float pixels,bool high,bool detailed=true,bool available=true){
+        const CullPoint eye{(bounds.lo.x+bounds.hi.x)*.5f,(bounds.lo.y+bounds.hi.y)*.5f,bounds.lo.z-.86f*600.f*extent/pixels};
+        select(one,f,eye,600,false,true,detailed,highSel,false,available?&radii:nullptr,true,high);
+        select(one,f,eye,600,false,true,detailed,highBaseline,false,available?&radii:nullptr,false);
+        assert(highSel.tier==highBaseline.tier);
+        return tier(highSel);
+    };
+    assert(runHigh(60,true)==0&&runHigh(78,true)==0&&runHigh(86,true)==2&&runHigh(70,true)==2&&runHigh(58,true)==0);
+    assert(runHigh(58,false)==1&&runHigh(60,true)==0&&runHigh(60,true,false)==1);
+    assert(runHigh(60,true)==0&&runHigh(60,true,true,false)==1);
     // Fixed real woodland frustum: the wide band may only replace the
     // previous medium mesh with a card (and conservatively admit an
     // intersecting billboard). No original visible instance is lost.
@@ -278,6 +291,18 @@ int main(){
         for(const auto& instance:oldScene.visible[k])assert(contains(newScene,instance));
     }
     assert(newCount>=oldCount&&newCards>oldCards&&newTris<oldTris&&oldScene.tier==newScene.tier);
+    Selection highScene;
+    select(p,f,cam.eye,600,true,true,true,highScene,false,&radii,true,true);
+    std::size_t highCount=0,highTris=0,highCards=0;
+    for(unsigned k=0;k<templateCount;k++){
+        highCount+=highScene.visible[k].size();highTris+=highScene.visible[k].size()*(k%3==0?2:counts[k]);
+        if(k%3==0)highCards+=highScene.visible[k].size();
+        for(const auto& instance:newScene.visible[k])assert(contains(highScene,instance));
+        if(k%3==2)assert(highScene.visible[k].size()==newScene.visible[k].size());
+    }
+    assert(highScene.tier==newScene.tier&&highCount>=newCount&&highCards>newCards&&highTris<newTris);
+    std::cout<<"High atlas band "<<newCards<<" -> "<<highCards<<" cards; "<<newTris<<" -> "<<highTris
+        <<" triangles; "<<newCount<<" -> "<<highCount<<" visible, baseline near exact PASS\n";
     std::cout<<"Wide natural atlas band "<<oldCards<<" -> "<<newCards<<" cards; "<<oldTris<<" -> "<<newTris
         <<" triangles, "<<oldCount<<" -> "<<newCount<<" visible; baseline hysteresis/fallback/culling PASS\n";
     const auto atlas=forest_impostor::makeAtlas(t),again=forest_impostor::makeAtlas(t);
@@ -346,13 +371,42 @@ int main(){
     assert(coniferPartial*10>originalConiferPartial*14);
     std::cout<<"Natural atlas "<<silhouetteChanges<<" changed coverage texels; conifer partial samples "
         <<originalConiferPartial<<" -> "<<coniferPartial<<"; 1614/6098 bake faces, exact extent, deterministic directional source PASS\n";
+    const auto high=forest_impostor::makeAtlas(t,true,true),highAgain=forest_impostor::makeAtlas(clustered,true,true);
+    assert(high.tile==128&&high.size()==512&&forest_impostor::validAtlas(high)&&high.rgba==highAgain.rgba);
+    assert(high.rgba[0].size()==natural.rgba[0].size()*4);
+    for(unsigned type=0;type<2;type++){
+        const auto e=high.extent[type],old=natural.extent[type];
+        assert(e.halfWidth==old.halfWidth&&e.bottom==old.bottom&&e.top==old.top);
+    }
+    unsigned highPartial=0,lowPartial=0,differing=0;
+    for(unsigned view=0;view<16;view++){
+        unsigned highCovered=0,lowCovered=0,viewChanges=0;
+        for(unsigned y=0;y<64;y++)for(unsigned x=0;x<64;x++){
+            const auto lowIndex=(std::size_t(view/4*64+y)*256+view%4*64+x)*4;
+            const auto low=natural.rgba[0][lowIndex+3];
+            lowCovered+=low>127;lowPartial+=low>0&&low<255;
+            unsigned sum=0;
+            for(unsigned dy=0;dy<2;dy++)for(unsigned dx=0;dx<2;dx++){
+                const auto highIndex=(std::size_t(view/4*128+y*2+dy)*512+view%4*128+x*2+dx)*4;
+                const auto a=high.rgba[0][highIndex+3];
+                highCovered+=a>127;highPartial+=a>0&&a<255;sum+=a;
+            }
+            viewChanges+=std::abs(int((sum+2)/4)-int(low))>3;
+        }
+        assert(highCovered>lowCovered*3&&highCovered<lowCovered*5&&viewChanges>40);
+        differing+=viewChanges;
+    }
+    assert(highPartial>lowPartial&&differing>1000);
+    std::cout<<"128px natural atlas: "<<lowPartial<<" -> "<<highPartial
+        <<" partial coverage samples; "<<differing<<" changed downsampled texels; same extents and deterministic source PASS\n";
+    auto invalidHigh=high;invalidHigh.tile=64;assert(!forest_impostor::validAtlas(invalidHigh));
     auto invalid=atlas;invalid.rgba[1][3]=255;assert(!forest_impostor::validAtlas(invalid));
-    // Aligned 64x64 tiles can mip independently through a 1x1 tile.
+    // Aligned 64/128 tiles mip independently through a 1x1 tile.
     // Premultiplication keeps transparent colors zero and both alpha fields
     // equal when weighted across each 2x2 mip footprint.
-    for(const auto* source:{&atlas,&natural}){
+    for(const auto* source:{&atlas,&natural,&high}){
         auto mips=source->rgba;
-        for(unsigned size=256;size>4;size/=2){
+        for(unsigned size=unsigned(source->size());size>4;size/=2){
             std::array<std::vector<std::uint8_t>,2> next;
             const unsigned half=size/2;
             for(unsigned n=0;n<2;n++){
