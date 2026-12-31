@@ -88,9 +88,9 @@ Color variation(Color c,int x,int y,unsigned seed){
         std::uint32_t(y)*19349663u^seed)&255u)/255.f;
     return {Uint8(std::min(255.f,c.r*f)),Uint8(std::min(255.f,c.g*f)),Uint8(std::min(255.f,c.b*f)),255};
 }
-void tree(std::vector<Triangle>& t,float x,float y,float z,float size,unsigned seed,aincrad_render::flora::Detail detail,bool organic,std::vector<aincrad_render::Vertex>* cards=nullptr,bool airy=false){
+void tree(std::vector<Triangle>& t,float x,float y,float z,float size,unsigned seed,aincrad_render::flora::Detail detail,bool organic,std::vector<aincrad_render::Vertex>* cards=nullptr,bool airy=false,bool naturalRoots=true){
     std::vector<aincrad_render::flora::Face> sprays;
-    const auto mesh=organic?aincrad_render::flora::organicBroadleaf(seed,detail,cards?&sprays:nullptr,airy):aincrad_render::flora::broadleaf(seed,detail);
+    const auto mesh=organic?aincrad_render::flora::organicBroadleaf(seed,detail,cards?&sprays:nullptr,airy,naturalRoots):aincrad_render::flora::broadleaf(seed,detail);
     const Vec3 origin{x,y,z};
     const auto point=[&](const auto& p){return origin+Vec3{p.x,p.y,p.z}*size;};
     if(cards)for(const auto& f:sprays)for(unsigned i=0;i<3;i++){
@@ -260,7 +260,7 @@ struct VegetationWorld{
     std::vector<aincrad_render::Vertex> cards;
     std::vector<aincrad_render::leaf_cards::Object> cardRanges;
 };
-VegetationWorld makeVegetation(bool organic,bool airy=false,bool treesOnly=false,bool modern=true){
+VegetationWorld makeVegetation(bool organic,bool airy=false,bool treesOnly=false,bool modern=true,bool naturalRoots=true){
     VegetationWorld result;
     const auto treeBudget=organic?
         11*(aincrad_render::flora::organicHighBudget+aincrad_render::flora::organicLowBudget+aincrad_render::flora::organicFarBudget)+
@@ -274,7 +274,7 @@ VegetationWorld makeVegetation(bool organic,bool airy=false,bool treesOnly=false
         for(unsigned i=0;i<tiers.size();i++){
             const auto first=result.triangles.size();
             const auto cf=result.cards.size();
-            if(!backdrop||i!=2)tree(result.triangles,x,y,z,scale,seed,tiers[i],organic,organic?&result.cards:nullptr,airy);
+            if(!backdrop||i!=2)tree(result.triangles,x,y,z,scale,seed,tiers[i],organic,organic?&result.cards:nullptr,airy,naturalRoots);
             card.levels[i]={cf,result.cards.size()-cf};
             for(std::size_t k=cf;k<result.cards.size();k++){
                 const auto& p=result.cards[k];card.bounds.include({p.x,p.y,p.z});
@@ -333,7 +333,7 @@ struct RenderScratch {
     std::vector<Projected> projected;
     std::vector<SDL_Vertex> vertices;
     aincrad_render::IndexedMesh gpuDynamic;
-    explicit RenderScratch(bool organic=true,bool scenic=true,bool modern=true,bool refinedGate=true,bool naturalMeadow=true):lowTerrain(spatialWorld(makeStaticWorld(false,scenic,modern))),highTerrain(spatialWorld(makeStaticWorld(true,scenic,modern,refinedGate,naturalMeadow))),vegetation(makeVegetation(organic,false,false,modern)){
+    explicit RenderScratch(bool organic=true,bool scenic=true,bool modern=true,bool refinedGate=true,bool naturalMeadow=true,bool naturalRoots=true):lowTerrain(spatialWorld(makeStaticWorld(false,scenic,modern))),highTerrain(spatialWorld(makeStaticWorld(true,scenic,modern,refinedGate,naturalMeadow))),vegetation(makeVegetation(organic,false,false,modern,naturalRoots)){
         dynamic.reserve(8500);gpuDynamic.vertices.reserve(8500);gpuDynamic.indices.reserve(25500);
         std::size_t maxVegetation=0;
         for(const auto& o:vegetation.objects)if(!o.groundCover)maxVegetation+=o.levels[o.backdrop?1:2].count;
@@ -1208,8 +1208,8 @@ struct App{
     std::array<bool,SDL_CONTROLLER_BUTTON_MAX> buttons{};
     SDL_Texture* sceneTarget=nullptr;
     int targetW=0,targetH=0;
-    bool sceneScaled{},organicTrees{true},fullTreeShadows{},fullRockShadows{},sceneryEnabled{true},modernLandscape{true};
-    explicit App(bool organic=true,bool scenic=true,bool modern=true,bool refinedGate=true,bool naturalMeadow=true):renderScratch(organic,scenic,modern,refinedGate,naturalMeadow),organicTrees(organic),sceneryEnabled(scenic),modernLandscape(modern){}
+    bool sceneScaled{},organicTrees{true},fullTreeShadows{},fullRockShadows{},sceneryEnabled{true},modernLandscape{true},naturalRoots{true};
+    explicit App(bool organic=true,bool scenic=true,bool modern=true,bool refinedGate=true,bool naturalMeadow=true,bool roots=true):renderScratch(organic,scenic,modern,refinedGate,naturalMeadow,roots),organicTrees(organic),sceneryEnabled(scenic),modernLandscape(modern),naturalRoots(roots){}
     void clearInput(){keys.fill(false);touch.clear();axes.fill(0);buttons.fill(false);mouseAttack=false;mouseOrbit=false;mouseTurn=0;}
     void openPad(int i){
         if(!pad&&SDL_IsGameController(i)){
@@ -1606,9 +1606,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,unifiedMaterialShader=false;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,unifiedMaterialShader=false;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],60,3600);
         if(!v){std::cerr<<"--benchmark expects 60..3600 frames\n";return 2;}bench.frames=*v;
     }else if(a=="--benchmark-warmup"&&i+1<argc){
@@ -1639,7 +1639,7 @@ int main(int argc,char** argv){
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app(!legacyTrees,!noScenery,!legacyLandscape,!legacyGate,!legacyMeadow);app.fullTreeShadows=fullTreeShadows;app.fullRockShadows=fullRockShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;app.naturalBoars=!legacyBoars;app.craftedPlayer=!legacyPlayer;app.sculptedHead=!legacyHead;if(startupScale)app.quality(startupScale);
+    App app(!legacyTrees,!noScenery,!legacyLandscape,!legacyGate,!legacyMeadow,!legacyRoots);app.fullTreeShadows=fullTreeShadows;app.fullRockShadows=fullRockShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;app.naturalBoars=!legacyBoars;app.craftedPlayer=!legacyPlayer;app.sculptedHead=!legacyHead;if(startupScale)app.quality(startupScale);
     SDL_Window* w=nullptr;
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
@@ -1689,7 +1689,7 @@ int main(int argc,char** argv){
                 std::cout<<"Material shaders: "<<(gpu->splitMaterialShaders()?"specialized environment and actors":"unified fallback/reference")<<"\n";
                 std::cout<<"Static shadow cache: "<<(gpu->staticShadowCacheAvailable()?"GLES3 color + depth copy":"full caster raster fallback")<<"\n";
                 if(gpu->photoLeafAvailable()&&!solidCanopy&&!noLeafCards&&!legacyTrees){
-                    const auto porous=makeVegetation(true,true,true,app.modernLandscape);
+                    const auto porous=makeVegetation(true,true,true,app.modernLandscape,app.naturalRoots);
                     std::vector<aincrad_render::Vertex> photoTrees;
                     std::vector<aincrad_render::VegetationObject> photoRanges;
                     toGpuVegetation(porous,photoTrees,photoRanges);

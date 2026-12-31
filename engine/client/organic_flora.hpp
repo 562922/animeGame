@@ -32,6 +32,81 @@ inline void smoothTube(std::vector<Face>& out,Point a,Point b,float ra,float rb,
     }
 }
 
+// A single connected root flare replaces the first trunk cylinder and
+// five overlapping tubes. Twenty base/mid samples taper to the exact
+// ten-sided next trunk ring, using 70 faces instead of 80. Only near,
+// flat-field high trees use this geometry; lower tiers and compact shadow
+// proxies retain their original profiles. Roots are visual, not collision.
+inline constexpr unsigned rootFlareFaces=70;
+inline void rootFlare(std::vector<Face>& out,Point bend,Point fork,Rgb bark,std::uint32_t seed){
+    constexpr unsigned count=20,upper=10;
+    const auto axis=unit(fork-bend);
+    const Point helper=std::abs(axis.y)<.93f?Point{0,1,0}:Point{0,0,1};
+    const Point x=unit(cross(axis,helper)),z=cross(x,axis);
+    // Horizontal projection of the next trunk frame carries root azimuth
+    // through the lean. Top vertices use the actual tilted ring, not an
+    // independent approximation that can leave daylight at the join.
+    const auto radial=[&](float a){return x*std::cos(a)+z*std::sin(a);};
+    std::array<float,5> reach{},rise{};
+    for(unsigned i=0;i<reach.size();i++){
+        reach[i]=.60f+.19f*random(seed+17u*i+34);
+        rise[i]=.105f+.07f*random(seed+29u*i+81);
+    }
+    std::array<Point,count> foot{},shoulder{},footN{},shoulderN{};
+    std::array<Point,upper> top{},topN{};
+    for(unsigned i=0;i<count;i++){
+        const float a=2*pi*float(i)/count;
+        const auto r=radial(a);
+        const Point horizontal=unit({r.x,0,r.z});
+        const unsigned root=i/4,phase=i%4;
+        // Root peak, descending shoulder, inter-root groove, rising
+        // shoulder: a continuous lobed buttress, not attached pipes.
+        const float lobe=phase==0?1.f:phase==2?0.f:.34f;
+        const float reach0=phase==3?reach[(root+1)%5]:reach[root];
+        const float rise0=phase==3?rise[(root+1)%5]:rise[root];
+        const float bottom=.31f+(reach0-.31f)*lobe;
+        const float mid=.275f+.11f*lobe;
+        const float midY=.30f-(.30f-rise0)*lobe;
+        foot[i]=horizontal*bottom+Point{0,-.025f,0};
+        shoulder[i]=bend*(midY/bend.y)+horizontal*mid;
+    }
+    const float topSlope=(.145f-.23f)/std::sqrt(dot(fork-bend,fork-bend));
+    for(unsigned i=0;i<upper;i++){
+        const auto r=radial(2*pi*float(i)/upper);
+        top[i]=bend+r*.23f;topN[i]=unit(r-axis*topSlope);
+    }
+    // Area-aware ring tangent and longitudinal derivative. Orient outward
+    // using the same convention as the connected upper wood.
+    for(unsigned i=0;i<count;i++){
+        const unsigned prev=(i+count-1)%count,next=(i+1)%count;
+        const auto t= i%2==0?top[i/2]:(top[i/2]+top[(i/2+1)%upper])*.5f;
+        footN[i]=unit(cross(shoulder[i]-foot[i],foot[next]-foot[prev]));
+        shoulderN[i]=unit(cross(t-foot[i],shoulder[next]-shoulder[prev]));
+    }
+    const auto add=[&](Point a,Point b,Point c,Point na,Point nb,Point nc,unsigned sector,float tone){
+        const auto normal=unit(na+nb+nc);
+        const auto uv=[&](Point p){
+            if(std::abs(normal.y)>=std::max(std::abs(normal.x),std::abs(normal.z)))return std::array<float,2>{p.x,p.z};
+            if(std::abs(normal.x)>=std::abs(normal.z))return std::array<float,2>{p.z,p.y};
+            return std::array<float,2>{p.x,p.y};
+        };
+        const float variation=.95f+.10f*random(seed+sector/2);
+        out.push_back({{a,b,c},tint(bark,tone*variation),Surface::Bark,true,true,
+            {na,nb,nc},{uv(a),uv(b),uv(c)}});
+    };
+    for(unsigned i=0;i<count;i++){
+        const unsigned j=(i+1)%count;
+        add(foot[i],foot[j],shoulder[j],footN[i],footN[j],shoulderN[j],i,.90f);
+        add(foot[i],shoulder[j],shoulder[i],footN[i],shoulderN[j],shoulderN[i],i,.94f);
+    }
+    for(unsigned i=0;i<upper;i++){
+        const unsigned j=(i+1)%upper,a=2*i,b=a+1,c=2*j;
+        add(shoulder[a],shoulder[b],top[i],shoulderN[a],shoulderN[b],topN[i],a,.98f);
+        add(shoulder[b],top[j],top[i],shoulderN[b],topN[j],topN[i],b,1.f);
+        add(shoulder[b],shoulder[c],top[j],shoulderN[b],shoulderN[c],topN[j],b,.98f);
+    }
+}
+
 inline void organicLobe(std::vector<Face>& out,Point center,Point radius,Rgb base,std::uint32_t seed,int sides,int rings){
     const float phase=2*pi*random(seed+3);
     const auto sample=[&](int ring,int i){
@@ -53,7 +128,7 @@ inline void organicLobe(std::vector<Face>& out,Point center,Point radius,Rgb bas
         else{face(a,b,c,color);face(a,c,d,color);}
     }
 }
-inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::vector<Face>* cards=nullptr,bool airy=false){
+inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::vector<Face>* cards=nullptr,bool airy=false,bool naturalRoots=true){
     const bool high=detail==Detail::High,far=detail==Detail::Distant;
     const bool porous=airy&&cards&&!far;
     std::vector<Face> out;out.reserve(high?organicHighBudget:far?organicFarBudget:organicLowBudget);
@@ -66,10 +141,11 @@ inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::
     const Rgb bark=tint({93,70,46},.89f+.18f*random(seed+8));
     const Rgb leaf=tint({71,112,49},.90f+.22f*random(seed+9));
     const int trunkSides=high?10:far?5:6,branchSides=high?6:far?3:4;
-    smoothTube(out,{0,0,0},bend,.33f,.23f,trunkSides,bark,seed+20);
+    if(high&&naturalRoots)rootFlare(out,bend,fork,bark,seed+20);
+    else smoothTube(out,{0,0,0},bend,.33f,.23f,trunkSides,bark,seed+20);
     smoothTube(out,bend,fork,.23f,.145f,trunkSides,bark,seed+21);
     smoothTube(out,fork,tip,.145f,.046f,trunkSides,bark,seed+22);
-    if(high)for(unsigned i=0;i<5;i++){
+    if(high&&!naturalRoots)for(unsigned i=0;i<5;i++){
         const float a=turn+2*pi*i/5.f+.20f*(random(seed+i+36)-.5f);
         const Point root{.50f*std::cos(a),.012f,.50f*std::sin(a)};
         smoothTube(out,root,bend*.42f,.105f,.18f,6,bark,seed+i*19+45);

@@ -165,6 +165,12 @@ The rest of the meadow retains its existing fade and shader samples;
 there are no new textures or draw calls, and static shadow geometry and
 playable boundaries are unchanged. `--legacy-meadow` restores the previous
 color grid, grass instances and shader path for direct comparison.
+High-detail original broadleaf trees have a connected, lobed root flare
+that joins the next tilted trunk ring exactly. It replaces overlapping
+root pipes with 70 triangles instead of 80 and keeps the same crown
+anchors, cards, medium/low trees and compact shadow proxy. The visual
+roots do not add collision. `--legacy-roots` restores the previous near
+trunk and root mesh for comparison.
 The GPU path
 is a foundation for richer materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target
