@@ -40,6 +40,32 @@ int main(){
     assert(furPeriod==std::floor(furPeriod));
     for(float u:{.01f,.27f,.89f})for(float v:{.11f,.56f,.97f})
         assert(std::abs(materialTexel(u,v)[3]-materialTexel(u+furPeriod,v)[3])<.0001f);
+    // The hammered-metal shader uses periodic forward differences of
+    // the existing isotropic gravel/G field with the quantized texture
+    // values. Check its signed, bounded and approximately balanced
+    // orthogonal slope distributions over the entire tile.
+    double sumX=0,sumY=0,energyX=0,energyY=0;
+    unsigned maxedX=0,maxedY=0;
+    constexpr int tileSize=materialTextureSize;
+    static_assert(tileSize==256,"Hammered GLSL one-texel offset requires the 256px material tile.");
+    const auto green=[&](int x,int y){
+        return texture[(std::size_t((y+tileSize)%tileSize)*tileSize+(x+tileSize)%tileSize)*4+1]/255.f;
+    };
+    for(int y=0;y<tileSize;y++)for(int x=0;x<tileSize;x++){
+        const float s=green(x,y);
+        const float dx=std::clamp((green(x+1,y)-s)*4.2f,-.105f,.105f);
+        const float dy=std::clamp((green(x,y+1)-s)*4.2f,-.105f,.105f);
+        assert(std::abs(dx)<=.105001f&&std::abs(dy)<=.105001f);
+        sumX+=dx;sumY+=dy;energyX+=dx*dx;energyY+=dy*dy;
+        maxedX+=std::abs(dx)>=.10499f;maxedY+=std::abs(dy)>=.10499f;
+    }
+    const double cells=double(tileSize)*tileSize;
+    assert(std::abs(sumX/cells)<.002&&std::abs(sumY/cells)<.002);
+    assert(energyX/cells>.0003&&energyY/cells>.0003);
+    assert(energyX/energyY>.85&&energyX/energyY<1.15);
+    assert(maxedX<cells*.60&&maxedY<cells*.60);
+    std::cout<<"Hammered forge slopes RMS X/Y="<<std::sqrt(energyX/cells)<<"/"<<std::sqrt(energyY/cells)
+        <<" clipped "<<maxedX<<"/"<<maxedY<<" of "<<cells<<"\n";
     const auto height=makeMaterialHeights();
     const auto relief=makeReliefTextures(height);
     assert(relief==makeReliefTextures(makeMaterialHeights()));

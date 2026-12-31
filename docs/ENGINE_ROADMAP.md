@@ -4026,3 +4026,73 @@ sums 5,418,840→5,436,120 per pass, respective deterministic count
 digests 8110307145428445392→13789253218560189584. Mixed first and
 favorable second comparison show software load variance; no general
 speed or hardware claim, all samples exceed the 8.33 ms target.
+
+### Isotropic hammered alloy finish
+
+High crafted metal no longer relies exclusively on the directional
+red/alpha grass/bark channels for close microvariation. Their earlier
+anisotropic lookup created strong vertical reflection streaks across
+the original armor. The new near-detail branch instead samples the
+existing original tile's isotropic green (broad/fine gravel noise)
+channel at a local UV and its two one-texel forward differences.
+The signed slopes are bounded to ±0.105, producing shallow coherent
+micro-relief rather than the previous independent directional noise.
+Integer circumferential repeats preserve the authored seam, the
+unnormalized tangent axes stay bounded at the poles, and a smooth
+polar/distance mix retains the old normal, tint and roughness at
+full fade. A mild green-channel patina mix and satin roughness
+(.37–.47) support the existing cool steel and warm brass vertex colors.
+This is an original procedural height-like field and approximate
+micro-normal, not a measured metal scan. It adds three local texture
+samples only in the applicable High near-forged branch, but no new
+textures, sampler slots, assets, geometry or material IDs. Medium,
+Low, disabled relief, legacy metal lighting, far and polar surfaces
+retain the prior path exactly. `--hammered-forge` is default;
+`--legacy-forge-grain` restores the former streaked finish and
+`--legacy-forge-detail` still disables the high normal detail entirely.
+The actor and unified shaders share the same code.
+
+The strict C++17 UBSan material test checks actual quantized 256×256
+tile forward differences, periodic wrap, signed mean and isotropy:
+RMS X/Y .06310/.06241, clipped 10,520/10,160 of 65,536 samples,
+both centered within .002; existing material/relief tests pass.
+Actual offscreen GLSL comparison against the former forged grain:
+23,923 changed close steel/bronze pixels, 30 exact controls (lower
+tiers, full-distance fade, vertical normals and other surfaces),
+zero unexpected differences or white clipping, and 16,830 incidence
+differences. Previous metal and micro-normal tests, actual specialized
+vs unified comparison (5,603,328 channels exactly matched), native
+pose/geometry/independent-caster/LOD readbacks and eight JS plus
+isolated save tests pass.
+
+Actual GLES3/forced GLES2 and unified High captures match
+`de8ef311340da51ee05727c9140a33575e6b54f0da3831170527dcd35238a437`;
+legacy grain exactly preceding main
+`5d10d22910c42e08f0606eda844e06529b4493ca68aaad44a0ae9a7de458d2a2`.
+Orbit `60915d26aee1950cc3883587384a6bfeea3b8d6776093a8bae24d0124dca34e8`;
+detail-off and detail-off/legacy-grain exact
+`86c6d9cccee584788c22ea35cdb38bb667343b1331ce1745862bf238469abed8`;
+GPU touch 85→70 and SDL touch remain byte-exact to earlier main.
+The normal screenshot changes only 227 pixels above three RGB levels
+(mean absolute channel difference .00333); actual QA close-view
+1.40m comparison changes 23,930 pixels above five levels (mean
+.54025). The breastplate, shoulder and vambrace highlights show a
+fine hammered satin finish instead of large streaks, while edges
+and rivets retain their mesh-authored shapes. Existing pose and
+animation are identical; the temporary close camera is not shipped.
+
+Two sequential ABBA comparisons on the same newly provisioned
+software host (960×600 High, 60 warm-up, 240 measured frames,
+uncapped and VSync off). Legacy/hammered/hammered/legacy loop
+means 48.249/36.899/37.949/33.298 ms; GPU query means
+46.719/35.932/36.925/32.215 ms. Reverse order
+hammered/legacy/legacy/hammered loop means
+36.439/42.650/35.938/34.251 ms; GPU means
+35.462/41.441/34.852/33.323 ms. All eight 239/240 query coverage,
+camera/light indices 5,436,120 each, digest 13789253218560189584
+and final route x=2.318 z=2.613 yaw=1.467 defeated=1 exactly.
+First comparison mixed, second favorable, software variance high.
+No general performance improvement or physical 120 FPS claim.
+All measured frame samples exceed 8.33 ms. Visual quality is
+substantially improved in the actual close view without additional
+tessellation, texture memory or sampler slots.

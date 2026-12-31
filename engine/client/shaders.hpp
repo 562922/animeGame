@@ -169,7 +169,7 @@ enum class MaterialPass {Unified,Environment,Actors,Terrain};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false){
     const char* specialization=pass==MaterialPass::Terrain?"#define AINCRAD_ENVIRONMENT_ONLY 1\n#define AINCRAD_TERRAIN_ONLY 1\n":
         pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
@@ -216,7 +216,7 @@ vec3 reliefNormal(vec3 n,float material){
     return normalize(n-gradient);
 }
 #endif
-)GLSL"+aerialPerspective+(weather&&pass!=MaterialPass::Actors&&pass!=MaterialPass::Terrain?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+(metal&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?std::string(forgedMicrofacet)+"#define AINCRAD_MICROFACET_METAL 1\n":"")+(metal&&forgeDetail&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_FORGE_DETAIL 1\n":"")+R"GLSL(void main(){
+)GLSL"+aerialPerspective+(weather&&pass!=MaterialPass::Actors&&pass!=MaterialPass::Terrain?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+(metal&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?std::string(forgedMicrofacet)+"#define AINCRAD_MICROFACET_METAL 1\n":"")+(metal&&forgeDetail&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_FORGE_DETAIL 1\n":"")+(metal&&forgeDetail&&hammeredForge&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_HAMMERED_FORGE 1\n":"")+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-0.42,0.82,-0.27));
     vec3 viewDir=normalize(uEye-vPosition);
     float sun=max(dot(n,L),0.0);
@@ -414,6 +414,9 @@ vec3 reliefNormal(vec3 n,float material){
         surface*=mix(vec3(.72,.74,.76),vec3(1.22,1.18,1.13),yarn);
         surface*=.90+.13*warp.g;
     }else if(forged&&uDetail!=0){
+#ifdef AINCRAD_HAMMERED_FORGE
+        vec3 cleanAlloy=surface;
+#endif
         // Irregular forging/oxidation and fine scratches. The actual
         // plate silhouettes carry the edge highlights, not painted seams.
         vec4 grain=texture2D(uMaterials,vMaterial.xy*vec2(2.0,.5));
@@ -433,6 +436,29 @@ vec3 reliefNormal(vec3 n,float material){
             vec3 tangent=cross(vec3(0.0,1.0,0.0),n);
             vec3 bitangent=cross(n,tangent);
             float fade=1.0-smoothstep(7.0,16.0,max(vDepth,0.0));
+#ifdef AINCRAD_HAMMERED_FORGE
+            // The legacy R/A channels contain directional grass/bark
+            // grain and made broad vertical streaks. The original
+            // isotropic G channel is a periodic broad/fine height-like
+            // field. Sample its local finite differences at one texel
+            // on each orthogonal UV axis for shallow hammered relief.
+            // Integer U repeat preserves the existing duplicated seam.
+            vec2 hammerUv=vMaterial.xy*vec2(2.0,1.0)+vec2(.173,.311);
+            float h0=texture2D(uMaterials,hammerUv).g;
+            float hx=texture2D(uMaterials,hammerUv+vec2(.00390625,0.0)).g;
+            float hy=texture2D(uMaterials,hammerUv+vec2(0.0,.00390625)).g;
+            vec2 hammeredSlope=clamp((vec2(hx,hy)-h0)*4.2,vec2(-.105),vec2(.105));
+            float polar=1.0-smoothstep(.90,.9999,abs(n.y));
+            slope=mix(slope,hammeredSlope,polar);
+            // Tighter, low-contrast mottles and a more even satin
+            // roughness preserve the base color of both steel and brass.
+            // Far and polar surfaces return to exactly the old path.
+            float stain=smoothstep(.68,.84,h0);
+            float blend=fade*polar;
+            vec3 hammeredColor=cleanAlloy*mix(vec3(.90,.92,.94),vec3(1.07,1.05,1.03),stain);
+            surface=mix(surface,hammeredColor,blend);
+            roughness=mix(roughness,mix(.47,.37,stain),blend);
+#endif
             alloyNormal=normalize(n+fade*(tangent*slope.x+bitangent*slope.y));
             // The shadow lookup and geometric sun gate stay unchanged.
             // Relief can redistribute the direct lobe only on lit faces.
