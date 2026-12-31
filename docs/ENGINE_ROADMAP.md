@@ -3804,3 +3804,81 @@ or physical FPS claim. Route and submitted count digest
 14737321819837352628 match exactly, camera/light index sums
 1,559,340/1,559,340 all four runs. New visual behavior uses identical
 geometry counts, not higher tessellation.
+
+### Continuous visual attack response and fixed-length arms
+
+The player now has presentation-only two-bone arm IK
+(`human_arms.hpp`), with 0.305 m upper arms, 0.277 m forearms and
+reach-clamped wrist targets. The outward/back elbow pole retains a
+stable bending plane during walking, preparation, sweep and recovery.
+Both arms participate (left counterbalance); the right hand follows a
+continuous eased position and blade direction and its grip uses the
+sword's own shaft/edge frame. The visible response blends in over
+0.055 s, sweeps through 0.24 s and blends out by 0.36 s. At attack age
+zero and at completion, all presented mesh vertices are exactly the
+matching new walking/idle pose for the same heading, stride and bob.
+The existing simulation still registers damage immediately, sets its
+existing visual hit age and heading, and enforces the existing
+cooldown; the visual response neither predicts nor delays or changes
+the hit. The sword geometry and actual combat reach are unchanged.
+The visual sweep therefore follows the already-observed hit and is
+not a physics-driven damage contact, and the pre-existing heading snap
+at a new hit is not changed here.
+
+Same geometry counts and index topology, no new assets, shaders or
+external engine. All crafted quality tiers use the solver;
+`--legacy-arms` restores the former pose jump and old wrist orientation,
+`--articulated-arms` is default, and legacy-player mesh and enemies
+remain unchanged. Shoulder plates, elbow/forearm and sword remain
+separately constructed volumes, not a fully skinned character rig;
+torso twist, hand/finger shape and locomotion-to-combat anticipation
+are future work.
+
+Standalone strict C++17 + UBSan tests cover 19,362 samples at 1 ms
+attack-age intervals, multiple walking steps, bob and both arms:
+fixed bone lengths, normalized direction, conservative tip clearance,
+no arm-basis helper switch, smooth start/recovery derivatives, finite
+fallback and exact idle endpoints. Actual 144 pose/preset
+comparisons preserve index/vertex counts, enemy and uncrafted
+streams, exact CPU/indexed positions, ground clearance and exact
+reset/recovered player mesh. Existing 64 contact-gait, cuirass,
+96-pose and 384 mixed-actor tests, imported head/independent caster,
+directional/static/partial shadow readbacks and pose/presentation
+UBSan tests pass; eight JS and isolated save tests pass.
+
+Actual GLES3 and forced GLES2 High field captures are identical
+`e725fdc10d04e33b706331a8ec137757016f5c4bdcad2154a68e2897d6b2c823`;
+orbit `0c765afddc5591d35f99e85adba0f0c5b3ebdd3201037a3980e7766455b4e35f`.
+The legacy arms flag reproduces the preceding main default capture
+`1c6fd1e0ab8a6a7587e9b2c93ddb281617c4a1d6d44df0a9d17c58ff350a9b4a`
+exactly. New GPU touch 85→70 and SDL touch pass; synthetic 120-Hz
+presentation smoke validates 108 half-tick movement and 108 orbit
+samples over 156 simulation ticks (not physical FPS). Both native
+close-view QA variants completed scripted movement/combat. At fixed
+script frames 63/64/68/73/78/86 (attack ages 1/0/.066667/.15/.233333/
+.366667 s), the old arms jump at the hit while the new arms retain
+the corresponding walking pose, then sweep smoothly and return.
+The underlying simulation route and health are unaffected. The
+ordinary capture differs in 1,355 pixels above three RGB levels from
+the old pose (mean absolute channel difference 0.04586), bounded to
+the player's on-screen region. Actor peak 8,663 compact-head/10,197
+full-head triangles and 6,012 final dynamic vertices are unchanged.
+The QA camera and frame capture modifications are not shipped.
+
+Two sequential comparisons (960×600 High, llvmpipe, 30 warm-up,
+120 measured frames including attack/one defeat, uncapped/no VSync):
+legacy/articulated/articulated/legacy loop means
+233.941/278.597/261.208/252.998 ms; GPU query means
+220.705/263.697/246.862/239.918 ms. Reverse order
+articulated/legacy/legacy/articulated loop means
+227.512/227.406/237.622/232.132 ms and GPU query means
+216.977/217.607/225.781/218.531 ms. All eight queries cover 119/120
+frames and the route endpoint (x=0, z=4.3, yaw=.733, defeated=1),
+camera/light sums (2,946,360 each) and submitted-count digest
+16176088354149499472 are identical. The first comparison is slower
+with articulated arms while the inverse-order repeat is essentially
+tied/slightly favorable; mesh CPU medians range 0.322–0.504 ms.
+High software scheduling variance prevents a general performance
+claim, and none is a physical-display 120 FPS measurement. The
+visual improvement, fixed lengths and unchanged tessellation justify
+the default, with explicit baseline available for physical testing.
