@@ -3442,3 +3442,90 @@ or photo fern) matches with narrow shader enabled/disabled
 `11708dde3b520c5c3d0229ebfaa5f1af5a90d39b4df6895fbf3b11abdb97edca`.
 All actual entry-point and isolation checks pass. Enable narrow
 terrain by default on High only; general path remains available.
+
+### Conservative partial restore of retained static shadow maps
+
+The existing GLES3 static-shadow cache retains both the packed RGBA
+shadow color and D16 depth attachments. Instead of restoring all
+1024×1024 texels on each dynamic-caster refresh, the optional
+`--partial-static-shadow` restores just the prior rendered dynamic
+caster's conservative orthographic light-space rectangle, then
+rasterizes the entire current caster geometry as before. The static
+layer, shadow resolution, filtering, bias, sampling, and original
+sub-texel caster-reuse rules are unchanged. Source and destination
+blits use identical integer coordinates, NEAREST and both color and
+depth, never color-only. This introduces no texture, draw mesh, shader
+lookup or changed shadow quality.
+
+All last-rendered caster positions are already retained for the reuse
+key. Their projected XY extrema bound every triangle, including
+unused indexed vertices conservatively. Projection mirrors
+`lightCoordinates` (fixed 68 m light footprint), with double arithmetic,
+a four-texel guard, half-open integer bounds and clipping to the live
+target. Unknown/nonfinite, very large future coordinates or unsupported
+target dimensions force complete restore. Empty/offscreen previous
+caster rect is a valid no-copy case. The first render, static key/size
+change, cache toggle, unsupported/blit failure or any direct target
+mutation invalidates the retained live-region state. A new rect is
+recorded only after a successful static seed followed by an actual
+dynamic draw; reused maps retain the *last rendered* bound, not a
+new unrendered pose. GLES2 and unavailable static cache retain the
+original full static-caster raster fallback. `--full-static-shadow-copy`
+selects the prior retained-cache copy behavior. Counters report full
+plus partial copy calls, partial/empty restores, and restored texels
+(color+depth pixels, not measured physical transfer bytes).
+
+Strict C++17 and UBSan mesh tests exercise projection, conservative
+clipping, empty and nonfinite/unknown fallback, key/size/toggle and
+state invalidation. Actual GLES cached color/depth tests compare
+nine full shadow map readbacks in sequence after moving/removing
+casters, a farther caster reoccupying the former near caster region
+(which would fail with color-only restoration), out-of-map geometry,
+static key change and shadow target resize. All maps are exact,
+612 observed changed texels are inside projected dirty rectangles,
+four partial plus two empty restorations reduce copied texels from
+122,880 to 38,512 in this synthetic sequence (68.7%). Existing
+independent/shared packed caster stream, caster reuse, static
+cache, depth/occlusion and mixed actor LOD regressions still pass.
+Eight JavaScript regression tests and isolated legacy smoke pass.
+The actual initial High scene with partial restore matches preceding
+main byte-for-byte
+`96a4b8217d0a35f521a3c0334eb15dde1355e0cbd9657d6219db38ceeed39557`.
+
+Controlled Mesa/llvmpipe High 960×600, 30 warm-up / 120 measured
+frames, uncapped/no VSync, one selected-shadow query per frame,
+full/partial/partial/full:
+
+| Static-cache restore | Loop mean (ms) | Selected shadow mean (ms) | Restored texels |
+|---|---:|---:|---:|
+| Full 1 | 294.445 | 77.091 | 125,829,120 |
+| Partial 1 | 289.521 | 72.805 | 4,226,082 |
+| Partial 2 | 281.467 | 76.109 | 4,226,082 |
+| Full 2 | 304.512 | 83.241 | 125,829,120 |
+
+All runs have 120/120 query samples, no skipped frames, 120 shadow
+updates and retained color+depth copies, zero static rebakes/full
+rasterizations during the measured segment, identical digest
+17361882572901724176 and route endpoint. The warmed partial path
+restores 96.64% fewer texels (exact logical pixel counts, not actual
+measured bus traffic). Mean loop/selected-shadow intervals decrease
+roughly 4.7%/7.1% in this software run, both adjacent pairs favorable
+but host timing remains variable and selected intervals can include
+driver scheduling. This supports enabling the feature by default
+while retaining the full-copy diagnostic; no physical device speedup
+or 120 FPS claim.
+
+Final default High, explicit full-copy, forced GLES2 (full raster
+fallback), and no-cache actual screenshots match preceding main
+`96a4b8217d0a35f521a3c0334eb15dde1355e0cbd9657d6219db38ceeed39557`.
+Orbit matches the previous
+`9c738f99b9e3b9f0892455c9f51372600c93f5576691c91f9079e36b5a605aff`,
+and GPU touch 85→70/SDL touch are byte-identical. Independent
+actor-LOD geometry/packed-caster partial and full restore captures
+match each other
+`3242c9078f166428f578e9c8e307d869a9c29c781c44f89e36faa433e86a0a68`.
+Actual benchmark integration verifies warmed full/partial copy counts
+and lower texel counts with identical route/submission digest, in
+addition to CLI, fallback, pass timing, scaling and LOD tests. Default
+partial restoration is enabled for the retained static shadow cache
+on compatible GLES3 devices; original full-copy switch remains.

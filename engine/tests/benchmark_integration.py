@@ -89,6 +89,31 @@ if args.gpu:
         count = int(re.search(r"GPU query coverage=(\d+)/60", selected)[1])
         assert 0 < count <= 60 and re.search(r"GPU selected pass sky: n=" + str(count) + r" mean=", selected)
         assert "GPU elapsed pass sum" not in selected
+    # The same route and geometry with full-vs-partial static shadow
+    # copies must agree on submitted counts. If GLES3 cache is available,
+    # the warmed default copies fewer texels; unsupported cache restores
+    # no pixels. Do not assert a timing speedup on arbitrary hardware.
+    full_shadow = run("--gpu", *common, "--benchmark-cap", "0", "--full-static-shadow-copy")
+    assert verify(full_shadow)[1] == state
+    assert re.search(r"Submitted count digest=(\d+)", full_shadow)[1] == re.search(r"Submitted count digest=(\d+)", gl)[1]
+    def shadow_copy(output, requested):
+        m = re.search(r"Static shadow partial restore requested=(\d+); partial/empty restores=(\d+)/(\d+); restored color\+depth texels=(\d+)", output)
+        assert m and int(m[1]) == requested, output
+        p, e, texels = map(int, m.groups()[1:])
+        counts = re.search(r"static bakes/copies/full draws=(\d+)/(\d+)/(\d+)", output)
+        assert counts, output
+        copies = int(counts[2])
+        if not requested:
+            assert p == e == 0 and texels == copies * 512 * 512, output
+        else:
+            assert p <= copies and texels <= copies * 512 * 512, output
+            if copies:
+                assert p > 0 and texels < copies * 512 * 512, output
+        return copies, texels
+    partial_counts = shadow_copy(gl, 1)
+    full_counts = shadow_copy(full_shadow, 0)
+    if full_counts[0]:
+        assert partial_counts[0] == full_counts[0] and partial_counts[1] < full_counts[1]
     def verify_depth(output, requested, scaled, frames=60):
         m = re.search(r"Scaled depth discard requested=(\d+); API=(GLES3 core|EXT|unavailable); measured calls=(\d+)", output)
         assert m and int(m[1]) == requested, output

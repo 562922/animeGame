@@ -1,5 +1,6 @@
 #include "../client/mesh.hpp"
 #include "../client/profile_circle.hpp"
+#include "../client/shadow_restore.hpp"
 #include <cassert>
 #include <iostream>
 using namespace aincrad_render;
@@ -33,5 +34,25 @@ int main(){
     }
     threw=false;try{(void)profileCircle(7);}catch(const std::invalid_argument&){threw=true;}
     assert(threw);
+    namespace sr=shadow_restore;
+    const auto center=sr::project({{0,0,0}},1024);
+    assert(center&&*center==(sr::Rect{508,508,516,516}));
+    const auto empty=sr::project({},1024);assert(empty&&empty->empty());
+    const auto out=sr::project({{-80,0,80}},1024);assert(out&&out->empty());
+    const auto small=sr::project({{0,0,0},{1,2,-3},{-4,1,2}},1024);
+    assert(small&&small->pixels()>center->pixels()&&small->pixels()<sr::full(1024).pixels());
+    assert(small->x0<=center->x0&&small->x1>=center->x1&&small->y0<=center->y0&&small->y1>=center->y1);
+    assert(!sr::project({{std::numeric_limits<float>::quiet_NaN(),0,0}},1024));
+    assert(!sr::project({{100000.f,0,0}},1024)&&!sr::project({{0,0,0}},0)&&!sr::project({},8192));
+    sr::State state;
+    assert(state.choose(1,1024,true)==sr::full(1024));
+    state.remember(1,1024,{{0,0,0}});
+    assert(state.choose(1,1024,true)==*center);
+    assert(state.choose(2,1024,true)==sr::full(1024)&&state.choose(1,512,true)==sr::full(512));
+    assert(state.choose(1,1024,false)==sr::full(1024));
+    state.remember(1,1024,{});assert(state.choose(1,1024,true).empty());
+    state.remember(1,1024,{{100000.f,0,0}});assert(state.choose(1,1024,true)==sr::full(1024));
+    state.remember(1,1024,{{0,0,0}});state.invalidate();assert(state.choose(1,1024,true)==sr::full(1024));
+    std::cout<<"Shadow restore conservative projection, clipping, key/size/toggle and unknown fallback PASS\n";
     std::cout<<"16-bit indexed mesh bounds, profile circle parity and topology tests passed\n";
 }
