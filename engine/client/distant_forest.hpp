@@ -170,15 +170,19 @@ inline std::vector<Placement> placements(const Templates& t){
     for(const auto& c:candidates)out.push_back(c.placement);
     return out;
 }
+// Keep the baseline hysteresis independent of the optional wider
+// atlas band so a quality/path change has no residual LOD history.
+inline constexpr float wideEnterPixels=50.f,wideExitPixels=62.f;
 struct Selection {
-    std::vector<unsigned char> tier;
+    std::vector<unsigned char> tier,wideUltra;
     std::array<std::vector<Instance>,templateCount> visible;
-    void reset(std::size_t n){tier.assign(n,0);for(auto& v:visible){v.clear();v.reserve(n);}}
+    void reset(std::size_t n){tier.assign(n,0);wideUltra.assign(n,0);for(auto& v:visible){v.clear();v.reserve(n);}}
 };
 inline void select(const std::vector<Placement>& trees,const Frustum& f,CullPoint eye,int height,
-                   bool culling,bool lod,bool detailed,Selection& state,bool full=false,const std::array<float,2>* impostorRadius=nullptr){
-    if(state.tier.size()!=trees.size())state.reset(trees.size());
+                   bool culling,bool lod,bool detailed,Selection& state,bool full=false,const std::array<float,2>* impostorRadius=nullptr,bool wide=false){
+    if(state.tier.size()!=trees.size()||state.wideUltra.size()!=trees.size())state.reset(trees.size());
     for(auto& v:state.visible)v.clear();
+    const bool wideActive=wide&&impostorRadius&&detailed&&lod&&!full;
     for(std::size_t i=0;i<trees.size();i++){
         const auto& tree=trees[i];
         const float pixels=projectedExtent(tree.bounds,eye,height);
@@ -186,13 +190,21 @@ inline void select(const std::vector<Placement>& trees,const Frustum& f,CullPoin
         if(!lod)state.tier[i]=detailed?2:1;
         else if(detailed&&pixels>=(previous==2?(full?48.f:62.f):(full?64.f:84.f)))state.tier[i]=2;
         else state.tier[i]=full||pixels>=(previous>=1?32.f:42.f)?1:0;
+        unsigned selected=state.tier[i];
+        if(wideActive){
+            // 64-pixel tiles have about 56 effective visible texels.
+            // A prior card can remain until 62 px; a prior mesh switches
+            // only below 50 px. Near tier is never lowered by this band.
+            if(selected==1&&pixels<(state.wideUltra[i]?wideExitPixels:wideEnterPixels))selected=0;
+            state.wideUltra[i]=selected==0;
+        }else state.wideUltra[i]=0;
         Bounds bounds=tree.bounds;
-        if(impostorRadius&&state.tier[i]==0){
+        if(impostorRadius&&selected==0){
             const float r=(*impostorRadius)[tree.variant]*tree.instance.scale;
             bounds.include({tree.instance.x-r,bounds.lo.y,tree.instance.z-r});
             bounds.include({tree.instance.x+r,bounds.hi.y,tree.instance.z+r});
         }
-        if(!culling||f.visible(bounds))state.visible[3*tree.variant+state.tier[i]].push_back(tree.instance);
+        if(!culling||f.visible(bounds))state.visible[3*tree.variant+selected].push_back(tree.instance);
     }
 }
 } // namespace aincrad_render::distant_forest

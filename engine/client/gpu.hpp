@@ -149,7 +149,7 @@ class Gpu {
     std::vector<distant_forest::Placement> forestPlacements;
     distant_forest::Selection forestSelection;
     std::array<std::vector<distant_forest::Instance>,distant_forest::templateCount> forestUploaded;
-    bool forestReady{},fullForestLod{},forestImpostorReady{};
+    bool forestReady{},fullForestLod{},forestImpostorReady{},naturalForestAtlas{},wideForestRequested{};
     GLuint forestImpostorProgram{},forestImpostorTextures[2]{},forestImpostorQuads[2]{};
     ForestUniforms forestImpostorU{};
     GLint forestVariant{};
@@ -492,7 +492,7 @@ class Gpu {
         if(gl.DeleteTextures)gl.DeleteTextures(2,forestImpostorTextures);
         if(forestImpostorProgram&&gl.DeleteProgram)gl.DeleteProgram(forestImpostorProgram);
         for(unsigned i=0;i<2;i++)forestImpostorQuads[i]=forestImpostorTextures[i]=0;
-        forestImpostorProgram=0;forestImpostorReady=false;
+        forestImpostorProgram=0;forestImpostorReady=false;naturalForestAtlas=false;
     }
     void initForestImpostors(const distant_forest::Templates& t,bool natural){
         try{
@@ -522,7 +522,7 @@ class Gpu {
                 if(!forestImpostorTextures[i]||!forestImpostorQuads[i])throw std::runtime_error("Forest impostor allocation failed");
             }
             if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Forest impostor GPU initialization failed");
-            forestImpostorReady=true;std::cout<<"Distant forest ultra impostors: 16 "<<(natural?"natural foliage":"original")<<" color/normal views\n";
+            forestImpostorReady=true;naturalForestAtlas=natural;std::cout<<"Distant forest ultra impostors: 16 "<<(natural?"natural foliage":"original")<<" color/normal views\n";
         }catch(const std::exception& e){
             std::cerr<<"Optional forest impostor fallback: "<<e.what()<<"\n";releaseForestImpostors();
             for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
@@ -541,7 +541,7 @@ class Gpu {
     template<class Camera>
     void drawForest(const Camera& cam,const Frustum& f,int sceneHeight,bool culling,bool lod,bool detailed,int atmosphere){
         using V=distant_forest::Vertex;using I=distant_forest::Instance;
-        distant_forest::select(forestPlacements,f,cullPoint(cam.eye),sceneHeight,culling,lod,detailed,forestSelection,fullForestLod,forestImpostorReady?&forestImpostorRadius:nullptr);
+        distant_forest::select(forestPlacements,f,cullPoint(cam.eye),sceneHeight,culling,lod,detailed,forestSelection,fullForestLod,forestImpostorReady?&forestImpostorRadius:nullptr,wideForestRequested&&naturalForestAtlas);
         gl.UseProgram(forestProgram);
         gl.Uniform3f(forestU.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(forestU.right,cam.right.x,cam.right.y,cam.right.z);
         gl.Uniform3f(forestU.up,cam.up.x,cam.up.y,cam.up.z);gl.Uniform3f(forestU.forward,cam.forward.x,cam.forward.y,cam.forward.z);
@@ -1250,8 +1250,8 @@ public:
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
     }
-    void initForest(bool fullLod=false,bool impostors=true,bool natural=false){
-        fullForestLod=fullLod;
+    void initForest(bool fullLod=false,bool impostors=true,bool natural=false,bool wide=false){
+        fullForestLod=fullLod;wideForestRequested=wide;
         if(!gl.DrawInstanced||!gl.Divisor)return;
         try{
             auto t=distant_forest::makeTemplates();
@@ -1451,6 +1451,7 @@ public:
     bool distantForestAvailable()const{return forestReady;}
     bool fullDistantForestLod()const{return fullForestLod;}
     bool distantForestImpostorsAvailable()const{return forestImpostorReady;}
+    bool wideForestImpostorsAvailable()const{return wideForestRequested&&naturalForestAtlas&&forestImpostorReady&&!fullForestLod;}
     std::size_t distantForestImpostors()const{return forestImpostors;}
     std::size_t distantForestInstances()const{return forestInstances;}
     std::size_t distantForestTriangles()const{return forestTriangles;}
@@ -1690,6 +1691,63 @@ public:
         std::cout<<"Forest test left/right/mid/ultra="<<left<<"/"<<right<<"/"<<low<<"/"<<ultra<<"; cached equal="<<(images[0]==images[1])<<"; reused bytes="<<reused<<"; ultra cached="<<(images[3]==images[4])<<"; rotated="<<(images[3]!=images[5])<<"; ultra triangles/impostors/reused bytes="<<ultraTriangles<<"/"<<ultraImpostors<<"/"<<ultraReused<<"; clean="<<clean<<"\n";
         return left>80&&right>80&&low>160&&ultra>160&&images[0]==images[1]&&images[0]!=images[2]&&images[2]!=images[3]&&reused==0&&images[3]==images[4]&&images[3]!=images[5]&&ultraReused==0
             &&(forestImpostorReady?(ultraTriangles==4&&ultraImpostors==2):(ultraTriangles>4&&ultraImpostors==0))&&clean;
+    }
+    // Actual instanced draw comparison around the optional mid/card band.
+    // Change the LOD sizing input, not the view, so readbacks compare the
+    // identical tree in both representations without camera noise.
+    bool wideForestSmoke(){
+        if(!wideForestImpostorsAvailable())return true;
+        begin(192,192);if(!scaledTarget(192,192))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,192,192);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        struct Camera{CullPoint eye{0,0,0},right{1,0,0},up{0,1,0},forward{0,0,1};};
+        const Camera cam;const Frustum f(cam,192,192);
+        auto saved=std::move(forestPlacements);
+        const auto t=distant_forest::makeTemplates();
+        using Image=std::array<unsigned char,192*192*4>;
+        bool valid=true;unsigned changed=0,oldCovered=0,newCovered=0;
+        for(unsigned variant=0;variant<2;variant++){
+            forestPlacements={distant_forest::place(t,{0,-1.7f,8,.60f,1,0},variant)};
+            forestSelection.reset(1);
+            const float perPixel=projectedExtent(forestPlacements[0].bounds,cam.eye,1);
+            const auto sample=[&](float target,bool card,bool expectReuse=false){
+                const auto before=forestBytes,triangles=forestTriangles,trees=forestInstances,impostors=forestImpostors;
+                gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+                drawForest(cam,f,std::max(1,int(std::lround(target/perPixel))),false,true,true,0);
+                valid=valid&&forestInstances-trees==1&&forestImpostors-impostors==(card?1u:0u)
+                    &&forestTriangles-triangles==(card?2u:t.meshes[variant*3+1].size()/3)
+                    &&(!expectReuse||forestBytes==before);
+                Image image{};gl.ReadPixels(0,0,192,192,GL_RGBA,GL_UNSIGNED_BYTE,image.data());return image;
+            };
+            wideForestRequested=false;
+            const auto mesh=sample(45.f,false);
+            wideForestRequested=true;
+            const auto card=sample(45.f,true);
+            valid=(sample(45.f,true,true)==card)&&valid;
+            valid=(sample(55.f,true,true)==card)&&valid;
+            valid=(sample(64.f,false)==mesh)&&valid;
+            valid=(sample(55.f,false,true)==mesh)&&valid;
+            valid=(sample(48.f,true)==card)&&valid;
+            wideForestRequested=false;
+            valid=(sample(48.f,false)==mesh)&&valid;
+            unsigned changes=0,a=0,b=0;
+            for(std::size_t i=0;i<mesh.size();i+=4){
+                const bool av=mesh[i]+mesh[i+1]+mesh[i+2]>30,bv=card[i]+card[i+1]+card[i+2]>30;
+                a+=av;b+=bv;
+                changes+=std::abs(int(mesh[i])-int(card[i]))>3||
+                         std::abs(int(mesh[i+1])-int(card[i+1]))>3||
+                         std::abs(int(mesh[i+2])-int(card[i+2]))>3;
+            }
+            valid=valid&&a>200&&b>200&&b*3>a*2&&b*2<a*3&&changes>100;
+            oldCovered+=a;newCovered+=b;changed+=changes;
+        }
+        wideForestRequested=true;
+        forestPlacements=std::move(saved);forestSelection.reset(forestPlacements.size());
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
+        const bool clean=check();
+        std::cout<<"Wide forest band actual mid/card coverage="<<oldCovered<<"/"<<newCovered
+            <<"; changed pixels="<<changed<<"; hysteresis/cache/fallback="<<valid<<"; clean="<<clean<<"\n";
+        return valid&&clean;
     }
     bool photoFernSmoke(){
         if(!fernReady)return false;

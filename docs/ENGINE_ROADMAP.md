@@ -2716,3 +2716,88 @@ are about -3.1% on this variable software host, not a speedup claim.
 The richer atlas is enabled because it preserves the same live
 resource/draw workload and improves the ultra source silhouettes
 without a measured consistent frame regression.
+
+### Bounded natural-atlas mid-distance band
+
+The richer natural foliage atlas can also replace a limited fraction
+of the medium woodland mesh bucket. The original 32/42-pixel
+hysteresis and 62/84-pixel near-tier hysteresis remain as a separate
+baseline state. The wider High-detail band enters a card below 50
+projected pixels and keeps it until 62; a high mesh is never replaced
+by the wider band. The 64-pixel tiles hold about 56 visible texels.
+This uses the already allocated natural atlas, quad buffers and
+instance streams, never adds a shader/sampler/texture or per-instance
+GPU attribute, and conservatively includes the camera-facing radius
+when culling. The extra history is one CPU byte per placement,
+independent of original tier history. It clears when leaving the
+wide path, so low/medium quality, disabling vegetation LOD,
+full-forest LOD, legacy atlas and missing-impostor fallback retain
+their original decisions. The wide band is enabled by default for High when the natural atlas is ready, and explicitly selectable with
+`--wide-forest-impostors`; `--legacy-forest-band` restores the former
+range with the natural atlas still enabled.
+
+The native UBSan forest test exercises transition hysteresis in
+both directions, preservation of the baseline state, switching
+quality/path, and conservative instance visibility. At the fixed
+real forest frustum it replaces medium meshes with more cards:
+19→29 cards, 3,800→2,698 triangles, 48→49 visible instances (one
+additional conservatively intersecting card; no original visible
+instance lost). The actual GPU diagnostic renders both species at
+the same fixed view, samples 45/55/64/55/48 projected-size inputs,
+returns to the baseline path, verifies exact repeated readbacks,
+zero repeated uploads and expected mesh/card triangle counts.
+Actual medium/card covered pixels are 2,411/2,564, with 2,713
+visibly changed pixels across the two isolated views. The ordinary
+High 960×600 field frame retains 43 woodland instances and five
+draws, changes from 11 to 24 cards and 4,192 to 2,552 forest
+triangles (-39.1%). The straight frame difference is subtle,
+1,351 pixels changing by more than five channels, mean .04470/255.
+Existing static shadow, landscape, actor and collision geometry
+are unchanged. This is a bounded visual/geometry optimization,
+not a physical-device performance or AAA-fidelity milestone.
+
+The actual wide High capture is byte-identical across GLES3 and
+forced GLES2 (`edcf07f174269fa9d131bd1b70086f44c827e0a2626ff019dc1d9671bcd87513`).
+The original-band comparison is byte-identical to preceding main
+(`6c5b21edb51735ae8946e1795086001e638cab1bc9ac20fb2ef854522882f411`).
+The orbit frame changes 1,343 pixels above five levels (mean
+.03247/255). The actual 85→70 touch and SDL touch frames are unchanged;
+explicit legacy atlas plus the wide request and no-impostor fallback
+plus the wide request are both identical to their earlier reference
+captures. The strict native build, UBSan forest test, eight legacy
+Node unit tests and isolated smoke pass. No new full-LOD or
+no-LOD path is created; those decisions are exercised in the
+independent CPU hysteresis test.
+
+Mesa/llvmpipe offscreen High at 960×600, 60 warm-up / 240 measured
+frames uncapped/no VSync, original/wide/wide/original:
+
+| Band | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Original 1 | 143.375 | 136.514 |
+| Wide 1 | 148.997 | 142.227 |
+| Wide 2 | 159.257 | 151.175 |
+| Original 2 | 175.539 | 168.461 |
+
+Each run has 239 GPU query samples and identical route endpoint
+x=2.318, z=2.613, yaw=1.467, defeated=1, 240 static-shadow copies
+and zero static rebakes/full rasterizations. Peak woodland inputs
+remain 57 instances and five draw calls, with peak impostors
+20→37 and peak forest triangles 5,112→3,024 (-40.8%).
+Total instance upload bytes rise slightly from 37,224 to 42,408
+over the 240 measured frames (5,184 additional bytes);
+the submitted-count digest is stable within each band
+(10174699211597706291 original, 4541105663901163638 wide).
+The mean loop and GPU time differ by about -3.3%/-3.8%, but the
+individual software host results vary substantially; this is not
+a physical FPS or speedup claim. The wider band is enabled for
+High because the visible change is small and the measured triangle
+reduction is substantial without a consistent frame regression.
+
+The final strict binary reproduces the tested wide and original
+band High captures byte-for-byte. The no-culling reference also
+matches the new default exactly; final full-forest-LOD and
+no-vegetation-LOD captures match the previous main under the same
+flags (`66120874e5e60777c73c21d2639f87a441cfcfecfce375861c5c9bd94605a914`
+and `24fb4223e0630311cbc244ffc8bd1129b04d494f181d98b872b8ad5b3e2a6d23`).
+All actual entry-point smokes passed.

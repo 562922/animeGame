@@ -54,6 +54,50 @@ int main(){
         assert(sel.visible[i].size()==first[i].size());
         if(!first[i].empty())assert(std::memcmp(sel.visible[i].data(),first[i].data(),first[i].size()*sizeof(Instance))==0);
     }
+    // Independent baseline hysteresis must survive changing the wider
+    // atlas band, quality, explicit full LOD, or absence of an atlas.
+    const std::array<float,2> radii{forest_impostor::extent(t,0).halfWidth,forest_impostor::extent(t,1).halfWidth};
+    const auto one=std::vector<Placement>{place(t,{0,0,50,1,1,0},0)};
+    const auto& bounds=one[0].bounds;
+    const float extent=std::max({bounds.hi.x-bounds.lo.x,bounds.hi.y-bounds.lo.y,bounds.hi.z-bounds.lo.z});
+    Selection wideSel,baselineSel;
+    const auto tier=[](const Selection& state){unsigned i=0;while(i<templateCount&&state.visible[i].empty())++i;return i;};
+    const auto run=[&](float pixels,bool wide,bool detailed=true,bool lod=true,bool full=false,bool atlas=true){
+        const CullPoint eye{(bounds.lo.x+bounds.hi.x)*.5f,(bounds.lo.y+bounds.hi.y)*.5f,bounds.lo.z-.86f*600.f*extent/pixels};
+        select(one,f,eye,600,false,lod,detailed,wideSel,full,atlas?&radii:nullptr,wide);
+        select(one,f,eye,600,false,lod,detailed,baselineSel,full,atlas?&radii:nullptr,false);
+        assert(wideSel.tier==baselineSel.tier);
+        if(!wide||!detailed||!lod||full||!atlas)assert(tier(wideSel)==tier(baselineSel));
+        return tier(wideSel);
+    };
+    assert(run(35,true)==0&&run(45,true)==0&&run(55,true)==0&&run(63,true)==1);
+    assert(run(55,true)==1&&run(49,true)==0&&run(55,true)==0);
+    assert(run(55,true,false)==1&&run(55,true)==1); // lower tier removes stale expanded history
+    assert(run(49,true)==0&&run(49,true,true,false)==2&&run(45,true,true,true,true)==1);
+    assert(run(49,true,true,true,false,false)==1&&run(49,false)==1);
+    assert(run(90,true)==2&&run(70,true)==2&&run(61,true)==1&&run(49,true)==0);
+    // Fixed real woodland frustum: the wide band may only replace the
+    // previous medium mesh with a card (and conservatively admit an
+    // intersecting billboard). No original visible instance is lost.
+    Selection oldScene,newScene;
+    select(p,f,cam.eye,600,true,true,true,oldScene,false,&radii,false);
+    select(p,f,cam.eye,600,true,true,true,newScene,false,&radii,true);
+    const auto contains=[&](const Selection& state,const Instance& instance){
+        for(const auto& list:state.visible)for(const auto& other:list)
+            if(std::memcmp(&instance,&other,sizeof(Instance))==0)return true;
+        return false;
+    };
+    std::size_t oldCount=0,newCount=0,oldTris=0,newTris=0,oldCards=0,newCards=0;
+    for(unsigned k=0;k<templateCount;k++){
+        oldCount+=oldScene.visible[k].size();newCount+=newScene.visible[k].size();
+        oldTris+=oldScene.visible[k].size()*(k%3==0?2:counts[k]);
+        newTris+=newScene.visible[k].size()*(k%3==0?2:counts[k]);
+        if(k%3==0){oldCards+=oldScene.visible[k].size();newCards+=newScene.visible[k].size();}
+        for(const auto& instance:oldScene.visible[k])assert(contains(newScene,instance));
+    }
+    assert(newCount>=oldCount&&newCards>oldCards&&newTris<oldTris&&oldScene.tier==newScene.tier);
+    std::cout<<"Wide natural atlas band "<<oldCards<<" -> "<<newCards<<" cards; "<<oldTris<<" -> "<<newTris
+        <<" triangles, "<<oldCount<<" -> "<<newCount<<" visible; baseline hysteresis/fallback/culling PASS\n";
     const auto atlas=forest_impostor::makeAtlas(t),again=forest_impostor::makeAtlas(t);
     assert(forest_impostor::validAtlas(atlas)&&atlas.rgba==again.rgba);
     for(unsigned v=0;v<2;v++){
