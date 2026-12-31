@@ -594,6 +594,93 @@ public:
             t.cornerColors={a.color,b.color,c.color};t.blended=true;mesh->push_back(t);
         }
     }
+    // Original fitted cuirass: one reusable sculpt with a shaped
+    // breast/back shell, overlapping lower lames, narrow rolled lips
+    // and four domed brass fasteners. Openings overlap the tunic and belt.
+    static Sculpt makeCuirass(){
+        Sculpt mesh;
+        struct PlateRing {float y,x,z,keel,armCut;Color color;};
+        constexpr unsigned sectors=16;
+        constexpr std::array<PlateRing,10> rings{{
+            {1.028f,.195f,.145f,.004f,0,{93,103,106,255}},
+            {1.047f,.208f,.158f,.008f,0,{146,155,153,255}},
+            {1.064f,.209f,.158f,.010f,0,{119,130,132,255}},
+            {1.117f,.205f,.153f,.012f,0,{102,113,117,255}},
+            {1.132f,.222f,.166f,.015f,0,{151,158,153,255}},
+            {1.150f,.218f,.162f,.017f,0,{125,136,137,255}},
+            {1.216f,.218f,.162f,.020f,0,{105,117,122,255}},
+            {1.236f,.239f,.176f,.028f,.002f,{146,156,157,255}},
+            {1.391f,.250f,.171f,.026f,.012f,{134,145,149,255}},
+            {1.490f,.152f,.106f,.004f,.040f,{151,160,159,255}}
+        }};
+        const auto position=[&](unsigned row,unsigned j){
+            const auto& r=rings[row];
+            const float angle=aincrad_render::poseTau*float(j%sectors)/sectors;
+            const float co=std::cos(angle),si=std::sin(angle),x2=co*co;
+            // Slightly raised sternum and fuller upper back, with a
+            // scooped arm opening. Keep the body aperture narrow enough
+            // to be hidden by the underlying clothes.
+            const float front=std::max(0.f,si),back=std::max(0.f,-si);
+            const float f2=front*front,f4=f2*f2;
+            // Slightly pointed lames and breastplate hem echo the
+            // central keel instead of forming horizontal cylindrical rings.
+            constexpr std::array<float,10> frontDip{.003f,.005f,.005f,.010f,.012f,.012f,.018f,.024f,.009f,.014f};
+            const float ridge=r.keel*f4*f4*(.65f+.35f*f2);
+            return Vec3{r.x*co,r.y-r.armCut*x2*x2-frontDip[row]*f4,
+                r.z*si+ridge-.009f*back*back*std::min(1.f,r.keel/.02f)};
+        };
+        for(unsigned row=0;row<rings.size();row++)for(unsigned j=0;j<=sectors;j++){
+            const auto p=position(row,j);
+            const auto tangent=position(row,j+1)-position(row,j+sectors-1);
+            // Use the two normalized side derivatives to retain the
+            // narrow rolled lip's actual plane rather than weighting it
+            // down with the taller neighboring panel.
+            const auto lo=row?norm(p-position(row-1,j)):norm(position(row+1,j)-p);
+            const auto hi=row+1<rings.size()?norm(position(row+1,j)-p):lo;
+            const auto n=norm(cross(lo+hi,tangent));
+            const float v=(rings[row].y-rings.front().y)/(rings.back().y-rings.front().y);
+            mesh.v.push_back({p,n,rings[row].color,{float(j)/sectors,v}});
+        }
+        for(unsigned row=0;row+1<rings.size();row++)for(unsigned j=0;j<sectors;j++){
+            const unsigned a=row*(sectors+1)+j,b=a+1,d=a+sectors+1,c=d+1;
+            mesh.f.push_back({a,b,c});mesh.f.push_back({a,c,d});
+        }
+        // Rivets lie on actual sculpt samples (not approximate spheres
+        // buried in the breastplate). Each has a rounded two-ring crown.
+        for(unsigned row:{5u,8u})for(unsigned j:{3u,5u}){
+            const auto anchor=mesh.v[row*(sectors+1)+j];
+            const auto n=anchor.n;
+            const Vec3 right=norm(cross(Vec3{0,1,0},n)),up=cross(n,right);
+            const auto base=static_cast<unsigned>(mesh.v.size());
+            for(unsigned band=0;band<2;band++)for(unsigned k=0;k<8;k++){
+                const float a=aincrad_render::poseTau*float(k)/8.f;
+                const float co=std::cos(a),si=std::sin(a);
+                const auto radial=right*co+up*si;
+                const float radius=band?.006f:.012f;
+                const auto p=anchor.p+radial*radius+n*(band?.007f:.0015f);
+                mesh.v.push_back({p,norm(n*(band?.9f:.45f)+radial*(band?.42f:.89f)),
+                    band?Color{177,139,77,255}:Color{112,78,40,255},
+                    {.5f+co*radius/.024f,.5f+si*radius/.024f}});
+            }
+            mesh.v.push_back({anchor.p+n*.009f,n,{195,156,95,255},{.5f,.5f}});
+            const auto face=[&](unsigned a,unsigned b,unsigned c){
+                const auto& v=mesh.v;
+                if(dot(cross(v[c].p-v[a].p,v[b].p-v[a].p),v[a].n+v[b].n+v[c].n)<0.f)std::swap(b,c);
+                mesh.f.push_back({a,b,c});
+            };
+            for(unsigned k=0;k<8;k++){
+                const unsigned next=(k+1)%8;
+                face(base+k,base+next,base+8+next);
+                face(base+k,base+8+next,base+8+k);
+                face(base+8+k,base+8+next,base+16);
+            }
+        }
+        return mesh;
+    }
+    void cuirass(float bob,Surface material){
+        static const auto shape=makeCuirass();
+        sculpt(shape,{0,bob,0},material);
+    }
     struct HeadSculpt{Sculpt face,hair,features;};
     struct ImportedHead{Sculpt skin,hair,eyes;};
     static std::optional<ImportedHead> loadImportedHead(const std::string& path){
@@ -856,7 +943,7 @@ public:
     }
 };
 template<class Mesh>
-void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool detailed,bool crafted=true,bool sculpted=true,bool cache=true,bool sweptHair=true,bool humanSkin=true,const ModelBuilder::ImportedHead* imported=nullptr){
+void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool detailed,bool crafted=true,bool sculpted=true,bool cache=true,bool sweptHair=true,bool humanSkin=true,const ModelBuilder::ImportedHead* imported=nullptr,bool fittedCuirass=true){
     const auto& pose=snapshot.player;
     ModelBuilder m(mesh,snapshot.position,pose.heading,1.f,detailed,cache);
     const auto woven=crafted?Surface::WovenCloth:Surface::Cloth;
@@ -873,10 +960,12 @@ void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool de
     m.profile({0,bob,0},{},cloth,woven,{{.96f,0,0,0},{1.01f,.174f,.12f,0},{1.13f,.177f,.127f,0},
         {1.29f,.224f,.148f,.008f},{1.40f,.239f,.132f,0},{1.48f,.135f,.088f,0},{1.52f,0,0,0}});
     // Fitted chest/back and overlapping lower armor bands, with a belt.
-    m.profile({0,bob,0},{},darkSteel,metal,{{1.05f,0,0,0},{1.075f,.181f,.139f,0},
+    const bool sculptArmor=detailed&&crafted&&fittedCuirass;
+    if(sculptArmor)m.cuirass(bob,metal);
+    else m.profile({0,bob,0},{},darkSteel,metal,{{1.05f,0,0,0},{1.075f,.181f,.139f,0},
         {1.18f,.198f,.143f,.004f},{1.32f,.242f,.165f,.012f},{1.41f,.225f,.147f,0},{1.47f,.14f,.100f,0},{1.49f,0,0,0}},false,crafted&&detailed?.026f:0.f);
     if(detailed){
-        for(float y:{1.09f,1.17f})m.profile({0,bob,0},{},steel,metal,{{y-.03f,0,0,0},
+        if(!sculptArmor)for(float y:{1.09f,1.17f})m.profile({0,bob,0},{},steel,metal,{{y-.03f,0,0,0},
             {y-.018f,.191f+(y-1.09f)*.22f,.146f,0},{y+.008f,.199f+(y-1.09f)*.22f,.153f,0},{y+.022f,0,0,0}},false,crafted?.022f:0.f);
         // Two articulated, curved hip tassets; not a rigid skirt.
         for(float side:{-1.f,1.f}){
@@ -898,7 +987,7 @@ void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool de
         strip(-.047f,-.035f,-.021f,.021f,trim);strip(.035f,.047f,-.021f,.021f,trim);
         strip(-.034f,.041f,-.005f,.005f,trim);
         // Small contrasting fasteners against the lower breastplate.
-        for(float side:{-1.f,1.f}){
+        if(!sculptArmor)for(float side:{-1.f,1.f}){
             m.oval({side*.126f,1.205f+bob,.128f},{.014f,.014f,.010f},trim,metal);
             m.oval({side*.149f,1.385f+bob,.131f},{.014f,.014f,.010f},trim,metal);
         }
@@ -1057,7 +1146,7 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,b
 template<class Mesh>
 void makeDynamicWorld(const aincrad_render::DrawSnapshot& snapshot,Mesh& world,bool detailed,
                       std::vector<aincrad_render::SpatialRange>& ranges,bool natural=true,bool crafted=true,bool sculpted=true,bool cache=true,
-                      const aincrad_render::ActorDetail& full=aincrad_render::fullActors,bool sweptHair=true,bool humanSkin=true,const ModelBuilder::ImportedHead* imported=nullptr){
+                      const aincrad_render::ActorDetail& full=aincrad_render::fullActors,bool sweptHair=true,bool humanSkin=true,const ModelBuilder::ImportedHead* imported=nullptr,bool fittedCuirass=true){
     world.clear();ranges.clear();
     const auto actor=[&](auto build){
         if constexpr(std::is_same_v<Mesh,aincrad_render::IndexedMesh>){
@@ -1078,7 +1167,7 @@ void makeDynamicWorld(const aincrad_render::DrawSnapshot& snapshot,Mesh& world,b
         const auto& enemy=snapshot.enemies[i];
         if(enemy.visible)actor([&](){boarModel(world,enemy,detailed,natural,cache,full[i]);});
     }
-    actor([&](){playerModel(world,snapshot,detailed,crafted,sculpted,cache,sweptHair,humanSkin,imported);});
+    actor([&](){playerModel(world,snapshot,detailed,crafted,sculpted,cache,sweptHair,humanSkin,imported,fittedCuirass);});
 }
 // Build the fixed compact light-pass mesh and selected camera mesh in
 // lockstep. Shared actors (especially the expensive player head) are
@@ -1087,7 +1176,7 @@ void makeDynamicWorld(const aincrad_render::DrawSnapshot& snapshot,Mesh& world,b
 void makeAdaptiveGpuWorld(const aincrad_render::DrawSnapshot& snapshot,
                           aincrad_render::IndexedMesh& scene,aincrad_render::IndexedMesh& light,
                           std::vector<aincrad_render::SpatialRange>& sr,std::vector<aincrad_render::SpatialRange>& lr,
-                          const aincrad_render::ActorDetail& full,bool crafted,bool sculpted,bool cache,bool sweptHair=true,bool humanSkin=true,const ModelBuilder::ImportedHead* imported=nullptr,const ModelBuilder::ImportedHead* fixedHead=nullptr,bool compactBoarCaster=true,bool natural=true){
+                          const aincrad_render::ActorDetail& full,bool crafted,bool sculpted,bool cache,bool sweptHair=true,bool humanSkin=true,const ModelBuilder::ImportedHead* imported=nullptr,const ModelBuilder::ImportedHead* fixedHead=nullptr,bool compactBoarCaster=true,bool natural=true,bool fittedCuirass=true){
     using namespace aincrad_render;
     scene.clear();light.clear();sr.clear();lr.clear();
     const auto build=[](IndexedMesh& target,std::vector<SpatialRange>& ranges,auto generate){
@@ -1116,9 +1205,9 @@ void makeAdaptiveGpuWorld(const aincrad_render::DrawSnapshot& snapshot,
             build(scene,sr,[&](){boarModel(scene,enemy,true,natural,cache,full[i]);});
         else copy(scene,sr,light,lr.back(),base);
     }
-    const auto base=build(scene,sr,[&](){playerModel(scene,snapshot,true,crafted,sculpted,cache,sweptHair,humanSkin,imported);});
+    const auto base=build(scene,sr,[&](){playerModel(scene,snapshot,true,crafted,sculpted,cache,sweptHair,humanSkin,imported,fittedCuirass);});
     if(fixedHead&&fixedHead!=imported)
-        build(light,lr,[&](){playerModel(light,snapshot,true,crafted,sculpted,cache,sweptHair,humanSkin,fixedHead);});
+        build(light,lr,[&](){playerModel(light,snapshot,true,crafted,sculpted,cache,sweptHair,humanSkin,fixedHead,fittedCuirass);});
     else copy(light,lr,scene,sr.back(),base);
 }
 constexpr std::size_t importedActorTriangleBudget=11650;
@@ -1187,6 +1276,48 @@ aincrad_render::DrawSnapshot actorPoseSample(unsigned phase,float attack){
         s.enemies[i]={{float(i)*2-3.f,6.f},
             {float(i)*1.27f,float(phase)*aincrad_render::poseTau/8.f,1.f,1.f},i==2?60u:40u,true};
     return s;
+}
+bool cuirassPoseSmoke(){
+    const auto armor=ModelBuilder::makeCuirass();
+    if(armor.v.size()!=238||armor.f.size()!=384)return false;
+    for(const auto& v:armor.v){
+        if(!std::isfinite(dot(v.p,v.p))||std::abs(dot(v.n,v.n)-1.f)>.002f||
+           std::abs(v.p.x)>.265f||v.p.y<1.02f||v.p.y>1.51f||std::abs(v.p.z)>.218f||
+           v.uv[0]<0.f||v.uv[0]>1.f||v.uv[1]<0.f||v.uv[1]>1.f)return false;
+    }
+    for(const auto& f:armor.f){
+        if(f[0]>=armor.v.size()||f[1]>=armor.v.size()||f[2]>=armor.v.size())return false;
+        const auto& a=armor.v[f[0]];const auto& b=armor.v[f[1]];const auto& c=armor.v[f[2]];
+        const auto n=cross(c.p-a.p,b.p-a.p);
+        if(dot(n,n)<=1e-14f||dot(n,a.n+b.n+c.n)<=0.f)return false;
+    }
+    for(unsigned row=0;row<10;row++){
+        const auto& a=armor.v[row*17];const auto& b=armor.v[row*17+16];
+        if(dot(a.p-b.p,a.p-b.p)>1e-12f||dot(a.n-b.n,a.n-b.n)>1e-12f||a.uv[0]!=0.f||b.uv[0]!=1.f)return false;
+    }
+    std::vector<Triangle> a,b;
+    aincrad_render::IndexedMesh ai,bi;
+    std::vector<aincrad_render::Index> topology;
+    for(bool high:{false,true})for(bool crafted:{false,true})for(unsigned k=0;k<8;k++){
+        const auto pose=actorPoseSample(k,float(k)*.05f);
+        a.clear();b.clear();ai.clear();bi.clear();
+        playerModel(a,pose,high,crafted,true,true,true,true,nullptr,true);
+        playerModel(b,pose,high,crafted,true,true,true,true,nullptr,false);
+        playerModel(ai,pose,high,crafted,true,true,true,true,nullptr,true);
+        playerModel(bi,pose,high,crafted,true,true,true,true,nullptr,false);
+        if(a.size()!=ai.indices.size()/3||b.size()!=bi.indices.size()/3||!validModelMesh(ai)||!validModelMesh(a))return false;
+        if(!high||!crafted){if(!sameActorVertices(ai,bi)||!sameActorTriangles(a,b))return false;continue;}
+        if(a.size()+24!=b.size()||ai.vertices.size()>=bi.vertices.size())return false;
+        // The cuirass and its fasteners are forged steel; all other
+        // material streams (clothing, limbs, skin/hair, leather) are exact.
+        a.erase(std::remove_if(a.begin(),a.end(),[](const Triangle& t){return t.surface==Surface::ForgedSteel;}),a.end());
+        b.erase(std::remove_if(b.begin(),b.end(),[](const Triangle& t){return t.surface==Surface::ForgedSteel;}),b.end());
+        if(!sameActorTriangles(a,b))return false;
+        if(topology.empty())topology=ai.indices;
+        else if(topology!=ai.indices)return false;
+    }
+    std::cout<<"Fitted cuirass: 238 local vertices, 384 triangles, eight poses; 24 fewer triangles; seam/winding, CPU/index parity and other materials/legacy/lower tiers exact\n";
+    return true;
 }
 bool craftedPoseSmoke(){
     const auto head=ModelBuilder::makeHead(true),legacyHead=ModelBuilder::makeHead(false);
@@ -1500,9 +1631,9 @@ void appendVegetationCasters(const VegetationWorld& world,std::vector<aincrad_re
         }
     }
 }
-void renderWorld(SDL_Renderer* r,const aincrad_render::DrawSnapshot& snapshot,int w,int h,RenderScratch& scratch,bool detailed,bool culling,bool lod,bool cover,bool natural,bool crafted,bool sculpted,bool cache,bool sweptHair,bool humanSkin,const ModelBuilder::ImportedHead* imported){
+void renderWorld(SDL_Renderer* r,const aincrad_render::DrawSnapshot& snapshot,int w,int h,RenderScratch& scratch,bool detailed,bool culling,bool lod,bool cover,bool natural,bool crafted,bool sculpted,bool cache,bool sweptHair,bool humanSkin,const ModelBuilder::ImportedHead* imported,bool fittedCuirass){
     const auto meshStart=std::chrono::steady_clock::now();
-    auto& world=scratch.dynamic;makeDynamicWorld(snapshot,world,detailed,scratch.actorRanges,natural,crafted,sculpted,cache,aincrad_render::fullActors,sweptHair,humanSkin,imported);
+    auto& world=scratch.dynamic;makeDynamicWorld(snapshot,world,detailed,scratch.actorRanges,natural,crafted,sculpted,cache,aincrad_render::fullActors,sweptHair,humanSkin,imported,fittedCuirass);
     Camera cam(snapshot.position,snapshot.yaw,w,h);
     auto& tris=scratch.projected;tris.clear();
     const auto projectMesh=[&](const std::vector<Triangle>& mesh,std::size_t first,std::size_t count){
@@ -1643,7 +1774,7 @@ struct App{
     std::optional<VerticalSlice> game;
     std::optional<ModelBuilder::ImportedHead> importedHead,compactHead;
     aincrad_render::HeadLod headLod;
-    bool adaptiveHead=true;
+    bool adaptiveHead=true,fittedCuirass=true;
     bool headLodEnabled()const{return adaptiveHead&&importedHead&&compactHead&&detailed();}
     const ModelBuilder::ImportedHead* headAsset()const{
         return headLodEnabled()&&!headLod.full?&*compactHead:(importedHead?&*importedHead:nullptr);
@@ -1785,11 +1916,11 @@ struct App{
                 targetW=sw;targetH=sh;
             }
             if(sceneTarget&&SDL_SetRenderTarget(r,sceneTarget)==0){
-                renderWorld(r,snapshot,sw,sh,renderScratch,detailed(),culling,lod,cover,naturalBoars,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin,headAsset());
+                renderWorld(r,snapshot,sw,sh,renderScratch,detailed(),culling,lod,cover,naturalBoars,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin,headAsset(),fittedCuirass);
                 SDL_SetRenderTarget(r,nullptr);SDL_RenderCopy(r,sceneTarget,nullptr,nullptr);sceneScaled=true;return;
             }
         }
-        renderWorld(r,snapshot,w,h,renderScratch,detailed(),culling,lod,cover,naturalBoars,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin,headAsset());
+        renderWorld(r,snapshot,w,h,renderScratch,detailed(),culling,lod,cover,naturalBoars,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin,headAsset(),fittedCuirass);
     }
     void drawTouch(Ui& ui,int w,int h){
         const Color fill{10,32,50,102},line{97,212,225,210};
@@ -1860,13 +1991,13 @@ struct App{
                         mixed|=adaptive&&displayed.enemies[i].visible&&renderScratch.actorLod.full[i];
                     if(mixed){
                         makeAdaptiveGpuWorld(displayed,renderScratch.gpuDynamic,renderScratch.gpuActorCasters,
-                            renderScratch.actorRanges,renderScratch.actorCasterRanges,renderScratch.actorLod.full,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin,headAsset(),headCaster(),adaptive,naturalBoars);
+                            renderScratch.actorRanges,renderScratch.actorCasterRanges,renderScratch.actorLod.full,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin,headAsset(),headCaster(),adaptive,naturalBoars,fittedCuirass);
                         casters=&renderScratch.gpuActorCasters;
                     }
                 }
                 if(!casters){
                     renderScratch.gpuActorCasters.clear();renderScratch.actorCasterRanges.clear();
-                    makeDynamicWorld(displayed,renderScratch.gpuDynamic,rich,renderScratch.actorRanges,naturalBoars,craftedPlayer,sculptedHead,profileCache,renderScratch.actorLod.full,sweptHair,humanSkin,headAsset());
+                    makeDynamicWorld(displayed,renderScratch.gpuDynamic,rich,renderScratch.actorRanges,naturalBoars,craftedPlayer,sculptedHead,profileCache,renderScratch.actorLod.full,sweptHair,humanSkin,headAsset(),fittedCuirass);
                 }
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
                 gpu->world(cam,renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround,photoMeadow,denseGrass,displayed.windPhase,grassCache,leafCards,benchmarkFixedLod,clearAerial,casters);
@@ -2168,9 +2299,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,noPhotoBark=false,legacyGrassLight=false,uncachedProfiles=false,unifiedMaterialShader=false,discardSceneDepth=false,legacyBranches=false,legacyAerial=false,actorLod=false,legacyCasterStream=false,legacyClouds=false,refinedFlowers=false,flowerLod=false,legacyTufts=false,refinedTrim=false,weatherStone=true,erodedHills=true,naturalForest=true,wideForest=true,layeredConifer=false,compactConifer=true,microfacetMetal=true,forgeDetail=true,sweptHair=true,humanSkin=true,terrainShader=true,partialShadow=true,importedHeadRequested=true,adaptiveHead=true;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,noPhotoBark=false,legacyGrassLight=false,uncachedProfiles=false,unifiedMaterialShader=false,discardSceneDepth=false,legacyBranches=false,legacyAerial=false,actorLod=false,legacyCasterStream=false,legacyClouds=false,refinedFlowers=false,flowerLod=false,legacyTufts=false,refinedTrim=false,weatherStone=true,erodedHills=true,naturalForest=true,wideForest=true,layeredConifer=false,compactConifer=true,microfacetMetal=true,forgeDetail=true,sweptHair=true,humanSkin=true,terrainShader=true,partialShadow=true,importedHeadRequested=true,adaptiveHead=true,fittedCuirass=true;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;unsigned meshFrames=0;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--partial-static-shadow")partialShadow=true;else if(a=="--full-static-shadow-copy")partialShadow=false;else if(a=="--discard-scene-depth")discardSceneDepth=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--legacy-aerial")legacyAerial=true;else if(a=="--actor-lod")actorLod=true;else if(a=="--legacy-caster-stream")legacyCasterStream=true;else if(a=="--legacy-clouds")legacyClouds=true;else if(a=="--refined-flowers"){refinedFlowers=true;flowerLod=false;}else if(a=="--adaptive-flowers"){refinedFlowers=false;flowerLod=true;}else if(a=="--legacy-flowers"){refinedFlowers=false;flowerLod=false;}else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--dressed-trim")refinedTrim=true;else if(a=="--legacy-trim")refinedTrim=false;else if(a=="--weathered-stone")weatherStone=true;else if(a=="--legacy-stone-weather")weatherStone=false;else if(a=="--microfacet-metal")microfacetMetal=true;else if(a=="--legacy-metal-light")microfacetMetal=false;else if(a=="--forge-micro-detail")forgeDetail=true;else if(a=="--legacy-forge-detail")forgeDetail=false;else if(a=="--eroded-hills")erodedHills=true;else if(a=="--legacy-hill-palette")erodedHills=false;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--imported-head")importedHeadRequested=true;else if(a=="--procedural-head")importedHeadRequested=false;else if(a=="--full-head")adaptiveHead=false;else if(a=="--adaptive-head")adaptiveHead=true;else if(a=="--swept-hair")sweptHair=true;else if(a=="--legacy-hair-shape"){sweptHair=false;importedHeadRequested=false;}else if(a=="--human-skin-light")humanSkin=true;else if(a=="--legacy-skin-light")humanSkin=false;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--legacy-branches")legacyBranches=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--legacy-tufts")legacyTufts=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--terrain-shader")terrainShader=true;else if(a=="--legacy-terrain-shader")terrainShader=false;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--natural-forest-impostors")naturalForest=true;else if(a=="--legacy-forest-impostors")naturalForest=false;else if(a=="--wide-forest-impostors")wideForest=true;else if(a=="--legacy-forest-band")wideForest=false;else if(a=="--layered-conifers"){layeredConifer=true;compactConifer=false;}else if(a=="--compact-conifers"){layeredConifer=false;compactConifer=true;}else if(a=="--legacy-conifers"){layeredConifer=false;compactConifer=false;}else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--partial-static-shadow")partialShadow=true;else if(a=="--full-static-shadow-copy")partialShadow=false;else if(a=="--discard-scene-depth")discardSceneDepth=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--legacy-aerial")legacyAerial=true;else if(a=="--actor-lod")actorLod=true;else if(a=="--legacy-caster-stream")legacyCasterStream=true;else if(a=="--legacy-clouds")legacyClouds=true;else if(a=="--refined-flowers"){refinedFlowers=true;flowerLod=false;}else if(a=="--adaptive-flowers"){refinedFlowers=false;flowerLod=true;}else if(a=="--legacy-flowers"){refinedFlowers=false;flowerLod=false;}else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--dressed-trim")refinedTrim=true;else if(a=="--legacy-trim")refinedTrim=false;else if(a=="--weathered-stone")weatherStone=true;else if(a=="--legacy-stone-weather")weatherStone=false;else if(a=="--microfacet-metal")microfacetMetal=true;else if(a=="--legacy-metal-light")microfacetMetal=false;else if(a=="--forge-micro-detail")forgeDetail=true;else if(a=="--legacy-forge-detail")forgeDetail=false;else if(a=="--eroded-hills")erodedHills=true;else if(a=="--legacy-hill-palette")erodedHills=false;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--imported-head")importedHeadRequested=true;else if(a=="--procedural-head")importedHeadRequested=false;else if(a=="--full-head")adaptiveHead=false;else if(a=="--legacy-cuirass")fittedCuirass=false;else if(a=="--fitted-cuirass")fittedCuirass=true;else if(a=="--adaptive-head")adaptiveHead=true;else if(a=="--swept-hair")sweptHair=true;else if(a=="--legacy-hair-shape"){sweptHair=false;importedHeadRequested=false;}else if(a=="--human-skin-light")humanSkin=true;else if(a=="--legacy-skin-light")humanSkin=false;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--legacy-branches")legacyBranches=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--legacy-tufts")legacyTufts=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--terrain-shader")terrainShader=true;else if(a=="--legacy-terrain-shader")terrainShader=false;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--natural-forest-impostors")naturalForest=true;else if(a=="--legacy-forest-impostors")naturalForest=false;else if(a=="--wide-forest-impostors")wideForest=true;else if(a=="--legacy-forest-band")wideForest=false;else if(a=="--layered-conifers"){layeredConifer=true;compactConifer=false;}else if(a=="--compact-conifers"){layeredConifer=false;compactConifer=true;}else if(a=="--legacy-conifers"){layeredConifer=false;compactConifer=false;}else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],96,20000);
         if(!v){std::cerr<<"--mesh-benchmark expects 96..20000 poses\n";return 2;}meshFrames=*v;
     }else if(a=="--benchmark"&&i+1<argc){
@@ -2229,7 +2360,7 @@ int main(int argc,char** argv){
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app(!legacyTrees,!noScenery,!legacyLandscape,!legacyGate,!legacyMeadow,!legacyRoots,!legacyBranches,refinedFlowers,flowerLod,refinedTrim,erodedHills);app.fullTreeShadows=fullTreeShadows;app.fullRockShadows=fullRockShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.clearAerial=!legacyAerial;app.actorLodEnabled=actorLod;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;app.naturalBoars=!legacyBoars;app.craftedPlayer=!legacyPlayer;app.sculptedHead=!legacyHead;app.profileCache=!uncachedProfiles;app.sweptHair=sweptHair;app.humanSkin=humanSkin;if(startupScale)app.quality(startupScale);
+    App app(!legacyTrees,!noScenery,!legacyLandscape,!legacyGate,!legacyMeadow,!legacyRoots,!legacyBranches,refinedFlowers,flowerLod,refinedTrim,erodedHills);app.fullTreeShadows=fullTreeShadows;app.fullRockShadows=fullRockShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.clearAerial=!legacyAerial;app.actorLodEnabled=actorLod;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;app.naturalBoars=!legacyBoars;app.craftedPlayer=!legacyPlayer;app.sculptedHead=!legacyHead;app.profileCache=!uncachedProfiles;app.sweptHair=sweptHair;app.humanSkin=humanSkin;app.fittedCuirass=fittedCuirass;if(startupScale)app.quality(startupScale);
     if(importedHeadRequested&&!legacyPlayer&&!legacyHead){
         if(char* base=SDL_GetBasePath()){
             const std::string path=std::string(base)+"assets/";SDL_free(base);
@@ -2457,7 +2588,7 @@ int main(int argc,char** argv){
     };
     if(bench.frames){const int result=runBenchmark(app,w,r,gpu.get(),bench,swapSetResult);cleanup();return result;}
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
-    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(craftedPoseSmoke()&&adaptiveActorSmoke()&&(!app.importedHead||importedHeadPoseSmoke(*app.importedHead))&&(!app.compactHead||(importedHeadPoseSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(cuirassPoseSmoke()&&craftedPoseSmoke()&&adaptiveActorSmoke()&&(!app.importedHead||importedHeadPoseSmoke(*app.importedHead))&&(!app.compactHead||(importedHeadPoseSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
     bool motionTrace=true;unsigned smoothSamples=0,turnSamples=0;float previousPresentedZ=0,previousPresentedYaw=0;
     while(app.running){
         const int scripted=motionSmoke?frame/2:frame;

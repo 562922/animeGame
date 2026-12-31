@@ -3682,3 +3682,57 @@ each). Same route endpoint and deterministic submission counts for each
 tier. Geometry reduction is deterministic; mean loop/query improvement
 of about 5.3%/6.2% in this software experiment is not evidence of
 physical-device frame rate. All samples exceed the 8.33 ms budget.
+
+### Original fitted cuirass geometry
+
+High's old chest profile, two separately closed waist rings and four
+small sphere fasteners are replaced by one cached original local sculpt:
+a curved breast/back shell with a medial keel, scooped arm opening,
+pointed overlapping lame hems and independent domed brass-colored
+fasteners fitted to actual surface normals. The two normalized
+longitudinal derivatives retain the narrow lip's bevel, and longitudinal
+UV coordinates use physical row height rather than uniform ring index.
+The shell openings overlap the existing tunic and belt. No change to
+collision, combat, rig, equipment rules or the original/CC0 head assets.
+The 238-vertex/384-triangle replacement saves 137 submitted vertices and
+24 triangles versus the preceding pieces, uses the existing forged
+material and is cached in local coordinates once. It is shared by the
+indexed GPU and SDL mesh paths and by the fixed caster path; no copied
+armor or external asset/library is needed. `--legacy-cuirass` restores
+the prior chest, rings and spherical fasteners; `--fitted-cuirass` is
+default. Medium/Low and legacy-player geometry are unchanged.
+
+Strict native C++17 build and actual local-shape seam/normal/winding,
+bounds/index/count and 32 pose/preset combinations pass; across eight
+High crafted poses all non-forged-steel triangle streams are byte/field
+exact and the player index topology is stable. Existing 96-pose,
+384-combination actor/caster and imported head-tier tests pass; peak
+compact/full imported actor counts are 8,663/10,197. Eight JS and
+isolated save tests pass. At ordinary 960×600 High, the capture changes
+339 pixels by more than three RGB levels relative to preceding main
+(mean channel difference 0.01405 on 0–255 scale). An actual QA-only
+1.40 m three-quarter camera view changes 23,893 pixels by more than
+five levels (mean 1.28263), showing the new continuous panel, pointed
+lames, visible rivets, and shaped collar without the previous bright
+stacked rings. Still stylized; limb geometry, rig, and material pattern
+repetition need further improvement. The QA camera is not shipped.
+
+Actual GLES3 and forced GLES2 field captures match
+`0a8d835cd134aca4f9f793fdaeae21d2e5126fab6faf5671d364b12bc16b01e1`;
+orbit `0e7a63aa68103fc2844278a1babb97e709a6caff99f0f5cc4c1c80b6d9ee99b5`.
+The explicit legacy flag reproduces preceding main exactly
+`008dc80a0964e55ff5833ea5e1b8a129d909d1442ffc1649ffb13c66ccc8b1d6`.
+GPU touch 85→70 and SDL touch remain unchanged. Current smoke runs
+pass native title/movement/combat and directional/static/partial
+shadow-map color and depth readback tests.
+
+Sequential software ABBA (legacy/fitted/fitted/legacy, 960×600 High,
+30 warm-up, 60 measured, uncapped/no VSync) means:
+loop 309.325/293.459/329.576/347.605 ms, GPU elapsed-query
+294.143/281.255/309.071/331.724 ms (59/60 each). Camera and light
+index sums 1,563,660 → 1,559,340 each with stable respective
+submission digests and identical route endpoint. Both comparisons
+favored fitted; the ~5.2% loop/~5.7% timer averages are noisy software
+observations, not an established general speedup or physical 120 FPS.
+The deterministic geometry reduction and close-view panel quality
+justify retaining the new sculpt.
