@@ -64,6 +64,42 @@ inline flora::Rgb color(float x,float z,float y,flora::Point n){
     }
     return rgb;
 }
+// Authored, deterministic scenic palette. The extra work happens only
+// during static high-tier mesh creation; no new shader or texture fetch.
+// Concave folds collect darker vegetation; convex sun-facing ridges are
+// drier, and steep slopes expose warm mineral and weathered scree.
+inline flora::Rgb erodedColor(float x,float z,float y,flora::Point n){
+    const float edge=std::max(0.f,std::max(std::abs(x),std::abs(z))-playable);
+    if(edge<=0.f)return {94,126,65};
+    const float warp=(valueNoise(x*.024f,z*.021f,5309)-.5f)*19.f;
+    const float soil=valueNoise((x+warp)*.047f,(z-warp)*.040f,3289);
+    const float moisture=valueNoise((x-warp)*.026f,(z+warp)*.029f,947);
+    const float mottling=valueNoise(x*.125f,z*.119f,3121);
+    // Discrete curvature, in metre coordinates, distinguishes a concave
+    // hollow from the exposed spine of a hill without changing its height.
+    constexpr float h=3.f;
+    const float curvature=(height(x+h,z)+height(x-h,z)+height(x,z+h)+height(x,z-h)-4.f*y)/(h*h);
+    const float hollow=smooth((curvature+.045f)/.155f);
+    const float aspect=std::clamp((-n.x*.64f-n.z*.77f+.5f),0.f,1.f);
+    const float dry=smooth((.62f-.52f*moisture-.24f*hollow+.22f*aspect)/.75f);
+    const float slope=smooth((.975f-n.y)/.245f);
+    const float ridge=smooth((y-9.f)/18.f);
+    const float exposed=smooth((slope*(.72f+.50f*soil)+.18f*ridge-.15f)/.77f);
+    const float scree=smooth((slope+.26f*soil-.43f)/.69f);
+    const float wear=smooth(edge/14.f);
+    const auto base=color(x,z,y,n);
+    const std::array<float,3> lush{{58.f,91.f,45.f}},dryGrass{{141.f,144.f,78.f}},
+        scrub{{95.f,113.f,91.f}},ochre{{139.f,123.f,92.f}},mineral{{150.f,149.f,139.f}};
+    flora::Rgb rgb{};
+    for(unsigned i=0;i<3;i++){
+        float c=mix(lush[i],dryGrass[i],dry);
+        c=mix(c,scrub[i],ridge*(.42f+.21f*moisture));
+        c=mix(c,mix(ochre[i],mineral[i],scree),exposed);
+        c*=.89f+.22f*mottling;
+        rgb[i]=std::uint8_t(std::clamp(std::round(mix(float(base[i]),c,wear)),0.f,255.f));
+    }
+    return rgb;
+}
 inline GridPoint midpoint(GridPoint a,GridPoint b){return {(a.x+b.x)/2,(a.z+b.z)/2};}
 inline Cell cell(const Ring& r,int x,int z){
     const int s=r.step,inside=r.inner;
@@ -98,11 +134,32 @@ inline std::vector<GridTriangle> topology(){
     return out;
 }
 struct Sample {flora::Point p,n;flora::Rgb rgb;};
-inline Sample sample(GridPoint g){
+inline Sample sample(GridPoint g,bool eroded=false){
     const float x=float(g.x),z=float(g.z),y=height(x,z);
     const auto n=normal(x,z);
-    return {{x,y,z},n,color(x,z,y,n)};
+    return {{x,y,z},n,eroded?erodedColor(x,z,y,n):color(x,z,y,n)};
 }
+// Every stitched-ring vertex is on the even-coordinate grid; adjacent
+// faces reuse the exact authored sample rather than evaluating the
+// same height/normal/curvature repeatedly. This short-lived CPU cache
+// is only used when building the static meshes, not during rendering.
+class SampleCache{
+    static constexpr int width=extent+1; // [-144,144] at 2 m spacing
+    std::vector<Sample> values=std::vector<Sample>(width*width);
+    std::vector<unsigned char> valid=std::vector<unsigned char>(width*width);
+    bool eroded;
+public:
+    unsigned evaluations{};
+    explicit SampleCache(bool weathered):eroded(weathered){}
+    Sample get(GridPoint g){
+        if(g.x<-extent||g.x>extent||g.z<-extent||g.z>extent||g.x%2||g.z%2){
+            ++evaluations;return sample(g,eroded);
+        }
+        const auto i=std::size_t((g.z+extent)/2)*width+std::size_t((g.x+extent)/2);
+        if(!valid[i]){values[i]=sample(g,eroded);valid[i]=1;++evaluations;}
+        return values[i];
+    }
+};
 // Sample the *triangulated* backdrop, including joined cells. A scenery
 // root must not hover on the analytic height field between mesh vertices.
 inline float ground(float x,float z){

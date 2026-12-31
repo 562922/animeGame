@@ -2547,3 +2547,84 @@ rebakes or full rerasterizations. The mean loop and GPU differences
 not a speedup claim. The material is enabled for High because there
 is no measured consistent regression and no new render resources.
 No physical-device performance or AAA-fidelity milestone is claimed.
+
+### Eroded hillside palette and static sample reuse
+
+The original non-playable scenic rings now have an authored High
+palette based on terrain curvature, slope, aspect and altitude. Three
+metre finite-difference curvature identifies hollows, warped
+soil/moisture fields vary weathered slopes, and dry grass gives way
+to ochre and light mineral on the steeper faces. The old color fades
+into this palette over the first 14 m outside the flat field. The
+playable boundary remains exactly RGB (94,126,65) and all landscape
+positions, normals, UVs, topology, scenery anchor heights and collision
+are unchanged. High uses the new palette by default;
+`--legacy-hill-palette` restores dry original colors and
+`--eroded-hills` explicitly requests it. Lower tiers and the
+`--legacy-landscape` geometry are unchanged. Both the GLES and SDL
+paths consume the same authored vertex colors, without a new shader,
+texture, GPU memory layout, draw, or dynamic operation.
+
+A short-lived CPU cache shares every 2 m-grid sample across adjacent
+faces during each static mesh build, in both palettes. The 2,088
+triangles originally evaluated 6,264 samples (including expensive
+height and normal noise); 1,104 exact unique grid samples suffice
+(82.38% fewer evaluations). The cache holds at most 145×145 samples
+and validity bytes, allocated on the heap and released after the
+static mesh is built. The UBSan landscape test compares every cached
+and uncached value, positions, normals and RGB exactly, preserving
+the complete stitched-area, root-height and seam tests. 1,056 of
+1,104 unique colors differ in the new palette; mean green-minus-red
+contrast for steep vs gently sloped control samples is -1.69 vs 17.90,
+showing increased exposed mineral without changing mesh shape.
+
+The optional strict C++17/O2 CPU microbenchmark (build
+`engine/tests/landscape_test.cpp` and run with `--benchmark`) rebuilds the 6,264
+sample stream 50 times per run (3 warmups, dry/cached/cached/dry for
+each palette, identical output digests). Milliseconds per build:
+
+| Palette | Direct 1 | Cache 1 | Cache 2 | Direct 2 |
+|---|---:|---:|---:|---:|
+| Original | 22.1678 | 4.4982 | 6.6221 | 30.7039 |
+| Eroded | 41.1614 | 7.6231 | 12.3755 | 41.0286 |
+
+The direct/cached digests are identical for the original palette
+(16290954401230015667) and eroded palette (13169062551018715327).
+This is static sample-generation work only, not whole-application
+startup time or frame performance. The early actual straight capture
+changes 46,183 pixels by more than five RGB channel values, mean
+absolute difference .8823/255. Folds now have subtle darker vegetation
+and warm slopes, while the existing field, stone gate and horizon
+remain intact. The scene is still an original bounded development
+test with no new canon floor or physical-device FPS claim.
+
+The final strict native build's High default straight capture matches
+the uncached early version and forced GLES2 exactly
+(`dc02de54c1dc63cce2dc909613d97775b0afe79e0e316ef8b2fde0be7d0315d7`).
+The final cached legacy-palette capture matches the preceding main
+byte-for-byte (`d87173239bb2e88b283ca4d6fe4c8ce61b4a635b5a8b5d8c17818a2d47cf51bc`).
+In the actual orbit capture the new palette changes 20,280 pixels by
+more than five channel values, mean .3834/255. The actual 85→70 touch
+smoke and SDL touch captures match previous main exactly. Strict native
+client, UBSan landscape, all seven GPU/SDL interaction runs, eight
+Node unit tests and isolated legacy smoke pass.
+
+Mesa/llvmpipe offscreen High 960×600, 60 warm-up / 240 measured
+frames, uncapped/no VSync (original/eroded/eroded/original palette):
+
+| Palette | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Original 1 | 338.197 | 327.658 |
+| Eroded 1 | 306.838 | 296.696 |
+| Eroded 2 | 311.741 | 301.188 |
+| Original 2 | 316.079 | 304.529 |
+
+Every run recorded 239 GPU queries, identical route endpoint x=2.318,
+z=2.613, yaw=1.467, defeated=1, identical submitted-count digest
+10174699211597706291 and 240 static-shadow copies with no static
+rebakes or full rerasterization. The straight frame retains 20,844
+submitted static vertices in 29 spans/three driver calls, and 36,108
+static shadow caster vertices. The roughly 5% lower measured mean is
+not a frame-speedup claim: the palette changes only static color
+values and this software host varies substantially. Keep the new
+High palette enabled because it has no added per-frame workload.
