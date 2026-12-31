@@ -2545,6 +2545,71 @@ public:
                  <<maxDiff<<"/"<<changed<<"/"<<large<<" of "<<compared<<" channels; clean="<<clean<<"\n";
         return tests==40&&large==0&&clean;
     }
+    // Vertex alpha on scenic Grass is a baked ambient sky factor, not
+    // transparency. Actual shader readback distinguishes its effect
+    // from direct light and verifies other materials/tiers are isolated.
+    bool terrainSkySmoke(){
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        using Image=std::array<unsigned char,64*64*4>;
+        const ActorUniforms worldU{eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphereEnabled};
+        struct Camera{CullPoint eye{0,8,0},right{1,0,0},up{0,0,1},forward{0,-1,0};};
+        const Camera cam;
+        const auto render=[&](GLuint p,const ActorUniforms& u,GLint ph,GLint me,Surface surface,int tier,float sky,bool lit){
+            gl.UseProgram(p);setActorView(u,cam,tier,0,0,1.f);gl.Uniform1i(ph,0);gl.Uniform1i(me,0);
+            const auto n=lit?flora::Point{0,1,0}:flora::unit({.80f,.03f,.60f});
+            const auto v=[&](float x,float z){
+                const auto m=mapping(surface);
+                return Vertex{x,0,z,n.x,n.y,n.z,.36f,.50f,.29f,sky,
+                    x*m.repeats,z*m.repeats,float(surface),m.roughness};
+            };
+            const auto a=v(-8,-8),b=v(8,-8),c=v(8,8),d=v(-8,8);
+            gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
+            gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);gl.ActiveTexture(GL_TEXTURE0);
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);gl.DrawArrays(GL_TRIANGLES,0,6);
+            Image img{};gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,img.data());return img;
+        };
+        unsigned changed=0,unexpected=0,controls=0,terrainMax=0;
+        std::array<double,2> relative{};
+        for(unsigned facing=0;facing<2;facing++){
+            const bool lit=facing==1;
+            const auto a=render(program,worldU,photoMode,meadowMode,Surface::Grass,2,1.f,lit);
+            const auto b=render(program,worldU,photoMode,meadowMode,Surface::Grass,2,.6f,lit);
+            double oldSum=0,deltaSum=0;
+            for(unsigned i=0;i<a.size();i+=4){
+                unsigned peak=0;
+                for(unsigned c=0;c<3;c++){
+                    const int delta=int(a[i+c])-int(b[i+c]);
+                    unexpected+=delta<0;peak=std::max(peak,unsigned(std::max(0,delta)));
+                    oldSum+=a[i+c];deltaSum+=delta;
+                }
+                unexpected+=a[i+3]!=255||b[i+3]!=255;changed+=peak>2;
+            }
+            relative[facing]=deltaSum/std::max(1.,oldSum);
+            if(terrainProgram){
+                const auto narrow=render(terrainProgram,terrainU,terrainPhoto,terrainMeadow,Surface::Grass,2,.6f,lit);
+                for(unsigned k=0;k<narrow.size();k++)
+                    terrainMax=std::max(terrainMax,unsigned(std::abs(int(narrow[k])-int(b[k]))));
+            }
+            for(int tier:{0,1,2})for(auto surface:{Surface::Grass,Surface::Earth,Surface::Masonry}){
+                if(tier==2&&surface==Surface::Grass)continue;
+                const auto before=render(program,worldU,photoMode,meadowMode,surface,tier,1.f,lit);
+                const auto after=render(program,worldU,photoMode,meadowMode,surface,tier,.6f,lit);
+                unexpected+=before!=after;++controls;
+            }
+        }
+        gl.UseProgram(program);gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);
+        gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);
+        gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);
+        gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,cloudTexture);gl.ActiveTexture(GL_TEXTURE0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        const bool clean=check();
+        std::cout<<"Terrain sky visibility changed="<<changed<<"; unexpected="<<unexpected<<"; exact controls="<<controls
+            <<"; shadowed/lit relative RGB loss="<<relative[0]<<"/"<<relative[1]<<"; terrain max difference="<<terrainMax<<"; clean="<<clean<<"\n";
+        return changed>7000&&unexpected==0&&relative[0]>relative[1]+.04&&relative[1]>.025&&terrainMax<=1&&clean;
+    }
     bool materialSpecializationSmoke(){
         if(!actorProgram)return true; // intentional unified path
         GLuint reference{};

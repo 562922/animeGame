@@ -4739,3 +4739,114 @@ new hillside shader isolation, and reproduced the preceding screenshot
 byte-for-byte (`5ca3e8be6f1625622bd9c4bb8069a0f0172c655ca9f58380dd8c4bf40368b806`).
 No runtime graphics behavior, game state, or assets changed; no physical
 device performance or latency claim.
+
+### Baked scenic terrain sky visibility
+
+The original scenic rings now carry a separate baked ambient sky
+visibility term, rather than painting more darkness into the terrain
+albedo. For each shared vertex, eight azimuths sample actual triangulated
+terrain at 4, 8, 16, 32 and 48 m. The maximum positive horizon slope
+relative to the local tangent is converted to squared sine, averaged
+across directions, and artistically amplified into a bounded 8-bit
+visibility. Fade the term over 14 m outside the playable boundary;
+no change to the flat field or areas outside the existing mesh. This
+is an approximate, art-directed broad sky-occlusion bake, not exact
+hemispherical integration or a new terrain shadow ray tracer.
+
+Store the factor in the previously opaque Grass vertex alpha; High
+terrain's shader multiplies only its ambient occlusion coefficient
+by that value. Direct light, specular, shadow-map visibility, material
+albedo, normal, final opacity, geometry and all asset/texture layout,
+draw counts and placement stay unchanged. The actor-only shader
+does not include this path. SDL's blended terrain already outputs
+opaque RGB and ignores this baked alpha; lower settings retain 255.
+High defaults to `--terrain-sky-occlusion`;
+`--legacy-terrain-sky` disables the bake and the previous legacy
+landscape likewise keeps its original alpha. No added sampler, texture,
+vertex stride or dynamic horizon evaluation.
+
+Strict C++17 UBSan landscape regression confirms exact topology,
+positions, normals and RGB for every cached/uncached sample, 2,088
+triangles and 1,104 unique vertices (no seams). Visibility differs
+on 1,048/1,104 samples, minimum 119/255, mean 205.784, with inner
+boundary exactly 255 and all prior geometry/root-height tests passing.
+Synthetic level/sloping plane/convex ridge/concave bowl sky obstruction
+0/3.23e-16/0/.427425 isolates the geometric horizon term. Optional O2
+static generation A/B (12 measured rebuilds per run, three warm-ups,
+direct/cache/cache/direct, digests now include alpha):
+
+| Palette | Direct 1 ms | Cache 1 ms | Cache 2 ms | Direct 2 ms |
+|---|---:|---:|---:|---:|
+| Original | 5.3052 | .9878 | .9682 | 5.4093 |
+| Eroded | 13.5492 | 2.1659 | 2.2782 | 9.9184 |
+| Eroded + baked sky | 132.3685 | 21.7803 | 22.0416 | 126.5509 |
+
+Exact direct/cache digests 8802325657746037723, 15757366061537905411,
+9553146958182615427 respectively. About 20 ms extra cached scenic
+initialization on this CPU, not per frame. Actual 64×64 shader A/B
+with synthetic sky factor .6 vs 1 changes all 8,192 Grass pixels,
+zero brighter/incorrect-opacity channels, 16 exact other-material
+and lower-tier controls. Relative RGB loss .17623 on unlit and
+.07013 on directly lit controls, as expected from the separate ambient
+term. Specialized vs ordinary environment readback exact.
+
+Actual straight High view changes 21,178 pixels by over three RGB
+levels, 693 by more than five; mean .2301/255. Actual orbit changes
+4,173 by over three, mean .1228/255. The effect is intentionally
+subtle at the regular camera and existing aerial distance. A temporary
+close scenic QA camera at (16,31,93), looking toward (16,19,128),
+shows substantially better grounded, darker ambient valleys while
+preserving their lit slopes: 277,742 pixels change by over three,
+258,277 over five, mean 4.0800/255, maximum 15. The QA camera is not
+shipped and does not extend the gameplay world. Still original
+bounded stylized scenery, not AAA.
+
+Strict native build, eight JS unit tests, isolated smoke, and actual
+GLES3 and forced GLES2 default straight captures match one another
+(`8155f6242bf6615d5a0d0cbd697f6eed68711c485c9ce70c5e754eb2af850c29`).
+Legacy straight matches preceding main exactly
+(`5ca3e8be6f1625622bd9c4bb8069a0f0172c655ca9f58380dd8c4bf40368b806`),
+and legacy orbit matches prior orbit byte-for-byte. Actual unified
+High matches the specialized High capture; 85→70 touch and SDL touch
+remain exact to preceding. No protected geometry or assets added.
+All 170 synthetic SDL input checks passed.
+
+Mesa llvmpipe 960×600 High, 60 warm-up/240 full route frames,
+uncapped/no VSync. Same executable (new shader) and assets;
+legacy alpha/new alpha/new alpha/legacy alpha followed by the
+reverse order:
+
+| Mode | Full loop mean (ms) | GPU elapsed mean (ms) |
+|---|---:|---:|
+| Legacy 1 | 70.059 | 67.526 |
+| New 1 | 44.529 | 43.340 |
+| New 2 | 66.878 | 64.636 |
+| Legacy 2 | 63.314 | 61.356 |
+| New 3 | 38.865 | 37.619 |
+| Legacy 3 | 60.800 | 59.093 |
+| Legacy 4 | 59.972 | 57.827 |
+| New 4 | 61.124 | 59.133 |
+
+Each run recorded 239/240 GPU queries, submitted-count digest
+6334279981632609296, camera/light indices 5,441,880 each, and final
+route x=2.318 z=2.613 yaw=1.467 defeated=1. Both grouped measurements
+favored baked alpha on this highly variable software host; same
+shader means this controls the asset alpha/geometry path, not the
+incremental shader multiplication itself. No cross-host or overall
+speedup claim.
+
+A separate prior executable/new executable/new/prior A/B on the same
+host controls the actual added shader calculation and static bake
+together (same route and assets):
+loop means 63.127/63.334/55.107/75.790 ms,
+GPU means 60.764/60.984/52.830/73.336 ms. Same digest and camera/light
+index counts. The first pair was about tied and the second favored
+the new build; software scheduling noise is substantial. Keep the
+bounded High lighting refinement and explicit fallback because the
+tests do not show a consistent regression. All measured frames were
+slower than 8.33 ms; no physical 120 FPS validation.
+
+Clean CMake 3.31.10 Release explicit client target and all test targets
+built with the matching SDL 2.32.4 scratch adapter documented above;
+40/40 CTests passed (3.43 s), including expanded landscape test,
+client copies and input queue. No new dependency or project setting.

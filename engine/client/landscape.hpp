@@ -133,11 +133,45 @@ inline std::vector<GridTriangle> topology(){
     }
     return out;
 }
-struct Sample {flora::Point p,n;flora::Rgb rgb;};
-inline Sample sample(GridPoint g,bool eroded=false){
+// Estimate obstruction of the local sky hemisphere using the actual
+// triangulated ground, rather than a second procedural lighting noise.
+// Each azimuth keeps the highest terrain angle above the local tangent.
+// Its squared sine is the cosine-weighted blocked sky contribution.
+inline float ground(float x,float z);
+template<class Height>
+inline float horizonOcclusion(float x,float z,float y,flora::Point n,const Height& terrain,float limit){
+    constexpr float diagonal=.70710678118f;
+    constexpr std::array<flora::Point,8> directions{{{1,0,0},{diagonal,0,diagonal},
+        {0,0,1},{-diagonal,0,diagonal},{-1,0,0},{-diagonal,0,-diagonal},{0,0,-1},{diagonal,0,-diagonal}}};
+    float total=0.f;
+    for(const auto d:directions){
+        float horizon=0.f;
+        for(float radius:{4.f,8.f,16.f,32.f,48.f}){
+            const float px=x+d.x*radius,pz=z+d.z*radius;
+            if(std::max(std::abs(px),std::abs(pz))>limit)continue;
+            const float dy=terrain(px,pz)-y;
+            const float above=std::max(0.f,n.x*d.x*radius+n.y*dy+n.z*d.z*radius);
+            horizon=std::max(horizon,above*above/(radius*radius+dy*dy));
+        }
+        total+=horizon;
+    }
+    return std::clamp(total/float(directions.size()),0.f,1.f);
+}
+inline std::uint8_t skyVisibility(float x,float z,float y,flora::Point n){
+    const float edge=std::max(std::abs(x),std::abs(z))-playable;
+    if(edge<=0.f)return 255;
+    // Art-directed amplification of the small broad-scale horizon term.
+    // Leave direct sun to the renderer, preserve a smooth field seam,
+    // and retain at least 35 percent of the diffuse sky contribution.
+    const float occluded=horizonOcclusion(x,z,y,n,ground,float(extent));
+    const float loss=.65f*occluded/(.035f+occluded)*smooth(edge/14.f);
+    return std::uint8_t(std::lround(255.f*(1.f-loss)));
+}
+struct Sample {flora::Point p,n;flora::Rgb rgb;std::uint8_t sky{255};};
+inline Sample sample(GridPoint g,bool eroded=false,bool horizon=false){
     const float x=float(g.x),z=float(g.z),y=height(x,z);
     const auto n=normal(x,z);
-    return {{x,y,z},n,eroded?erodedColor(x,z,y,n):color(x,z,y,n)};
+    return {{x,y,z},n,eroded?erodedColor(x,z,y,n):color(x,z,y,n),horizon?skyVisibility(x,z,y,n):std::uint8_t(255)};
 }
 // Every stitched-ring vertex is on the even-coordinate grid; adjacent
 // faces reuse the exact authored sample rather than evaluating the
@@ -147,16 +181,16 @@ class SampleCache{
     static constexpr int width=extent+1; // [-144,144] at 2 m spacing
     std::vector<Sample> values=std::vector<Sample>(width*width);
     std::vector<unsigned char> valid=std::vector<unsigned char>(width*width);
-    bool eroded;
+    bool eroded,horizon;
 public:
     unsigned evaluations{};
-    explicit SampleCache(bool weathered):eroded(weathered){}
+    explicit SampleCache(bool weathered,bool sky=false):eroded(weathered),horizon(sky){}
     Sample get(GridPoint g){
         if(g.x<-extent||g.x>extent||g.z<-extent||g.z>extent||g.x%2||g.z%2){
-            ++evaluations;return sample(g,eroded);
+            ++evaluations;return sample(g,eroded,horizon);
         }
         const auto i=std::size_t((g.z+extent)/2)*width+std::size_t((g.x+extent)/2);
-        if(!valid[i]){values[i]=sample(g,eroded);valid[i]=1;++evaluations;}
+        if(!valid[i]){values[i]=sample(g,eroded,horizon);valid[i]=1;++evaluations;}
         return values[i];
     }
 };

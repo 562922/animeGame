@@ -19,8 +19,9 @@ int main(int argc,char** argv){
     std::map<Edge,unsigned> edges;
     double areaSum=0;float peak=0;
     std::set<std::pair<int,int>> paletteSamples;
-    SampleCache oldCache(false),newCache(true);
-    unsigned changed=0,steepCount=0,gentleCount=0;
+    SampleCache oldCache(false),newCache(true),skyCache(true,true);
+    unsigned changed=0,steepCount=0,gentleCount=0,skyChanged=0,minSky=255;
+    double skyTotal=0;
     double steepChroma=0,gentleChroma=0;
     for(std::size_t i=0;i<mesh.size();i++){
         const auto& t=mesh[i];
@@ -35,17 +36,25 @@ int main(int argc,char** argv){
             assert(std::abs(a.x)<=extent&&std::abs(a.z)<=extent);
             assert(std::max(std::abs(a.x),std::abs(a.z))>=playable);
             auto u=sample(a),v=sample(a);
-            const auto eroded=sample(a,true),again=newCache.get(a),original=oldCache.get(a);
+            const auto eroded=sample(a,true),again=newCache.get(a),original=oldCache.get(a),sky=skyCache.get(a);
             const auto same=[](const Sample& s,const Sample& t){return s.p.x==t.p.x&&s.p.y==t.p.y&&s.p.z==t.p.z&&
-                s.n.x==t.n.x&&s.n.y==t.n.y&&s.n.z==t.n.z&&s.rgb==t.rgb;};
+                s.n.x==t.n.x&&s.n.y==t.n.y&&s.n.z==t.n.z&&s.rgb==t.rgb&&s.sky==t.sky;};
             assert(same(u,original)&&same(eroded,again));
             assert(eroded.p.x==u.p.x&&eroded.p.y==u.p.y&&eroded.p.z==u.p.z);
             assert(eroded.n.x==u.n.x&&eroded.n.y==u.n.y&&eroded.n.z==u.n.z);
             assert(eroded.rgb==again.rgb);
+            // The only changed component is the baked 8-bit sky factor,
+            // loaded into the existing vertex alpha. Cache seam samples
+            // must match a direct evaluation byte for byte.
+            assert(same(sky,sample(a,true,true)));
+            auto unbaked=sky;unbaked.sky=255;
+            assert(same(unbaked,eroded)&&eroded.sky==255&&original.sky==255);
+            assert(sky.sky>=89);
+            if(std::max(std::abs(a.x),std::abs(a.z))==playable)assert(sky.sky==255);
             if(std::max(std::abs(a.x),std::abs(a.z))==playable)
                 assert(eroded.rgb==u.rgb);
             if(paletteSamples.insert({a.x,a.z}).second){
-                changed+=eroded.rgb!=u.rgb;
+                changed+=eroded.rgb!=u.rgb;skyChanged+=sky.sky!=255;minSky=std::min(minSky,unsigned(sky.sky));skyTotal+=sky.sky;
                 const double chroma=double(eroded.rgb[1])-eroded.rgb[0];
                 if(u.n.y<.84f){++steepCount;steepChroma+=chroma;}
                 if(u.n.y>.98f&&std::max(std::abs(a.x),std::abs(a.z))>playable+15){
@@ -86,36 +95,53 @@ int main(int argc,char** argv){
         }
     }
     assert(peak>22.f);
-    assert(oldCache.evaluations==paletteSamples.size()&&newCache.evaluations==paletteSamples.size());
+    assert(oldCache.evaluations==paletteSamples.size()&&newCache.evaluations==paletteSamples.size()&&skyCache.evaluations==paletteSamples.size());
     assert(paletteSamples.size()==1104&&changed>900&&steepCount>20&&gentleCount>200);
     assert(steepChroma/steepCount+8.<gentleChroma/gentleCount);
     std::cout<<"Eroded palette "<<changed<<"/"<<paletteSamples.size()<<" unique samples changed; steep/gentle green-red contrast "
         <<steepChroma/steepCount<<"/"<<gentleChroma/gentleCount<<"; cached unique evaluations "<<newCache.evaluations<<" vs "<<mesh.size()*3<<"; exact geometry/inner boundary and deterministic shared colors PASS\n";
+    // A horizontal and a tilted plane must not occlude their own sky
+    // hemisphere; a concave bowl must obscure more than a convex ridge.
+    const auto level=[](float,float){return 3.f;};
+    const auto plane=[](float x,float z){return 3.f+.21f*x-.17f*z;};
+    const auto bowl=[](float x,float z){return .018f*(x*x+z*z);};
+    const auto ridge=[](float x,float z){return -.018f*(x*x+z*z);};
+    const float flat=horizonOcclusion(0,0,3,{0,1,0},level,144);
+    const float tilted=horizonOcclusion(0,0,3,flora::unit({-.21f,1,.17f}),plane,144);
+    const float closed=horizonOcclusion(0,0,0,{0,1,0},bowl,144);
+    const float open=horizonOcclusion(0,0,0,{0,1,0},ridge,144);
+    assert(flat==0&&tilted<1e-12f&&open==0&&closed>.3f&&closed<.5f);
+    assert(skyChanged>850&&minSky>=100&&minSky<140&&skyTotal/paletteSamples.size()>190);
+    std::cout<<"Baked sky visibility "<<skyChanged<<"/"<<paletteSamples.size()<<" changed, range "<<minSky
+        <<"/255, mean "<<skyTotal/paletteSamples.size()<<"; flat/tilted/ridge/bowl obstruction "<<flat<<"/"
+        <<tilted<<"/"<<open<<"/"<<closed<<"; exact geometry, alpha seam and cache PASS\n";
     // Optional static-generation timing; assertions and digests do not
     // depend on timing. Keep this outside the default CI runtime.
     if(argc==2){
-        const auto run=[&](bool eroded,bool cache,int repetitions){
+        const auto run=[&](bool eroded,bool horizon,bool cache,int repetitions){
             std::uint64_t digest=1469598103934665603ull;
             const auto add=[&](Sample p){
                 std::uint32_t bits{};std::memcpy(&bits,&p.p.y,4);
                 digest=(digest^bits)*1099511628211ull;
                 for(auto channel:p.rgb)digest=(digest^channel)*1099511628211ull;
+                digest=(digest^p.sky)*1099511628211ull;
             };
             const auto begin=std::chrono::steady_clock::now();
             for(int i=0;i<repetitions;i++){
-                if(cache){SampleCache samples(eroded);for(const auto& t:mesh)for(auto p:t)add(samples.get(p));}
-                else{for(const auto& t:mesh)for(auto p:t)add(sample(p,eroded));}
+                if(cache){SampleCache samples(eroded,horizon);for(const auto& t:mesh)for(auto p:t)add(samples.get(p));}
+                else{for(const auto& t:mesh)for(auto p:t)add(sample(p,eroded,horizon));}
             }
             return std::pair{std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count()/repetitions,digest};
         };
         std::cout<<std::fixed<<std::setprecision(4);
-        for(bool eroded:{false,true}){
-            (void)run(eroded,false,3);(void)run(eroded,true,3);
+        for(const auto options:std::array<std::array<bool,2>,3>{{{{false,false}},{{true,false}},{{true,true}}}}){
+            const bool eroded=options[0],horizon=options[1];
+            (void)run(eroded,horizon,false,3);(void)run(eroded,horizon,true,3);
             std::uint64_t prior=0;
             for(bool cache:{false,true,true,false}){
-                const auto [ms,digest]=run(eroded,cache,50);
+                const auto [ms,digest]=run(eroded,horizon,cache,12);
                 assert(!prior||digest==prior);prior=digest;
-                std::cout<<"eroded="<<eroded<<" cache="<<cache<<" average ms/build="<<ms<<" digest="<<digest<<"\n";
+                std::cout<<"eroded="<<eroded<<" horizon="<<horizon<<" cache="<<cache<<" average ms/build="<<ms<<" digest="<<digest<<"\n";
             }
         }
     }

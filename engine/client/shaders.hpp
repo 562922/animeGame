@@ -626,6 +626,13 @@ vec3 reliefNormal(vec3 n,float material){
         surface*=mix(vec3(1.0),vec3(1.07,1.10,1.13),eyeBlend*sclera);
     }
 #endif
+#ifndef AINCRAD_ACTORS_ONLY
+    // Static scenic Grass alone carries sky visibility in vertex alpha.
+    // It is opaque in every pass, and alpha=1 preserves the flat field,
+    // lower tiers and legacy static backdrop. The direct lobe and
+    // shadow-map lookup remain untouched; no added texture or geometry.
+    if(uDetail==2&&grassSurface)occlusion*=vColor.a;
+#endif
     vec3 base=surface*surface; // approximate linear conversion
     vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);
 #if defined(AINCRAD_MICROFACET_METAL) && !defined(AINCRAD_ENVIRONMENT_ONLY)
