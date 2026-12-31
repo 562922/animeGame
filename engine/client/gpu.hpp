@@ -216,8 +216,15 @@ class Gpu {
     struct UiVertex{float x,y;Uint8 r,g,b,a;};
     static_assert(sizeof(UiVertex)==12,"Expected compact 12-byte overlay vertex");
     std::vector<UiVertex> overlay;
-    std::vector<std::array<float,3>> cachedCasterPositions;
-    std::vector<Index> uploadedIndices,cachedCasterIndices;
+    using CasterPosition=std::array<float,3>;
+    static_assert(sizeof(CasterPosition)==3*sizeof(float));
+    std::vector<CasterPosition> cachedCasterPositions,packedCasterPositions;
+    std::vector<Index> uploadedIndices,cachedCasterIndices,packedCasterIndices;
+    GLuint packedCasterVertex{},packedCasterElement{};
+    bool packedCasterRequested{true},packedCasterFailed{};
+    struct CasterTraffic {
+        std::uint64_t packedRefreshes{},sharedRefreshes{},packedBytes{},sharedBytes{},packedIndexUploads{},packedIndexReuses{};
+    } casterTraffic;
     unsigned indexUploads{},indexReuses{};
     std::size_t frameVertices{},frameIndices{};
     bool cacheValid{};
@@ -277,6 +284,54 @@ class Gpu {
             gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
             gl.DrawElements(GL_TRIANGLES,GLsizei(indices.size()),GL_UNSIGNED_SHORT,nullptr);
         }
+    }
+    void releasePackedCaster(){
+        if(gl.DeleteBuffers){gl.DeleteBuffers(1,&packedCasterVertex);gl.DeleteBuffers(1,&packedCasterElement);}
+        packedCasterVertex=packedCasterElement=0;packedCasterIndices.clear();packedCasterPositions.clear();
+    }
+    bool packedCasterFallback(const char* stage){
+        releasePackedCaster();packedCasterFailed=true;
+        std::cerr<<"Optional packed actor caster fallback: "<<stage<<"\n";
+        // Clear only errors from this optional operation before using
+        // the already-tested shared actor stream.
+        for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;++i){}
+        return false;
+    }
+    bool packedCasterReady(){
+        if(!packedCasterRequested||packedCasterFailed)return false;
+        if(packedCasterVertex&&packedCasterElement)return true;
+        gl.GenBuffers(1,&packedCasterVertex);gl.GenBuffers(1,&packedCasterElement);
+        if(!packedCasterVertex||!packedCasterElement||gl.GetError()!=GL_NO_ERROR)
+            return packedCasterFallback("allocation");
+        return true;
+    }
+    static void packPositions(std::vector<CasterPosition>& out,const std::vector<Vertex>& vertices){
+        out.resize(vertices.size());
+        for(std::size_t i=0;i<vertices.size();++i)out[i]={vertices[i].x,vertices[i].y,vertices[i].z};
+    }
+    // The shadow shader consumes only position. Give an alternate caster
+    // its own 12-byte VBO and an independent immutable-until-changed EBO.
+    // The camera's 56-byte stream and topology cache are untouched.
+    bool drawPackedCaster(const std::vector<Vertex>& vertices,const std::vector<Index>& indices){
+        if(!packedCasterReady())return false;
+        packPositions(packedCasterPositions,vertices);
+        bindPosition(packedCasterVertex,3,sizeof(CasterPosition));
+        const auto bytes=packedCasterPositions.size()*sizeof(CasterPosition);
+        gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(bytes),packedCasterPositions.data(),GL_STREAM_DRAW);
+        const bool indexed=!indices.empty();
+        const bool uploadIndices=indexed&&packedCasterIndices!=indices;
+        if(indexed){
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,packedCasterElement);
+            if(uploadIndices)gl.BufferData(GL_ELEMENT_ARRAY_BUFFER,GLsizeiptr(indices.size()*sizeof(Index)),indices.data(),GL_STREAM_DRAW);
+        }
+        if(gl.GetError()!=GL_NO_ERROR)return packedCasterFallback("upload");
+        if(indexed)gl.DrawElements(GL_TRIANGLES,GLsizei(indices.size()),GL_UNSIGNED_SHORT,nullptr);
+        else gl.DrawArrays(GL_TRIANGLES,0,GLsizei(vertices.size()));
+        if(gl.GetError()!=GL_NO_ERROR)return packedCasterFallback("draw");
+        if(uploadIndices){packedCasterIndices=indices;++casterTraffic.packedIndexUploads;}
+        else if(indexed)++casterTraffic.packedIndexReuses;
+        ++casterTraffic.packedRefreshes;casterTraffic.packedBytes+=bytes;
+        return true;
     }
     // Input ranges already validated and ordered by the visibility pass.
     // Preserve primitive order exactly; merge only driver submissions, not
@@ -796,10 +851,11 @@ class Gpu {
         }
         return true;
     }
-    void cacheCasters(unsigned tier,const std::vector<Vertex>& dynamic,const std::vector<Index>& indices={}){
-        cachedCasterPositions.resize(dynamic.size());
-        for(std::size_t i=0;i<dynamic.size();i++)cachedCasterPositions[i]={dynamic[i].x,dynamic[i].y,dynamic[i].z};
+    void cacheCasterKey(unsigned tier,const std::vector<Index>& indices){
         cachedTier=tier;cachedCasterIndices=indices;cacheValid=true;
+    }
+    void cacheCasters(unsigned tier,const std::vector<Vertex>& dynamic,const std::vector<Index>& indices={}){
+        packPositions(cachedCasterPositions,dynamic);cacheCasterKey(tier,indices);
     }
     void beginShadow(GLuint target=0,bool clear=true){
         // The color target cannot be sampled while it is attached for writing.
@@ -848,12 +904,13 @@ public:
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
-        timer.release();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseForest();releaseStone();releaseBark();releaseStaticShadow();
+        timer.release();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseForest();releaseStone();releaseBark();releaseStaticShadow();releasePackedCaster();
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
         if(gl.DeleteRenderbuffers){gl.DeleteRenderbuffers(1,&depth);gl.DeleteRenderbuffers(1,&shadowDepth);}
         if(gl.DeleteProgram)for(GLuint p:{program,actorProgram,shadowProgram,skyProgram,blitProgram,uiProgram})if(p)gl.DeleteProgram(p);
+        packedCasterFailed=false;casterTraffic={};uploadedIndices.clear();cachedCasterIndices.clear();cachedCasterPositions.clear();
         program=actorProgram=shadowProgram=skyProgram=blitProgram=uiProgram=stream=indexStream=ui=quad=treeMesh=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
         shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=reliefTextures[0]=reliefTextures[1]=canopyTexture=cloudTexture=0;shadowSize=0;cacheValid=false;photoTextures[0]=photoTextures[1]=0;photoReady=false;activePhoto=0;meadowTextures[0]=meadowTextures[1]=0;meadowReady=false;activeMeadow=0;
     }
@@ -1229,9 +1286,21 @@ public:
                     beginShadow();bindPosition(staticMesh,3,sizeof(std::array<float,3>));gl.DrawArrays(GL_TRIANGLES,0,staticCount);
                     ++staticShadowFullDraws;staticShadowVertices+=std::uint64_t(staticCount);
                 }
-                if(casterOverride){upload(stream,casterVertices,GL_STREAM_DRAW);uploadTopology(casterIndices);}
-                bindPosition(stream,3,sizeof(Vertex));drawDynamic(casterVertices.size(),casterIndices);
-                endShadow();cacheCasters(casterKey,casterVertices,casterIndices);++shadowUpdates;
+                const bool packed=casterOverride&&drawPackedCaster(casterVertices,casterIndices);
+                if(!packed){
+                    if(casterOverride){
+                        upload(stream,casterVertices,GL_STREAM_DRAW);uploadTopology(casterIndices);
+                        ++casterTraffic.sharedRefreshes;casterTraffic.sharedBytes+=casterVertices.size()*sizeof(Vertex);
+                    }
+                    bindPosition(stream,3,sizeof(Vertex));drawDynamic(casterVertices.size(),casterIndices);
+                }
+                endShadow();
+                if(packed){
+                    // Keep the exact positions already packed for this
+                    // map. No second per-vertex copy for the reuse key.
+                    cachedCasterPositions.swap(packedCasterPositions);cacheCasterKey(casterKey,casterIndices);
+                }else cacheCasters(casterKey,casterVertices,casterIndices);
+                ++shadowUpdates;
             }
         }
         if(casterOverride){upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);}
@@ -1416,6 +1485,15 @@ public:
     std::uint64_t drawnStaticShadowVertices()const{return staticShadowVertices;}
     bool supportsShadows()const{return !shadowUnavailable;}
     int activeShadowQuality()const{return activeShadow;}
+    void usePackedCasterStream(bool requested){packedCasterRequested=requested;}
+    bool packedCasterStreamRequested()const{return packedCasterRequested;}
+    bool packedCasterStreamFailed()const{return packedCasterFailed;}
+    std::uint64_t packedCasterRefreshes()const{return casterTraffic.packedRefreshes;}
+    std::uint64_t sharedCasterRefreshes()const{return casterTraffic.sharedRefreshes;}
+    std::uint64_t packedCasterVertexBytes()const{return casterTraffic.packedBytes;}
+    std::uint64_t sharedCasterVertexBytes()const{return casterTraffic.sharedBytes;}
+    std::uint64_t packedCasterTopologyUploads()const{return casterTraffic.packedIndexUploads;}
+    std::uint64_t packedCasterTopologyReuses()const{return casterTraffic.packedIndexReuses;}
     unsigned updatedShadows()const{return shadowUpdates;}
     unsigned reusedShadows()const{return shadowReuses;}
     unsigned uploadedTopologies()const{return indexUploads;}
@@ -2372,19 +2450,60 @@ public:
         // restored after each shadow pass (including after cache reuse).
         IndexedMesh fixed;fixed.vertices=square(2.f,1.2f);fixed.indices={0,1,2,3,4,5};
         const auto updates=shadowUpdates,reuses=shadowReuses;
+        const auto savedTraffic=casterTraffic;
+        const bool request=packedCasterRequested;
+        const auto uploaded=indexUploads,reused=indexReuses;
         const std::vector<Index> sceneIndices{0,1,2};
         const auto separate=[&](const std::vector<Index>& sceneTopology){
             begin(64,64);
             world(cam,sample,false,true,100,true,sceneTopology,true,{},true,true,true,true,true,true,true,true,true,0.f,true,true,false,true,&fixed);
             return uploadedIndices==sceneTopology&&check();
         };
-        cacheValid=false;
-        bool independent=separate(sceneIndices);
+        // Compare complete scene and encoded shadow-color map from
+        // the two actual rendering paths before changing either geometry.
+        std::vector<unsigned char> oldShadow(std::size_t(shadowSize)*shadowSize*4),newShadow(oldShadow.size());
+        std::array<unsigned char,64*64*4> oldScene{},newScene{};
+        const auto capture=[&](auto& sceneImage,auto& shadowImage){
+            gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,sceneImage.data());
+            gl.BindFramebuffer(GL_FRAMEBUFFER,shadowFramebuffer);
+            gl.ReadPixels(0,0,shadowSize,shadowSize,GL_RGBA,GL_UNSIGNED_BYTE,shadowImage.data());
+            gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
+            return check();
+        };
+        cacheValid=false;packedCasterRequested=false;
+        bool independent=separate(sceneIndices)&&capture(oldScene,oldShadow);
+        cacheValid=false;packedCasterRequested=true;
+        independent=separate(sceneIndices)&&capture(newScene,newShadow)&&independent;
+        independent=independent&&oldScene==newScene&&oldShadow==newShadow;
+        const bool packedAvailable=!packedCasterFailed;
+        if(packedAvailable){
+            independent=independent&&casterTraffic.sharedRefreshes==savedTraffic.sharedRefreshes+1&&
+                casterTraffic.sharedBytes==savedTraffic.sharedBytes+fixed.vertices.size()*sizeof(Vertex);
+            independent=independent&&casterTraffic.packedRefreshes==savedTraffic.packedRefreshes+1&&
+                casterTraffic.packedBytes==savedTraffic.packedBytes+fixed.vertices.size()*sizeof(CasterPosition)&&
+                casterTraffic.packedIndexUploads==savedTraffic.packedIndexUploads+1;
+        }else{
+            // Optional allocation failure must still produce the exact
+            // shared-stream reference rather than broken/missing shadows.
+            independent=independent&&casterTraffic.sharedRefreshes==savedTraffic.sharedRefreshes+2;
+        }
         sample[0].x+=.7f;
         independent=separate(fixed.indices)&&independent;
         fixed.vertices[0].x+=.5f;
         independent=separate(sceneIndices)&&independent;
-        independent=independent&&shadowUpdates==updates+2&&shadowReuses==reuses+1;
+        if(packedAvailable)independent=independent&&casterTraffic.packedRefreshes==savedTraffic.packedRefreshes+2&&
+            casterTraffic.packedIndexUploads==savedTraffic.packedIndexUploads+1&&
+            casterTraffic.packedIndexReuses==savedTraffic.packedIndexReuses+1;
+        fixed.indices={0,1,2};
+        independent=separate(sceneIndices)&&independent;
+        if(packedAvailable)independent=independent&&casterTraffic.packedIndexUploads==savedTraffic.packedIndexUploads+2&&
+            casterTraffic.packedRefreshes==savedTraffic.packedRefreshes+3&&packedCasterIndices==fixed.indices;
+        independent=independent&&shadowUpdates==updates+4&&shadowReuses==reuses+1;
+        std::cout<<"Independent actor caster stream: "<<(packedAvailable?"packed/shared readbacks":"shared allocation fallback")
+            <<"; scene/shadow exact="<<(oldScene==newScene)<<"/"<<(oldShadow==newShadow)
+            <<"; topology upload/reuse and shadow key="<<independent<<"\n";
+        packedCasterRequested=request;releasePackedCaster();casterTraffic=savedTraffic;
+        indexUploads=uploaded;indexReuses=reused;
         shadowUpdates=beforeUpdates;shadowReuses=beforeReuses;cacheValid=false;vegetation.reset();
         staticShadowBakes=beforeBakes;staticShadowCopies=beforeCopies;staticShadowFullDraws=beforeFull;
         staticShadowVertices=beforeVertices;staticShadowValid=false;

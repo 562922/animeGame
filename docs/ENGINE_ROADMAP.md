@@ -2053,3 +2053,77 @@ SDL_VIDEODRIVER=offscreen project-aincrad --gpu --smoke --scale 100 --actor-lod
 SDL_VIDEODRIVER=offscreen project-aincrad --gpu --benchmark 240 --benchmark-warmup 60 --benchmark-size 960x600 --scale 100 --benchmark-cap 0 --benchmark-no-vsync --actor-lod
 ```
 Omit `--actor-lod` for the baseline.
+
+### Position-only alternate actor caster stream
+
+Keep the projected-size actor experiment opt-in. When its fixed shadow
+geometry differs from the camera geometry, the light pass now uploads
+only the three float position components (12 bytes per vertex rather
+than the 56-byte shaded vertex) into a lazily allocated independent VBO.
+An independent EBO retains the last light topology, so camera/lighting
+indices no longer invalidate each other's cache. On a light-map reuse
+there is no alternate upload or repacking. For a refresh, the positions
+already packed for upload are swapped into the existing caster position
+reuse key, avoiding a second per-vertex copy. Both buffers are released
+with the GLES renderer. An allocation, upload or draw error in the
+optional path falls back to the existing shared-stream path for the
+rest of that renderer session. Unshadowed, all-compact/shared-geometry
+and normal non-opt-in frames still use the original camera stream.
+
+Use `--actor-lod --legacy-caster-stream` for an exact shared-stream
+reference and `--actor-lod` for the packed-stream experiment. The new
+benchmark counters distinguish measured packed/shared alternate refreshes
+and vertex bytes, packed topology uploads/reuses, and the original
+camera/shared topology cache activity. The packed counters count only
+successful alternate light-pass work, not the camera vertices, a shared
+pass, shadow readback, or warm-up traffic. As before, the standard High
+preset has not enabled projected-size actor changes.
+
+A real GLES integration self-test compares complete scene color and
+encoded shadow-color images between the two indexed light-pass paths.
+It checks camera-only geometry/topology edits reuse the existing map,
+then a caster position edit refreshes it without re-uploading unchanged
+light indices, a caster topology edit uploads the new light indices,
+and the camera's index topology is correctly restored throughout.
+The shared-stream reference and previous actor pose, bounds and shadow
+tests are retained.
+
+Linux offscreen Mesa/llvmpipe, High 960×600, 60 warm-up plus 240 measured
+frames, uncapped/no VSync, both modes with `--actor-lod`. Each of the
+four ABBA runs preserved digest 6471757326514556044, camera/light index
+sums 4,898,493/3,910,704, 161 compact live-boar slot-frames and identical
+simulation endpoint x=2.318, z=2.613, yaw=1.467, defeated=1. Each refreshed
+the alternate map 240 times, no allocation fallback. Results:
+
+| Mode | Alternate vertex bytes | Total topology uploads | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|---:|---:|
+| Shared 1 | 69,695,360 | 480 | 284.379 | 271.869 |
+| Packed 1 | 14,934,720 | 5 | 300.549 | 287.463 |
+| Packed 2 | 14,934,720 | 5 | 305.261 | 294.674 |
+| Shared 2 | 69,695,360 | 480 | 309.792 | 297.613 |
+
+Packed alternate vertex traffic decreased by 78.6%; uploads of index
+topology decreased from 480 shared swaps to one packed light and four
+camera uploads (239/236 respective reuses), a 99.0% reduction in
+topology upload calls. GPU query coverage was 239/240 each. Mean loop
+and GPU times were approximately 2.0% and 2.2% higher, respectively,
+in a drifting software-only environment; no demonstrated frame-time
+speedup, and no real-device result. Keep actor LOD opt-in, with the
+packed layout its default because of the measured traffic reduction
+and exact output, and retain the shared diagnostic. Further work should
+reduce duplicated geometry preparation, not assume bandwidth alone is
+the bottleneck.
+
+Actual verification: strict C++17 client build, the UBSan actor-selector
+test, eight Node unit tests and isolated legacy smoke passed. The
+complete shared/packed test scene and shadow readbacks are byte-exact
+on GLES3 and forced GLES2. Standard high screenshots match the prior
+main, and adaptive high screenshots match both APIs and the previous
+shared stream (SHA256 f28a71d2148b9913fdfed6163e34a0652b629c3b70c7bdd90a7fb4420601af79).
+The medium/low touch transition and SDL fallback screenshots also match
+the previous main byte-for-byte. These are scoped rendering tests, not
+a physical 120 FPS certification.
+Two additional 60-frame/30-warm-up checks (ordinary High with shadows,
+and experimental High with shadows disabled) each reported zero
+alternate refreshes, vertex bytes and packed topology work; the normal
+shadow tier was 2, the explicitly disabled shadow tier 0.
