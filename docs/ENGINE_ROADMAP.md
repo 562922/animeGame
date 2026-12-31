@@ -2492,3 +2492,58 @@ Keep the detailed trim opt-in (`--dressed-trim`) until a compact
 distance-tier or physical-device test supports enabling it. The
 previous high art remains default, and the art upgrade is available
 for close inspection. No physical-device speed or 120 FPS claim.
+
+### Ground-level masonry weathering
+
+The original stone facing, dressed blocks and procedural masonry fallback
+now share a continuous world-space rising-damp and moss treatment. One
+smooth bounded two-dimensional lattice noise projected across all faces
+breaks up the height limit; existing surface luminance provides finer
+crevice variation. The material darkens and slightly softens wet mineral,
+while matte green moss increases roughness and modestly deepens occlusion.
+The shader preserves geometric normals, visibility and the underlying
+photo/stone detail. No new texture sampling, samplers, UV charts,
+vertices, draw commands, collision or shadow geometry are required.
+Weathering fades from 26 to 48 m and is zero above 3.4 m; the height
+envelope varies with the patch. High-detail stone enables it by default;
+`--legacy-stone-weather` renders the previous dry material and
+`--weathered-stone` explicitly enables it. Lower detail, actors, and the
+SDL debug rasterizer retain the original path.
+
+The actual GPU material A/B diagnostic samples the photo, masonry and
+CutStone programs at ground level, above the weather limit, beyond its
+distance fade, with medium/low detail, and with unrelated rock/grass.
+High near stone changes 25,120 pixels across three rendered test quads;
+13 dry control cases have no channel deviations greater than one.
+The no-photo/unified fallback diagnostic changes 16,772 pixels across
+two near stone quads with 10 unaffected control cases. GLES3 and forced
+GLES2 high frame captures match exactly
+(`d87173239bb2e88b283ca4d6fe4c8ce61b4a635b5a8b5d8c17818a2d47cf51bc`).
+The legacy capture matches the preceding main byte-for-byte
+(`ecfd203b7f66febe0f389992eca922c995b7ad39ae4774c0718148b61814016e`).
+The 85→70 touch smoke and SDL touch captures also match previous main.
+The ordinary high frame changes 12,265 pixels by more than five RGB
+channel values, mean absolute difference .4299/255. A temporary close
+camera QA frame with dressed mouldings changes 13,310 pixels above five,
+mean .4428/255. The photo-facing stones retain their fine relief as
+the lower portion and plinth show irregular damp green/brown shading.
+Strict C++17 client, UBSan material and stone/facing tests, eight Node
+tests and isolated legacy smoke pass.
+
+Mesa/llvmpipe offscreen High at 960×600, 60 warm-up / 240 measured
+frames uncapped/no VSync (dry/weather/weather/dry):
+
+| Mode | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Dry 1 | 310.103 | 298.734 |
+| Weather 1 | 312.496 | 299.911 |
+| Weather 2 | 300.164 | 290.386 |
+| Dry 2 | 307.487 | 295.520 |
+
+All four runs recorded 239 GPU queries, the same submitted-count digest
+10174699211597706291 and 240 static shadow copies with no static
+rebakes or full rerasterizations. The mean loop and GPU differences
+(about -0.8% and -0.7%) are within this software host's variability,
+not a speedup claim. The material is enabled for High because there
+is no measured consistent regression and no new render resources.
+No physical-device performance or AAA-fidelity milestone is claimed.

@@ -94,11 +94,45 @@ inline constexpr const char* aerialPerspective=R"GLSL(vec3 applyAerial(vec3 rgb,
     return mix(rgb,horizon,haze);
 }
 )GLSL";
+// Shared original world-space weathering for the photo facing, mouldings
+// and procedural fallback. The field is evaluated only on near high-tier
+// stone. No UV seam, extra sampler, geometry or baked lighting.
+inline constexpr const char* stoneWeather=R"GLSL(
+float weatherHash(vec2 p){
+    // Keep intermediates small enough for the GLES2 mediump fallback.
+    vec2 q=fract(p*vec2(.3183099,.3678794)+vec2(.133,.719));
+    return fract(q.x*7.13+q.y*5.17+q.x*q.y*9.71);
+}
+float weatherNoise(vec2 p){
+    vec2 i=floor(p),f=fract(p);
+    f=f*f*(3.0-2.0*f);
+    return mix(mix(weatherHash(i),weatherHash(i+vec2(1.0,0.0)),f.x),
+               mix(weatherHash(i+vec2(0.0,1.0)),weatherHash(i+vec2(1.0)),f.x),f.y);
+}
+void weatherStone(vec3 p,float depth,inout vec3 color,inout float roughness,inout float occlusion){
+    // Gradual rising damp with irregular projected patches rather than
+    // straight horizontal bands. At a distance retain the dry material.
+    if(p.y>=3.4||depth>=48.0)return;
+    float fade=1.0-smoothstep(26.0,48.0,depth);
+    float patch=weatherNoise(vec2(p.x+.37*p.z+.12*p.y,p.z-.24*p.x+.68*p.y)*.92);
+    float damp=(1.0-smoothstep(.20+patch*.50,1.5+patch*1.85,p.y))*fade;
+    // Existing surface luminance supplies fine crevice variation. Moss is
+    // matte, moisture darkens the exposed mineral and modestly reduces
+    // roughness. Neither alters the geometric normal or shadow receiver.
+    float crevice=1.0-smoothstep(.23,.66,dot(color,vec3(.299,.587,.114)));
+    float moss=damp*smoothstep(.40,.79,patch*.79+crevice*.29);
+    color*=mix(vec3(1.0),vec3(.71,.79,.80),damp*.72);
+    color=mix(color,color*vec3(.63,.88,.49),moss*.85);
+    roughness=mix(roughness,.56,damp*.34);
+    roughness=mix(roughness,.94,moss*.7);
+    occlusion*=1.0-.09*moss;
+}
+)GLSL";
 enum class MaterialPass {Unified,Environment,Actors};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false){
     const char* specialization=pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
     return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
@@ -139,7 +173,7 @@ vec3 reliefNormal(vec3 n,float material){
     return normalize(n-gradient);
 }
 #endif
-)GLSL"+aerialPerspective+R"GLSL(void main(){
+)GLSL"+aerialPerspective+(weather&&pass!=MaterialPass::Actors?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-0.42,0.82,-0.27));
     vec3 viewDir=normalize(uEye-vPosition);
     float sun=max(dot(n,L),0.0);
@@ -403,6 +437,10 @@ vec3 reliefNormal(vec3 n,float material){
         surface=mix(surface,photoColor,barkWeight);
     }
 #endif
+#if defined(AINCRAD_STONE_WEATHER) && !defined(AINCRAD_ACTORS_ONLY)
+    if(uDetail==2&&(cutStone||(material>2.5&&material<3.5)))
+        weatherStone(vPosition,vDepth,surface,roughness,occlusion);
+#endif
     vec3 base=surface*surface; // approximate linear conversion
     vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);
     vec3 lit=base*(ambient*occlusion+direct*vec3(0.94,0.85,0.64));
@@ -430,7 +468,7 @@ vec3 reliefNormal(vec3 n,float material){
 })GLSL";}
 // Photo facing on continuous vertical tower shafts. Uses the same
 // packed light visibility and scene projection as ordinary opaque world.
-inline std::string stoneFragment(){return std::string(precision)+R"GLSL(
+inline std::string stoneFragment(bool weather=false){return std::string(precision)+R"GLSL(
 uniform sampler2D uStoneColor,uStoneDetail,uShadowMap;
 uniform mediump int uStoneTier,uShadowQuality,uAtmosphere;
 uniform mediump vec2 uShadowTexel;
@@ -438,7 +476,7 @@ uniform mediump vec3 uEye;
 varying mediump vec4 vColor;
 varying mediump vec3 vNormal,vPosition;
 varying mediump float vDepth;
-)GLSL"+lightVarying+shadowSampling+aerialPerspective+R"GLSL(void main(){
+)GLSL"+lightVarying+shadowSampling+aerialPerspective+(weather?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-.42,.82,-.27));
     float sun=max(dot(n,L),0.0),visibility=shadowVisibility(n,L,sun);
     float direct=sun*visibility,roughness=.82,occlusion=1.0;
@@ -459,6 +497,9 @@ varying mediump float vDepth;
     // Retain only a small amount of the existing authored face tint.
     vec3 tint=mix(vec3(1.0),clamp(vColor.rgb/vec3(.60,.60,.557),vec3(.70),vec3(1.0)),.38);
     vec3 surface=texture2D(uStoneColor,uv).rgb*vec3(.90,.94,1.00)*tint;
+#ifdef AINCRAD_STONE_WEATHER
+    if(uStoneTier==2)weatherStone(vPosition,vDepth,surface,roughness,occlusion);
+#endif
     float hemi=.5+.5*n.y;
     vec3 ambient=mix(vec3(.23,.25,.27),vec3(.42,.53,.65),hemi);
     vec3 lit=surface*surface*(ambient*occlusion+direct*vec3(.94,.85,.64));
