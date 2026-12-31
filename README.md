@@ -188,6 +188,14 @@ bounds, shadow samples and draw counts are unchanged; only 1,200 bytes
 of extra static template data are needed. `--legacy-grass-light` restores
 the earlier upward-light calculation, also used if the optional shader
 cannot link.
+The actor profile builder reuses exact circle samples for the 6-, 10- and
+12-sector rings, including ridge and coat shading factors. The cached
+and reference paths produce byte-identical indexed geometry and the
+same SDL triangles across the 96-pose movement/attack grid.
+`--uncached-profiles` selects the reference. Use
+`--mesh-benchmark 2400` for a bounded headless ABBA comparison of the
+actual actor mesh generation at both detail tiers; this excludes the
+window, simulation, GPU and presentation.
 The GPU path
 is a foundation for richer materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target

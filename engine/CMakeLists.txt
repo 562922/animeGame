@@ -334,3 +334,7 @@ if(BUILD_TESTING)
   add_test(NAME cardinal-bark-brown-asset COMMAND cardinal-ground-asset-tests
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/bark_brown_02.ground")
 endif()
+
+if(TARGET project-aincrad AND BUILD_TESTING)
+  add_test(NAME cardinal-actor-mesh-benchmark COMMAND project-aincrad --mesh-benchmark 96)
+endif()

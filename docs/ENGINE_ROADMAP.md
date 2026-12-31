@@ -1734,3 +1734,35 @@ or throughput improvement in these noisy runs. The extra runtime
 textures nominally consume 458,752 bytes at base level plus mips;
 the file is 458,764 B. Actual hardware and physical cadence remain
 unverified.
+
+### Exact actor profile circle caching
+
+The native actor profile builder now reuses three small, immutable
+6/10/12-sector circle tables. Cosine/sine, U coordinates, raised-armor
+ridge factors, and dorsal coat factors use the same float operations as
+the previous builder; the seam position is identical with U = 0/1.
+The reference calculation remains selectable. No actor triangle, vertex,
+index, collision, animation, or material data changes.
+
+Use the executable with `--mesh-benchmark 2400` to exercise the actual
+indexed player and three-enemy builder, both detail tiers, fixed walking
+and attack poses and preallocated buffers. Each tier has reference /
+cached / cached / reference repetitions, 96 warm-up poses and 2,400
+measured poses; the window and renderer are not started. Each group
+checks a deterministic output digest, while the exhaustive pose smoke
+checks every indexed vertex byte, index, SDL triangle and actor range
+against the reference. `--uncached-profiles` selects the old calculation
+for ordinary rendering.
+
+Three repeated headless comparisons on the development Linux VM:
+
+| Detail | Reference median range (ms) | Cached median range (ms) |
+| --- | ---: | ---: |
+| Low | 0.105451–0.106320 | 0.080538–0.081410 |
+| High | 0.287916–0.291774 | 0.220932–0.230986 |
+
+Mean of the six individual medians improved approximately 23.6% at
+low detail and 22.3% at high detail. The full-frame GPU and driver work
+is not included, and scheduling noise affects the tail and mean.
+This is a measured CPU-mesh optimization, not proof of a 120 FPS
+physical device or a completed AAA renderer.
