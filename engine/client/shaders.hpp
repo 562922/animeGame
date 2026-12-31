@@ -169,7 +169,7 @@ enum class MaterialPass {Unified,Environment,Actors,Terrain};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false){
     const char* specialization=pass==MaterialPass::Terrain?"#define AINCRAD_ENVIRONMENT_ONLY 1\n#define AINCRAD_TERRAIN_ONLY 1\n":
         pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
@@ -216,7 +216,7 @@ vec3 reliefNormal(vec3 n,float material){
     return normalize(n-gradient);
 }
 #endif
-)GLSL"+aerialPerspective+(weather&&pass!=MaterialPass::Actors&&pass!=MaterialPass::Terrain?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+(metal&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?std::string(forgedMicrofacet)+"#define AINCRAD_MICROFACET_METAL 1\n":"")+(metal&&forgeDetail&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_FORGE_DETAIL 1\n":"")+(metal&&forgeDetail&&hammeredForge&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_HAMMERED_FORGE 1\n":"")+R"GLSL(void main(){
+)GLSL"+aerialPerspective+(weather&&pass!=MaterialPass::Actors&&pass!=MaterialPass::Terrain?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+(metal&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?std::string(forgedMicrofacet)+"#define AINCRAD_MICROFACET_METAL 1\n":"")+(metal&&forgeDetail&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_FORGE_DETAIL 1\n":"")+(metal&&forgeDetail&&hammeredForge&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_HAMMERED_FORGE 1\n":"")+(pebbledLeather&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_PEBBLED_LEATHER 1\n":"")+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-0.42,0.82,-0.27));
     vec3 viewDir=normalize(uEye-vPosition);
     float sun=max(dot(n,L),0.0);
@@ -470,6 +470,26 @@ vec3 reliefNormal(vec3 n,float material){
         float crease=smoothstep(.44,.85,.64*grain.g+.36*grain.a);
         surface*=mix(vec3(.65,.68,.71),vec3(1.22,1.17,1.10),crease);
         roughness=mix(.71,.88,1.0-crease);
+#ifdef AINCRAD_PEBBLED_LEATHER
+        if(uDetail==2&&vDepth<13.0&&abs(n.y)<.9999){
+            // The old bark/gravel blend reads as wood-like streaks.
+            // Two scales of the existing isotropic periodic G field
+            // give low-contrast dye and a pebbled roughness response. The
+            // second scale uses the existing mip chain; no new sampler.
+            vec2 uv=vMaterial.xy*vec2(1.0,2.0)+vec2(.417,.193);
+            float h0=texture2D(uMaterials,uv).g;
+            float pebble=smoothstep(.64,.82,h0);
+            float dye=smoothstep(.60,.86,grain.g);
+            float blend=(1.0-smoothstep(5.0,13.0,max(vDepth,0.0)))*
+                (1.0-smoothstep(.86,.9999,abs(n.y)));
+            vec3 tinted=vColor.rgb*mix(vec3(.90,.88,.86),vec3(1.09,1.07,1.04),dye)*
+                mix(.86,1.04,pebble);
+            surface=mix(surface,tinted,blend);
+            roughness=mix(roughness,mix(.84,.70,pebble),blend);
+            // A single extra lookup is sufficient at gameplay scale.
+            // Leave geometric normals, diffuse and shadow lookup exact.
+        }
+#endif
     }
 #endif
 #if !defined(AINCRAD_ACTORS_ONLY) && !defined(AINCRAD_TERRAIN_ONLY)

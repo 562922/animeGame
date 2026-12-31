@@ -66,6 +66,14 @@ int main(){
     assert(maxedX<cells*.60&&maxedY<cells*.60);
     std::cout<<"Hammered forge slopes RMS X/Y="<<std::sqrt(energyX/cells)<<"/"<<std::sqrt(energyY/cells)
         <<" clipped "<<maxedX<<"/"<<maxedY<<" of "<<cells<<"\n";
+    // Both leather sampling scales repeat at integer profile seams.
+    constexpr float repeat=mapping(Surface::TannedLeather).repeats;
+    static_assert(repeat==2.f);
+    for(float u:{.01f,.27f,.89f})for(float v:{.11f,.56f,.97f}){
+        const auto a=materialTexel(u*repeat+.417f,v*repeat*2.f+.193f);
+        const auto b=materialTexel((u+1.f)*repeat+.417f,v*repeat*2.f+.193f);
+        assert(std::abs(a[1]-b[1])<.0001f);
+    }
     const auto height=makeMaterialHeights();
     const auto relief=makeReliefTextures(height);
     assert(relief==makeReliefTextures(makeMaterialHeights()));

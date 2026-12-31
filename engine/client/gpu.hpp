@@ -179,7 +179,7 @@ class Gpu {
     bool barkReady{};int activeBark{};GLint barkTier{},barkMeadow{};
 
     std::size_t stoneVertices{},stoneDraws{};
-    bool photoReady{},meadowReady{},fullMeadowSampling{},naturalMeadow{},stoneWeathering{},metalLighting{},forgeGrain{},hammeredForge{};
+    bool photoReady{},meadowReady{},fullMeadowSampling{},naturalMeadow{},stoneWeathering{},metalLighting{},forgeGrain{},hammeredForge{},pebbledLeather{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
     std::vector<SpatialRange> spatialRanges[2];std::vector<DrawSpan> visible;
@@ -991,7 +991,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1003,10 +1003,10 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;
         if(splitMaterials){
             try{
-                actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge));
+                actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather));
                 actorU=actorLocations(actorProgram);
                 program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Environment,naturalMeadow,false,stoneWeathering));
             }catch(const std::exception& e){
@@ -1018,7 +1018,7 @@ public:
                 for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
             }
         }
-        if(!program)program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge));
+        if(!program)program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather));
         shadowProgram=link(shaders::shadowVertex(),shaders::shadowFragment());
         skyProgram=link(shaders::skyVertex,shaders::skyFragment());
         blitProgram=link(shaders::fullscreenVertex,shaders::blitFragment());
@@ -2242,11 +2242,11 @@ public:
         gl.Uniform1i(u.detail,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
         return pass&&check();
     }
-    // Real GLSL A/B at several metal tints and normal incidences.
+    // Real GLSL A/B at several metal/hide tints and normal incidences.
     // Compare the exact same actor shader specialization, material map
-    // and camera with the bounded reflection branch compiled in/out.
-    bool metalReflectionSmoke(bool detailOnly=false,bool hammeredOnly=false){
-        if(!metalLighting||((detailOnly||hammeredOnly)&&!forgeGrain)||(hammeredOnly&&!hammeredForge))return true;
+    // and camera with only the selected material feature compiled in/out.
+    bool actorMaterialReflectionSmoke(bool detailOnly=false,bool hammeredOnly=false,bool leatherOnly=false){
+        if(leatherOnly?!pebbledLeather:(!metalLighting||((detailOnly||hammeredOnly)&&!forgeGrain)||(hammeredOnly&&!hammeredForge)))return true;
         begin(96,96);if(!scaledTarget(96,96))return false;
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
@@ -2256,7 +2256,7 @@ public:
         try{
             legacy=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,
                 actorProgram?shaders::MaterialPass::Actors:shaders::MaterialPass::Unified,
-                naturalMeadow,false,stoneWeathering,detailOnly||hammeredOnly,hammeredOnly,false));
+                naturalMeadow,false,stoneWeathering,leatherOnly?metalLighting:detailOnly||hammeredOnly,leatherOnly?forgeGrain:hammeredOnly,leatherOnly?hammeredForge:false,leatherOnly?false:pebbledLeather));
             const auto oldU=actorLocations(legacy),liveU=actorOrUnified();
             const auto live=actorProgram?actorProgram:program;
             const auto loc=[&](const char* name){return gl.GetUniformLocation(legacy,name);};
@@ -2290,17 +2290,19 @@ public:
                     diff+=delta>(expect?3u:1u);colored+=liveImage[i]+liveImage[i+1]+liveImage[i+2]>30;
                     clip+=liveImage[i]==255&&liveImage[i+1]==255&&liveImage[i+2]==255;
                 }
-                if(expect){affected+=diff;saturated+=clip;valid=valid&&diff>((detailOnly||hammeredOnly)?80u:500u)&&colored>4000&&clip<500;}
+                if(expect){affected+=diff;saturated+=clip;valid=valid&&diff>((detailOnly||hammeredOnly||leatherOnly)?80u:500u)&&colored>4000&&clip<500;}
                 else{++controls;unexpected+=diff;valid=valid&&diff==0&&colored>4000;}
             };
-            constexpr std::array<float,3> steel{.49f,.54f,.55f},bronze{.66f,.47f,.24f};
-            const std::array<CullPoint,3> normals=(detailOnly||hammeredOnly)?
+            constexpr std::array<float,3> steel{.49f,.54f,.55f},bronze{.66f,.47f,.24f},
+                darkHide{.39f,.25f,.15f},lightHide{.56f,.36f,.22f};
+            const Surface subject=leatherOnly?Surface::TannedLeather:Surface::ForgedSteel;
+            const std::array<CullPoint,3> normals=(detailOnly||hammeredOnly||leatherOnly)?
                 std::array<CullPoint,3>{{{.60f,.80f,0},{.96f,.28f,0},{0,.80f,.60f}}}:
                 std::array<CullPoint,3>{{{0,1,0},{.96f,.28f,0},{0,-1,0}}};
-            for(const auto color:{steel,bronze}){
+            for(const auto color:leatherOnly?std::array{darkHide,lightHide}:std::array{steel,bronze}){
                 Image faceOn{};
                 for(unsigned i=0;i<normals.size();i++){
-                    mesh(Surface::ForgedSteel,normals[i],color);
+                    mesh(subject,normals[i],color);
                     const auto a=render(legacy,oldU,2),b=render(live,liveU,2);
                     compare(a,b,true);
                     if(i==0)faceOn=b;
@@ -2311,28 +2313,28 @@ public:
                     for(int tier:{0,1})compare(render(legacy,oldU,tier),render(live,liveU,tier),false);
                 }
             }
-            if(detailOnly||hammeredOnly){
+            if(detailOnly||hammeredOnly||leatherOnly){
                 // Full-distance fade, and the two degenerate polar axes:
-                // no relief contribution, even on high forged material.
+                // no relief contribution, even on the selected High material.
                 for(const auto normal:{CullPoint{0,1,0},CullPoint{0,-1,0}}){
-                    mesh(Surface::ForgedSteel,normal,steel);
+                    mesh(subject,normal,leatherOnly?darkHide:steel);
                     compare(render(legacy,oldU,2),render(live,liveU,2),false);
                 }
                 cam.eye.y=18;
-                mesh(Surface::ForgedSteel,{.6f,.8f,0},steel);
+                mesh(subject,{.6f,.8f,0},leatherOnly?darkHide:steel);
                 compare(render(legacy,oldU,2),render(live,liveU,2),false);
                 cam.eye.y=2;
             }
-            for(const auto material:{Surface::WovenCloth,Surface::TannedLeather,Surface::Steel,Surface::Skin,Surface::Fur}){
-                mesh(material,{0,1,0},steel);
+            for(const auto material:{Surface::WovenCloth,leatherOnly?Surface::ForgedSteel:Surface::TannedLeather,Surface::Steel,Surface::Skin,Surface::Fur}){
+                mesh(material,{.6f,.8f,0},steel);
                 for(int tier:{0,1,2})compare(render(legacy,oldU,tier),render(live,liveU,tier),false);
             }
-        }catch(const std::exception& e){std::cerr<<"Metal reflection comparison failed: "<<e.what()<<"\n";valid=false;}
+        }catch(const std::exception& e){std::cerr<<"Actor material comparison failed: "<<e.what()<<"\n";valid=false;}
         gl.UseProgram(program);if(legacy)gl.DeleteProgram(legacy);
         gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);gl.Uniform1i(atmosphereEnabled,0);
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         const bool clean=check();
-        std::cout<<(hammeredOnly?"Isotropic hammered forge":detailOnly?"Forged micro-normal detail":"Microfacet forged metal")<<": affected="<<affected<<"; controls="<<controls
+        std::cout<<(leatherOnly?"Pebbled tanned leather":hammeredOnly?"Isotropic hammered forge":detailOnly?"Forged micro-normal detail":"Microfacet forged metal")<<": affected="<<affected<<"; controls="<<controls
             <<"; unexpected="<<unexpected<<"; white clipped="<<saturated<<"; incidence changed="<<viewVariation<<"; clean="<<clean<<"\n";
         return valid&&viewVariation>1000&&clean;
     }
@@ -2474,7 +2476,7 @@ public:
         bool valid=true;unsigned large=0,changed=0,maxDiff=0;
         std::size_t compared=0;
         try{
-            reference=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge));
+            reference=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather));
             const auto ref=actorLocations(reference);
             const auto loc=[&](const char* n){return gl.GetUniformLocation(reference,n);};
             gl.Uniform1i(loc("uGroundRelief"),3);gl.Uniform1i(loc("uWallRelief"),4);
@@ -2622,7 +2624,7 @@ public:
         using Image=std::array<unsigned char,96*96*4>;
         try{
             dryWorld=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,
-                actorProgram?shaders::MaterialPass::Environment:shaders::MaterialPass::Unified,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge));
+                actorProgram?shaders::MaterialPass::Environment:shaders::MaterialPass::Unified,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather));
             if(stoneReady)dryPhoto=link(shaders::worldVertex(),shaders::stoneFragment());
             const auto read=[&](GLuint p,bool photo,int tier,float height,float distance){
                 gl.UseProgram(p);
@@ -2771,7 +2773,7 @@ public:
     bool meadowDistanceSmoke(){
         if(!meadowReady)return false;
         begin(96,96);if(!scaledTarget(96,96))return false;
-        const GLuint alternate=link(shaders::worldVertex(),shaders::worldFragment(!fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge));
+        const GLuint alternate=link(shaders::worldVertex(),shaders::worldFragment(!fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather));
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
         using Image=std::array<unsigned char,96*96*4>;
@@ -2842,7 +2844,7 @@ public:
         if(!meadowReady||!photoReady)return false;
         begin(128,128);if(!scaledTarget(128,128))return false;
         const GLuint alternate=link(shaders::worldVertex(),
-            shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,!naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge));
+            shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,!naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather));
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,128,128);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
         using Image=std::array<unsigned char,128*128*4>;

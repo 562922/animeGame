@@ -4151,3 +4151,73 @@ camera/light index sums 5,436,120→5,447,640. Small average
 software cost (~0.5–0.6 ms loop), within run variability; guard
 preserved, no general performance improvement or physical
 120 FPS proof. Every measured frame exceeded 8.33 ms.
+
+### Near tanned-leather surface refinement
+
+The High near leather path retains the authored brown base colors
+and coarse dye variation but replaces exaggerated directional
+bark-like stripes with low-contrast pebbled hide. Two scales of
+the existing packed periodic G channel supply dye variation and
+a smaller secondary field, with a single additional near-only
+texture lookup using the original mip chain. Color and roughness
+fade from 5–13 m and near degenerate profile poles; geometric
+normals, diffuse and shadow lookup are exact. No new geometry,
+texture memory or sampler. `--pebbled-leather` defaults on;
+`--legacy-leather-grain` restores the previous path.
+
+A tested three-fetch candidate also perturbed the normal, but
+at gameplay scale it was not visibly useful. Its two ABBA full
+route comparisons showed software loop means 32.998/38.599/
+34.019/31.794 ms (legacy, candidate, candidate, legacy), then
+32.607/29.804/34.642/34.715 ms (candidate, legacy, legacy,
+candidate). Therefore use the one-fetch color/roughness path:
+three matching actual close-view comparisons at 1.40 m show
+zero pixels differing above five levels from the expensive
+candidate (mean absolute RGB .00077–.00258); normal view
+zero pixels differing above three levels (mean .000023).
+It retains essentially all of the observed visual benefit
+without the additional two texture accesses and normal/direct
+math. This is not validated micro-normal relief.
+
+Strict C++17; UBSan material periodicity and integer leather
+profile seam tests, eight JS regression tests and the isolated
+simulation. Real GLSL comparison spans two hide tints, three
+normal incidences, Low/Medium, far, polar and nonleather
+controls: 23,889 near changed pixels, 30 exact controls, zero
+unexpected changes or white-clipped pixels, 18,432 incidence
+differences, clean GL state. Metal, skin, stone/weather, actor
+pose, caster, terrain and previous material tests pass;
+5,603,328 channels compared between actors-only/unified
+shaders are exact. Default normal screenshot hash
+`e174c962124d88a683a085cee6c7c37bea93229cbb8dea958d851a4a973231a4`,
+legacy exact preceding
+`1b89f5166012d6bb07a04652a7b3296544757b1c9d4306affe2268e03baa7cde`.
+Normal view vs legacy changes 82 pixels above three levels
+(mean absolute channel difference .00140); actual close QA
+at 1.40 m over three identical gait/strike ticks changes
+2,403–3,559 pixels above five levels, mean .039–.055.
+Subtle more even, coarse hide color and shading on grip,
+gloves and straps. The still-stylized character needs more
+geometry work, including visible tasset/thigh intersections.
+Temporary QA camera not shipped; no gameplay or geometry
+change.
+Forced GLES2 and unified default hashes match GLES3 exactly;
+orbit `5660e05dc980817115bb856cd15b64fe95690b67f65e856f42d87f4cd3e675e2`.
+GPU touch 85→70 and SDL touch stay byte-exact to the preceding
+version.
+
+Two sequential ABBA full-route comparisons for the chosen
+one-fetch path, same-host Mesa llvmpipe 960×600 High, 60 warm-up
+and 240 measured frames, uncapped/VSync off. Legacy/one/one/
+legacy mean loop 31.889/30.788/36.854/32.960 ms, GPU
+30.897/29.774/35.600/31.830 ms. Reverse one/legacy/legacy/
+one loop 30.526/33.755/34.644/33.884 ms, GPU
+29.608/32.839/33.649/32.747 ms. All eight 239/240 query
+coverage, same digest 9858073322594663536, camera/light
+indices 5,447,640 each and endpoint x=2.318 z=2.613
+yaw=1.467 defeated=1. Mixed first comparison, favorable
+reverse; observed variability is large. No generalized
+speedup or physical 120 FPS claim; every measured frame
+exceeded 8.33 ms. The one-fetch change retains the observed
+visual result while avoiding the rejected candidate's extra
+samples and normal perturbation.
