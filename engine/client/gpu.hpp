@@ -179,7 +179,7 @@ class Gpu {
     bool barkReady{};int activeBark{};GLint barkTier{},barkMeadow{};
 
     std::size_t stoneVertices{},stoneDraws{};
-    bool photoReady{},meadowReady{},fullMeadowSampling{},naturalMeadow{},stoneWeathering{},metalLighting{},forgeGrain{},hammeredForge{},pebbledLeather{};
+    bool photoReady{},meadowReady{},fullMeadowSampling{},naturalMeadow{},stoneWeathering{},metalLighting{},forgeGrain{},hammeredForge{},pebbledLeather{},hillDetail{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
     std::vector<SpatialRange> spatialRanges[2];std::vector<DrawSpan> visible;
@@ -509,7 +509,7 @@ class Gpu {
             terrainMarked[1]=terrain_spans::mark(high);
             if(terrainMarked[1].empty())return;
             terrainProgram=link(shaders::worldVertex(),
-                shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Terrain,naturalMeadow));
+                shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Terrain,naturalMeadow,false,false,false,false,false,false,hillDetail));
             terrainU=actorLocations(terrainProgram);
             const auto loc=[&](const char* n){return gl.GetUniformLocation(terrainProgram,n);};
             terrainPhoto=loc("uPhotoGround");terrainMeadow=loc("uPhotoMeadow");
@@ -991,7 +991,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1003,12 +1003,12 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;
         if(splitMaterials){
             try{
-                actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather));
+                actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
                 actorU=actorLocations(actorProgram);
-                program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Environment,naturalMeadow,false,stoneWeathering));
+                program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Environment,naturalMeadow,false,stoneWeathering,false,false,false,false,hillDetail));
             }catch(const std::exception& e){
                 std::cerr<<"Optional material specialization fallback: "<<e.what()<<"\n";
                 gl.UseProgram(0);
@@ -1018,7 +1018,7 @@ public:
                 for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
             }
         }
-        if(!program)program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather));
+        if(!program)program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
         shadowProgram=link(shaders::shadowVertex(),shaders::shadowFragment());
         skyProgram=link(shaders::skyVertex,shaders::skyFragment());
         blitProgram=link(shaders::fullscreenVertex,shaders::blitFragment());
@@ -1259,7 +1259,7 @@ public:
         if(asset.diffuse.size()!=photoGroundPixels*3||asset.detail.size()!=photoGroundPixels*4)return;
         try{
             barkProgram=link(shaders::worldVertex(),
-                shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Environment,naturalMeadow,true,stoneWeathering));
+                shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Environment,naturalMeadow,true,stoneWeathering,false,false,false,false,hillDetail));
             barkU=actorLocations(barkProgram);
             const auto loc=[&](const char* n){return gl.GetUniformLocation(barkProgram,n);};
             barkTier=loc("uBarkTier");barkMeadow=loc("uPhotoMeadow");
@@ -2256,7 +2256,7 @@ public:
         try{
             legacy=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,
                 actorProgram?shaders::MaterialPass::Actors:shaders::MaterialPass::Unified,
-                naturalMeadow,false,stoneWeathering,leatherOnly?metalLighting:detailOnly||hammeredOnly,leatherOnly?forgeGrain:hammeredOnly,leatherOnly?hammeredForge:false,leatherOnly?false:pebbledLeather));
+                naturalMeadow,false,stoneWeathering,leatherOnly?metalLighting:detailOnly||hammeredOnly,leatherOnly?forgeGrain:hammeredOnly,leatherOnly?hammeredForge:false,leatherOnly?false:pebbledLeather,hillDetail));
             const auto oldU=actorLocations(legacy),liveU=actorOrUnified();
             const auto live=actorProgram?actorProgram:program;
             const auto loc=[&](const char* name){return gl.GetUniformLocation(legacy,name);};
@@ -2551,7 +2551,7 @@ public:
         bool valid=true;unsigned large=0,changed=0,maxDiff=0;
         std::size_t compared=0;
         try{
-            reference=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather));
+            reference=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
             const auto ref=actorLocations(reference);
             const auto loc=[&](const char* n){return gl.GetUniformLocation(reference,n);};
             gl.Uniform1i(loc("uGroundRelief"),3);gl.Uniform1i(loc("uWallRelief"),4);
@@ -2699,7 +2699,7 @@ public:
         using Image=std::array<unsigned char,96*96*4>;
         try{
             dryWorld=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,
-                actorProgram?shaders::MaterialPass::Environment:shaders::MaterialPass::Unified,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather));
+                actorProgram?shaders::MaterialPass::Environment:shaders::MaterialPass::Unified,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
             if(stoneReady)dryPhoto=link(shaders::worldVertex(),shaders::stoneFragment());
             const auto read=[&](GLuint p,bool photo,int tier,float height,float distance){
                 gl.UseProgram(p);
@@ -2848,7 +2848,7 @@ public:
     bool meadowDistanceSmoke(){
         if(!meadowReady)return false;
         begin(96,96);if(!scaledTarget(96,96))return false;
-        const GLuint alternate=link(shaders::worldVertex(),shaders::worldFragment(!fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather));
+        const GLuint alternate=link(shaders::worldVertex(),shaders::worldFragment(!fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
         using Image=std::array<unsigned char,96*96*4>;
@@ -2912,6 +2912,88 @@ public:
             <<"; far independent="<<(far==farAlter)<<"; clean="<<clean<<"\n";
         return maxDiff<=2&&large==0&&nearChanged>100&&farColored>8000&&far==farAlter&&clean;
     }
+    // Compare the single-lookup scenic detail against the exact legacy
+    // shader; the same geometry, textures and camera are used in both.
+    bool hillDetailSmoke(){
+        if(!hillDetail||!meadowReady)return true;
+        begin(96,96);if(!scaledTarget(96,96))return false;
+        const GLuint legacy=link(shaders::worldVertex(),shaders::worldFragment(
+            fullMeadowSampling,actorProgram?shaders::MaterialPass::Environment:shaders::MaterialPass::Unified,naturalMeadow,false,
+            stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather,false));
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        using Image=std::array<unsigned char,96*96*4>;
+        const auto render=[&](GLuint p,float x,float z,int tier,int meadow,Surface surface,bool altered){
+            gl.UseProgram(p);const auto loc=[&](const char* n){return gl.GetUniformLocation(p,n);};
+            gl.Uniform1i(loc("uMaterials"),1);gl.Uniform1i(loc("uShadowMap"),2);
+            gl.Uniform1i(loc("uGroundRelief"),3);gl.Uniform1i(loc("uWallRelief"),4);
+            gl.Uniform1i(loc("uCanopy"),5);gl.Uniform1i(loc("uMeadowDiffuse"),6);
+            gl.Uniform1i(loc("uPhotoDiffuse"),7);gl.Uniform1i(loc("uPhotoDetail"),0);
+            gl.Uniform1i(loc("uPhotoGround"),0);gl.Uniform1i(loc("uShadowQuality"),0);
+            gl.Uniform1i(loc("uAtmosphere"),0);gl.Uniform1i(loc("uDetail"),tier);
+            gl.Uniform1i(loc("uPhotoMeadow"),meadow);
+            gl.Uniform3f(loc("uEye"),x,48,z);gl.Uniform3f(loc("uRight"),1,0,0);
+            gl.Uniform3f(loc("uUp"),0,0,1);gl.Uniform3f(loc("uForward"),0,-1,0);
+            gl.Uniform2f(loc("uProjection"),6,6);
+            const auto n=flora::unit({.17f,1.f,.27f});
+            const auto v=[&](float dx,float dz){return Vertex{x+dx,0,z+dz,n.x,n.y,n.z,
+                .42f,.56f,.30f,1,(x+dx)*.65f,(z+dz)*.65f,float(surface),.94f};};
+            const auto a=v(-8,-8),b=v(8,-8),c=v(8,8),d=v(-8,8);
+            gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
+            gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,altered?reliefTextures[0]:meadowTextures[1]);
+            gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,altered?cloudTexture:meadowTextures[0]);
+            gl.ActiveTexture(GL_TEXTURE0);
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            upload(stream,std::vector<Vertex>{a,b,c,a,c,d},GL_STREAM_DRAW);gl.DrawArrays(GL_TRIANGLES,0,6);
+            Image result{};gl.ReadPixels(0,0,96,96,GL_RGBA,GL_UNSIGNED_BYTE,result.data());return result;
+        };
+        unsigned changed=0,controls=0,invalid=0,compared=0,maxDifference=0,clipped=0,controlMax=0;
+        const auto compareControl=[&](const Image& a,const Image& b){
+            unsigned peak=0;
+            for(unsigned i=0;i<a.size();i++)peak=std::max(peak,unsigned(std::abs(int(a[i])-int(b[i]))));
+            controlMax=std::max(controlMax,peak);invalid+=peak>2;
+        };
+        for(const auto center:std::array<std::array<float,2>,4>{{{{44,3}},{{-44,5}},{{8,66}},{{-8,-66}}}}){
+            const auto x=center[0],z=center[1];
+            const auto before=render(legacy,x,z,2,2,Surface::Grass,false);
+            const auto after=render(program,x,z,2,2,Surface::Grass,false);
+            compareControl(after,render(program,x,z,2,2,Surface::Grass,true));
+            for(unsigned i=0;i<after.size();i+=4){
+                unsigned delta=0;
+                for(unsigned c=0;c<3;c++){
+                    delta=std::max(delta,unsigned(std::abs(int(before[i+c])-int(after[i+c]))));
+                    clipped+=((after[i+c]==0||after[i+c]==255)&&before[i+c]!=after[i+c]);
+                }
+                changed+=delta>3;
+            }
+            if(terrainProgram){
+                const auto narrow=render(terrainProgram,x,z,2,2,Surface::Grass,false);
+                for(unsigned i=0;i<narrow.size();i++){
+                    maxDifference=std::max(maxDifference,unsigned(std::abs(int(narrow[i])-int(after[i]))));++compared;
+                }
+            }
+            for(int tier:{0,1,2})for(int meadow:{0,1,2}){
+                if(tier==2&&meadow==2)continue;
+                compareControl(render(legacy,x,z,tier,meadow,Surface::Grass,false),
+                    render(program,x,z,tier,meadow,Surface::Grass,false));++controls;
+            }
+            compareControl(render(legacy,x,z,2,2,Surface::Earth,false),
+                render(program,x,z,2,2,Surface::Earth,false));++controls;
+        }
+        // All sampled points in the original flat square retain exact
+        // old color, including the 24 m boundary at its edge.
+        compareControl(render(legacy,16,0,2,2,Surface::Grass,false),
+            render(program,16,0,2,2,Surface::Grass,false));++controls;
+        gl.UseProgram(program);gl.DeleteProgram(legacy);
+        gl.Uniform1i(meadowMode,0);gl.Uniform1i(detail,0);gl.Uniform1i(atmosphereEnabled,0);
+        gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);
+        gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,cloudTexture);gl.ActiveTexture(GL_TEXTURE0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        const bool clean=check();
+        std::cout<<"Hill detail changed="<<changed<<"; control draws="<<controls<<"; control max difference="<<controlMax
+            <<"; invalid="<<invalid<<"; newly clipped="<<clipped<<"; terrain max difference="<<maxDifference<<" of "<<compared<<" channels; clean="<<clean<<"\n";
+        return changed>10000&&invalid==0&&clipped==0&&maxDifference<=2&&clean;
+    }
     // A real ground-plane readback verifies the narrow gravel/grass
     // transition and that disabled/mid-tier/missing-road textures do not
     // introduce a new texture dependency away from it.
@@ -2919,7 +3001,7 @@ public:
         if(!meadowReady||!photoReady)return false;
         begin(128,128);if(!scaledTarget(128,128))return false;
         const GLuint alternate=link(shaders::worldVertex(),
-            shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,!naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather));
+            shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,!naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,128,128);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
         using Image=std::array<unsigned char,128*128*4>;

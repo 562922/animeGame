@@ -169,11 +169,11 @@ enum class MaterialPass {Unified,Environment,Actors,Terrain};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false){
     const char* specialization=pass==MaterialPass::Terrain?"#define AINCRAD_ENVIRONMENT_ONLY 1\n#define AINCRAD_TERRAIN_ONLY 1\n":
         pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
-    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
+    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
 uniform mediump int uDetail,uShadowQuality,uAtmosphere;
 #ifndef AINCRAD_ACTORS_ONLY
 uniform sampler2D uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail,uMeadowDiffuse;
@@ -369,8 +369,31 @@ vec3 reliefNormal(vec3 n,float material){
         // Always retain the original broad-scale variation. A full
         // meadow sample at a zero fade weight cannot contribute albedo
         // or occlusion, and would waste a mip lookup on every hill pixel.
+#ifdef AINCRAD_HILL_DETAIL
+        // Replace (not add to) the existing broad packed lookup. The
+        // scenic boundary fades to a rotated, finer world-space field;
+        // the near photo, playable field and lower tiers retain their
+        // original sampling. R/G describe broken grass and exposed soil.
+        float hill=0.0;
+        vec2 broadUv=vPosition.xz*.018;
+        if(uDetail==2&&uPhotoMeadow==2){
+            hill=smoothstep(24.0,38.0,max(abs(vPosition.x),abs(vPosition.z)));
+            vec2 fineUv=vec2(.80*broadUv.x-.60*broadUv.y,.60*broadUv.x+.80*broadUv.y)*3.4;
+            broadUv=mix(broadUv,fineUv,hill);
+        }
+        vec4 broadMap=texture2D(uMaterials,broadUv);
+        float patch=smoothstep(.61,.82,broadMap.r);
+#else
         float patch=smoothstep(.61,.82,texture2D(uMaterials,vPosition.xz*.018).r);
+#endif
         vec3 broadColor=vColor.rgb*mix(vec3(.82,.90,.83),vec3(1.02,1.02,.98),patch);
+#ifdef AINCRAD_HILL_DETAIL
+        if(hill>0.0){
+            float cover=smoothstep(.61,.82,.55*broadMap.r+.45*broadMap.g);
+            vec3 weathered=vColor.rgb*mix(vec3(.67,.75,.66),vec3(1.04,1.03,.91),cover);
+            broadColor=mix(broadColor,weathered,hill);
+        }
+#endif
 #ifndef AINCRAD_FULL_MEADOW
         if(meadowWeight<=0.0)surface=broadColor;
         else

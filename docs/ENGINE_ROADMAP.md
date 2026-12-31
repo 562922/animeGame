@@ -4618,3 +4618,75 @@ standard digest 6334279981632609296 and camera/light
 camera 6,546,360/light 5,441,880 each within mode, route
 x=2.318 z=2.613 yaw=1.467 defeated=1. Every measured
 frame exceeded 8.33 ms.
+
+### High scenic hillside surface variation
+
+The original non-playable scenic landscape now has finer patches of
+grass and weathered soil at High, rather than relying exclusively on
+interpolated terrain vertex color and the very broad grass noise.
+The packed material lookup already performed in the meadow path is
+reused: rotate its coordinate field and increase its frequency 3.4×
+with a smooth transition from 24 to 38 m square radius, then use
+the existing R/G grass/gravel channels to modulate the authored
+slope/curvature palette. No additional texture fetch, image, sampler,
+geometry, draw, or asset allocation. The bounded darker grass and
+warmer highlights make the slopes read less like uniform green clay.
+The photo-meadow distance fade and normal calculations are unchanged;
+only its broad material color/patch field changes outside the flat
+square. High with the photo meadow active enables the feature;
+`--hill-detail` requests it, `--legacy-hill-detail` restores the prior
+shader, and `--legacy-landscape` disables it. Lower settings, absent
+meadow textures and software SDL renderer retain their original paths.
+The static scenic mesh, placement, material identifiers, shadow casters,
+camera, actor-only shader, gameplay and 48 m playable square are unchanged.
+
+A real 96×96 shader A/B renders the same grass meshes at four signed
+world coordinates and tests the shared terrain-only specialization.
+The final bounded variant changes 14,276 pixels by over three channel
+levels, with no newly saturated channels. Thirty-seven control draws
+cover low/mid detail, texture-disabled/mid photo modes, Earth, and the
+existing inner square; along with four far texture independence
+comparisons, maximum control difference is one 8-bit value (Mesa
+shader compilation rounding). Narrow vs environment shader comparison
+is exact across 147,456 channels. The final variant limits the upper multiplier to keep the highlights
+restrained; it passes the no-new-saturation guard. Strict C++17 and
+UBSan material/stitched landscape tests, eight JS unit tests, and
+isolated legacy smoke passed. In the actual straight High frame,
+24,867 pixels changed by more than three levels, 13,291 by more than
+five, mean absolute RGB .3132/255. The visible changes above the field
+are confined to the scenic hills; the quality is incremental, not AAA.
+Default GLES3 and forced GLES2 are byte-identical
+(`5ca3e8be6f1625622bd9c4bb8069a0f0172c655ca9f58380dd8c4bf40368b806`);
+legacy comparison matches prior main exactly
+(`ef8ea401aec2e1eb19fc4c2c6c0a2fc20f8b2bee5163b0c968c14eb46d138d4a`).
+The orbit view changes 12,308 pixels by over three levels, 5,684 over
+five, mean absolute RGB .1760/255. The orbit legacy capture exactly
+matches prior main; unified-material High matches the new specialized
+High capture byte-for-byte. The GPU 85→70 touch and SDL touch captures
+are also byte-identical to the preceding main, and all 170 synthetic
+SDL input edge checks pass. These are actual offscreen GLES/SDL
+entry-point tests, not physical-device frame or input latency tests.
+
+Same executable, assets, Mesa llvmpipe 960×600 High,
+60 warm-up/240 measured frames, uncapped/VSync off. Two interleaved
+pairs (legacy/new/new/legacy then new/legacy/legacy/new):
+
+| Mode | Full loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Legacy 1 | 40.321 | 39.261 |
+| New 1 | 32.040 | 30.961 |
+| New 2 | 31.641 | 30.743 |
+| Legacy 2 | 34.734 | 33.478 |
+| New 3 | 31.364 | 30.279 |
+| Legacy 3 | 34.856 | 33.695 |
+| Legacy 4 | 32.888 | 31.970 |
+| New 4 | 36.760 | 35.442 |
+
+All runs recorded 239/240 timing queries, identical submitted-count
+digest 6334279981632609296, camera/light indices 5,441,880 each and
+route endpoint x=2.318 z=2.613 yaw=1.467 defeated=1. First pair favored
+the change, reverse was approximately tied; host variation precludes
+a speedup claim. Retain the additional High detail with the legacy
+switch because it adds no texture fetch or draw and the full-route
+tests did not demonstrate a consistent regression. Every measured
+frame exceeded 8.33 ms; no physical 120 FPS verification.
