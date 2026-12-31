@@ -4096,3 +4096,58 @@ No general performance improvement or physical 120 FPS claim.
 All measured frame samples exceed 8.33 ms. Visual quality is
 substantially improved in the actual close view without additional
 tessellation, texture memory or sampler slots.
+
+### Fitted armored gloves
+
+The original High-detail closed hand now uses a shared low-poly
+leather/steel sculpt rather than a uniform oval. Seven perimeter
+stations and four rings give an asymmetric thumb swell and squared
+knuckle contour. Two rings of dorsal plate faces and the adjoining
+leather share positions and normals; the mirrored left-hand shape
+corrects winding, and neither shape requires a coincident second
+shell, a new texture or a per-frame authoring pass. The right glove
+uses the actual sword shaft/edge frame, including the old arm-pose
+fallback. It is still a stylized closed glove, not individually
+articulated fingers. Both poses keep sword geometry/hit timing
+unchanged. High only; `--legacy-gloves` restores the previous
+mesh, `--fitted-gloves` is the default. Medium, Low and legacy
+player paths stay exact.
+
+Validation: strict C++17 build and five UBSan standalone tests
+(arms 19,362 poses; gait 8,646; torso 119,860; actor LOD and
+indexed mesh); eight JS regression tests and isolated simulation.
+Integrated skinning/mesh smoke compares 16 High walking/strike
+pairs across articulated and legacy arms, both local mirrored
+shells, eight exact shared seam vertices, bounded positions,
+unit normals, UVs, face winding, both CPU/indexed paths and the
+unchanged sword and every other triangle. Replaces each 48-triangle
+oval with a 56-triangle shell; total player +16 triangles and six
+fewer submitted vertices. Peak procedural 8,499 (within the
+existing 8,500 test guard), compact imported 8,703 and full
+imported 10,237 triangles. Actual GLES3/forced GLES2 normal
+screenshots are byte-identical:
+`1b89f5166012d6bb07a04652a7b3296544757b1c9d4306affe2268e03baa7cde`.
+Legacy exact preceding
+`de8ef311340da51ee05727c9140a33575e6b54f0da3831170527dcd35238a437`;
+orbit `338ed4e44f1438b1583b19dcfee6816474ebe907ca691667de06defa2310bd92`.
+GPU touch 85→70 and SDL touch are byte-exact to earlier main.
+Normal screenshot changes 54 pixels above three levels (mean
+absolute RGB difference .00129). Seven actual close QA captures
+(1.25 m, same walking/strike ticks) change 1,348–3,761 pixels
+above five levels: the visible dorsal steel and shaped glove
+follow the wrist, the guard and blade are unchanged. The temporary
+camera is not shipped. The closed-hand silhouette, gauntlet
+overlap and fine leather details remain candidates for refinement.
+
+Two sequential same-host Mesa llvmpipe ABBA comparisons, 960×600
+High, 60 warm-up plus 240 full measured frames, uncapped/VSync off.
+Legacy/fitted/fitted/legacy mean loop times 32.269/35.206/34.816/
+36.726 ms, GPU 31.333/34.289/33.685/35.728 ms. Reverse
+fitted/legacy/legacy/fitted loop means 32.889/31.591/33.188/
+33.114 ms, GPU 31.874/30.607/32.086/32.098 ms. All 239/240 GPU
+queries; endpoint x=2.318 z=2.613 yaw=1.467 defeated=1. Identical
+counts within modes: digest 13789253218560189584→9858073322594663536,
+camera/light index sums 5,436,120→5,447,640. Small average
+software cost (~0.5–0.6 ms loop), within run variability; guard
+preserved, no general performance improvement or physical
+120 FPS proof. Every measured frame exceeded 8.33 ms.
