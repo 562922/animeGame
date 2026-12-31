@@ -33,6 +33,10 @@ for bad in [
     ("--benchmark", "60", "--screenshot", "unused.bmp"),
     ("--benchmark-size", "640x420"),
     ("--benchmark-high-quality",),
+    ("--benchmark-gpu-passes",),
+    ("--benchmark", "60", "--benchmark-gpu-pass", "unknown"),
+    ("--benchmark", "60", "--benchmark-gpu-pass", "sky", "--benchmark-gpu-passes"),
+    ("--benchmark", "60", "--benchmark-gpu-passes", "--benchmark-no-gpu-timer"),
     ("--gpu", "--benchmark", "60", "--benchmark-high-quality", "--scale", "100"),
     ("--software", "--benchmark", "60", "--benchmark-high-quality", "--scale", "70"),
     ("--gpu", "--benchmark", "60", "--benchmark-fixed-lod", "--scale", "70"),
@@ -61,6 +65,8 @@ assert p50 >= 30, capped  # actual cap delay must be included (millisecond round
 assert "GPU elapsed query unavailable: SDL fallback" in capped, capped
 uncapped = run("--software", *common, "--benchmark-cap", "0")
 assert verify(uncapped)[1] == state  # UI choice and cap do not affect the route
+pass_fallback = run("--software", *common, "--benchmark-cap", "0", "--benchmark-gpu-passes")
+assert verify(pass_fallback)[1] == state and "GPU pass timing unavailable: SDL fallback" in pass_fallback
 if args.gpu:
     gl = run("--gpu", *common, "--benchmark-cap", "0")
     assert verify(gl)[1] == state, gl
@@ -68,6 +74,21 @@ if args.gpu:
     disabled = run("--gpu", *common, "--benchmark-cap", "0", "--benchmark-no-gpu-timer")
     assert verify(disabled)[1] == state, disabled
     assert "GPU elapsed query unavailable: disabled" in disabled, disabled
+    passes = run("--gpu", *common, "--benchmark-cap", "0", "--benchmark-gpu-passes")
+    assert verify(passes)[1] == state
+    assert re.search(r"Submitted count digest=(\d+)", passes)[1] == re.search(r"Submitted count digest=(\d+)", gl)[1]
+    if "GPU pass timing unavailable:" not in passes:
+        count = int(re.search(r"GPU query coverage=(\d+)/60", passes)[1])
+        assert 0 < count <= 60
+        stages = re.findall(r"^GPU pass (?!queries)[^\n]*n=(\d+) mean=", passes, re.M)
+        assert len(stages) == 12 and all(int(n) == count for n in stages), passes
+        assert "GPU elapsed pass sum" in passes and "GPU elapsed query, render commands only" not in passes
+    selected = run("--gpu", *common, "--benchmark-cap", "0", "--benchmark-gpu-pass", "sky", "--sky-first")
+    assert verify(selected)[1] == state
+    if "GPU pass timing unavailable:" not in selected:
+        count = int(re.search(r"GPU query coverage=(\d+)/60", selected)[1])
+        assert 0 < count <= 60 and re.search(r"GPU selected pass sky: n=" + str(count) + r" mean=", selected)
+        assert "GPU elapsed pass sum" not in selected
     def verify_depth(output, requested, scaled, frames=60):
         m = re.search(r"Scaled depth discard requested=(\d+); API=(GLES3 core|EXT|unavailable); measured calls=(\d+)", output)
         assert m and int(m[1]) == requested, output
@@ -93,7 +114,7 @@ if args.gpu:
                                     (fixed85, "544x357", 420, 1),
                                     (adaptive70, "448x294", 294, 0)]:
         assert f"scene={dims}" in out and "scale applied=1" in out, out
-        assert f"Detail tier=high; LOD reference height={lod}; fixed LOD={fixed}" in out, out
+        assert re.search(rf"Detail tier=high; LOD reference height={lod}; actor LOD=[^;\n]+; fixed LOD={fixed}(?:\n|$)", out), out
         assert "actual tier=2" in out and "Benchmark complete" in out, out
         assert re.search(r"Route final state: (.*)", out)[1] == state, out
     for out in (fixed70,fixed85,adaptive70):

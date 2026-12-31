@@ -1798,7 +1798,8 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     if(options.highQuality)app.settings.quality=Quality::High;
     app.benchmarkFixedLod=options.fixedLod;
     auto* timer=gpu?&gpu->benchmarkTimer():nullptr;
-    if(timer&&options.gpuTimer)timer->initialize(options.frames);
+    if(timer&&options.gpuTimer)timer->initialize(options.frames,options.gpuPasses,
+        options.gpuPass<0?GpuPass::Count:static_cast<GpuPass>(options.gpuPass));
     std::vector<double> cadence,submit,mesh,present,simulation;
     for(auto* v:{&cadence,&submit,&mesh,&present,&simulation})v->reserve(options.frames);
     int expectedW=0,expectedH=0,sceneW=0,sceneH=0,activeShadow=-1,activePhoto=-1,activeMeadow=-1;
@@ -2000,11 +2001,29 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     printStats("Mesh CPU",mesh);
     printStats("Present call CPU wall time",present);
     if(timer&&options.gpuTimer&&timer->valid()&&!timer->samples().empty()){
-        printStats("GPU elapsed query, render commands only",timer->samples());
+        if(options.gpuPasses){
+            if(options.gpuPass<0){
+                printStats("GPU elapsed pass sum (diagnostic only)",timer->samples());
+                for(unsigned j=0;j<gpuPassCount;j++){
+                    const std::string label=std::string("GPU pass ")+gpuPassNames[j];
+                    printStats(label.c_str(),timer->passSamples(static_cast<GpuPass>(j)));
+                }
+                const auto sum=summarizeFrames(timer->samples()),loop=summarizeFrames(cadence);
+                if(sum&&loop&&sum->count*10>=loop->count*9&&sum->mean>loop->mean*1.15)
+                    std::cout<<"GPU pass sum exceeds measured loop cadence; this driver's intervals are not additive. Do not calculate stage shares; use targeted single-pass runs and workload A/B.\n";
+                std::cout<<"GPU pass queries replace the full-frame query; all passes share complete-frame coverage. ";
+            }else{
+                const auto p=static_cast<GpuPass>(options.gpuPass);
+                const std::string label=std::string("GPU selected pass ")+gpuPassNames[options.gpuPass];
+                printStats(label.c_str(),timer->passSamples(p));
+                std::cout<<"One selected pass query per frame replaces the full-frame query. ";
+            }
+            std::cout<<"Stage intervals can include scheduling/idle and query overhead; not exclusive shader time or physical frame cadence.\n";
+        }else printStats("GPU elapsed query, render commands only",timer->samples());
         std::cout<<"GPU query coverage="<<timer->samples().size()<<"/"<<options.frames
             <<"; skipped full ring="<<timer->skippedCount()<<"; pending at end="<<timer->pendingCount()<<"\n";
     }else{
-        std::cout<<"GPU elapsed query unavailable: "<<(timer?(options.gpuTimer?
+        std::cout<<(options.gpuPasses?"GPU pass timing unavailable: ":"GPU elapsed query unavailable: ")<<(timer?(options.gpuTimer?
             (timer->valid()?"no completed samples":timer->status()):"disabled"):"SDL fallback")<<"\n";
         if(timer&&options.gpuTimer)std::cout<<"GPU query coverage=0/"<<options.frames
             <<"; skipped full ring="<<timer->skippedCount()<<"; pending at end="<<timer->pendingCount()<<"\n";
@@ -2039,6 +2058,19 @@ int main(int argc,char** argv){
     }else if(a=="--benchmark-no-vsync"){bench.vsync=false;benchOption=true;}
     else if(a=="--benchmark-touch"){bench.touch=true;benchOption=true;}
     else if(a=="--benchmark-no-gpu-timer"){bench.gpuTimer=false;benchOption=true;}
+    else if(a=="--benchmark-gpu-passes"){
+        if(bench.gpuPasses&&bench.gpuPass>=0){std::cerr<<"Choose all-pass or selected-pass timing\n";return 2;}
+        bench.gpuPasses=true;benchOption=true;
+    }else if(a=="--benchmark-gpu-pass"&&i+1<argc){
+        if(bench.gpuPasses){std::cerr<<"Choose all-pass or selected-pass timing\n";return 2;}
+        const std::string key=argv[++i];
+        const auto& keys=aincrad_render::gpuPassKeys;
+        const auto at=std::find_if(keys.begin(),keys.end(),[&](const char* p){return key==p;});
+        if(at==keys.end()){
+            std::cerr<<"--benchmark-gpu-pass expects one of:";for(auto p:keys)std::cerr<<" "<<p;std::cerr<<"\n";return 2;
+        }
+        bench.gpuPasses=true;bench.gpuPass=int(at-keys.begin());benchOption=true;
+    }
     else if(a=="--benchmark-high-quality"){bench.highQuality=true;benchOption=true;}
     else if(a=="--benchmark-fixed-lod"){bench.fixedLod=true;benchOption=true;}
     else if(a=="--scale"&&i+1<argc){
@@ -2055,6 +2087,7 @@ int main(int argc,char** argv){
     if((bench.frames&&(smoke||profile||!shot.empty()))||(!bench.frames&&benchOption)){
         std::cerr<<"Benchmark options require --benchmark and cannot be mixed with smoke/profile/screenshot\n";return 2;
     }
+    if(bench.gpuPasses&&!bench.gpuTimer){std::cerr<<"--benchmark-gpu-passes requires the GPU timer\n";return 2;}
     if((bench.fixedLod&&!bench.highQuality)||(bench.highQuality&&(!requireGpu||forceSoftware||(startupScale!=70&&startupScale!=85)))){
         std::cerr<<"Controlled high-quality benchmark requires --gpu, --benchmark and --scale 70 or 85; fixed LOD also requires --benchmark-high-quality\n";return 2;
     }

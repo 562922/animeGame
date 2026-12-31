@@ -1303,6 +1303,7 @@ public:
     }
     template<class Camera>
     void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true,bool denseGrass=true,float windPhase=0,bool grassCache=true,bool leafCards=true,bool fixedLod=false,bool clearAerial=true,const IndexedMesh* casterOverride=nullptr){
+        timer.stage(GpuPass::ActorUpload);
         const unsigned i=detailed?1:0;
         const int aerialMode=atmosphere?(detailed&&clearAerial?2:1):0;
         activeRock=detailed&&rockReady;const unsigned casterKey=i+(activeRock?2u:0u);
@@ -1313,6 +1314,7 @@ public:
         const auto& casterIndices=casterOverride?casterOverride->indices:indices;
         if(!casterOverride){upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);}
         frameVertices=dynamic.size();frameIndices=indices.size();
+        timer.stage(GpuPass::Shadow);
         int shadowLevel=0;
         if(shadows&&textured&&shadowTarget(detailed?1024:512)){
             shadowLevel=detailed?2:1;
@@ -1342,6 +1344,7 @@ public:
                 ++shadowUpdates;
             }
         }
+        timer.stage(GpuPass::SceneSetup);
         if(casterOverride){upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);}
         gl.UseProgram(program);activeShadow=shadowLevel;gl.Uniform1i(shadowQuality,shadowLevel);gl.Uniform1i(atmosphereEnabled,aerialMode);
         const int w=std::max(1,screenW*int(scale)/100),h=std::max(1,screenH*int(scale)/100);
@@ -1366,7 +1369,8 @@ public:
             gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,activeSky==4?volumeCloudTexture:cloudTexture);gl.ActiveTexture(GL_TEXTURE0);
             fullscreen(skyProgram);
         };
-        if(!skyLast)drawSky();
+        if(!skyLast){timer.stage(GpuPass::Sky);drawSky();}
+        timer.stage(GpuPass::StaticOpaque);
         gl.UseProgram(program);gl.Enable(GL_DEPTH_TEST);gl.DepthFunc(GL_LEQUAL);
         gl.Uniform1i(detail,textured?(detailed&&relief?2:1):0);
         activePhoto=photoGround&&photoReady&&textured?(detailed&&relief?2:1):0;
@@ -1395,6 +1399,7 @@ public:
         // Fixed reference is available only for controlled benchmark runs.
         const int sceneHeight=(!fixedLod&&scaleApplied)?h:screenH;
         if(activeRock)drawRocks(cam,frustum,sceneHeight,culling,lod,relief,aerialMode);
+        timer.stage(GpuPass::OpaqueVegetation);
         activeDense=denseGrass&&cover&&lod&&detailed&&grassReady;
         activeAiry=detailed&&leafCards&&airyReady&&leafPhotoReady;
         vegetationSpans(activeAiry?airyTrees:trees,frustum,cullPoint(cam.eye),sceneHeight,detailed,lod,culling,vegetation,visible,cover&&!activeDense);
@@ -1422,6 +1427,7 @@ public:
             bind(treeMesh);staticApiDraws+=drawSpans(visible,false,multi);
         }
         if(detailed&&forestReady)drawForest(cam,frustum,sceneHeight,culling,lod,detailed,aerialMode);
+        timer.stage(GpuPass::Actors);
         if(actorProgram){
             gl.UseProgram(actorProgram);
             setActorView(actorU,cam,textured?(detailed&&relief?2:1):0,activeShadow,aerialMode,1.72f*screenH/screenW);
@@ -1436,12 +1442,16 @@ public:
             drawsActors=visible.size();actorApiDraws=drawSpans(visible,true,multi);
         }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=actorApiDraws=1;}
         if(actorProgram)gl.UseProgram(program);
+        timer.stage(GpuPass::DenseGrass);
         if(activeDense)drawDense(cam,frustum,sceneHeight,culling,windPhase,aerialMode,grassCache);
+        timer.stage(GpuPass::LeavesFerns);
         if(leafCards&&leafReady&&detailed)drawLeaves(cam,frustum,culling,multi,aerialMode);
         if(activeFern)drawFerns(cam,frustum,sceneHeight,culling,lod,aerialMode);
         if(skyLast){
+            timer.stage(GpuPass::Sky);
             gl.DepthMask(GL_FALSE);drawSky();gl.DepthMask(GL_TRUE);
         }
+        timer.stage(GpuPass::Resolve);
         gl.Disable(GL_DEPTH_TEST);
         if(scaleApplied){
             // All world depth users have finished. Color is still needed
@@ -3001,6 +3011,7 @@ public:
             triangle({a.x+x,a.y+y},{b.x-x,b.y-y},{a.x-x,a.y-y},c);}
     }
     void flush(){
+        timer.stage(GpuPass::Overlay);
         gl.Disable(GL_DEPTH_TEST);gl.Enable(GL_BLEND);gl.BlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
         gl.UseProgram(uiProgram);attributes(5);gl.BindBuffer(GL_ARRAY_BUFFER,ui);
         gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(overlay.size()*sizeof(UiVertex)),overlay.data(),GL_STREAM_DRAW);

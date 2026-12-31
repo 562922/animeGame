@@ -3262,3 +3262,91 @@ measurement rather than claiming a speedup. Enable on High for the
 visible near-face improvement and unchanged resource/geometry budget;
 preserve the legacy color path for diagnosis. No actual hardware
 120 FPS or AAA fidelity claim.
+
+### Opt-in bounded GPU pass timing
+
+The normal benchmark retains its one nonblocking elapsed query per
+measured frame. Use `--benchmark-gpu-passes` with a benchmark to
+replace that query with twelve labelled, nonoverlapping intervals:
+frame setup, actor upload, shadow, scene setup, sky, static opaque +
+rocks, opaque vegetation + woodland, actors, dense grass, leaves +
+ferns, resolve, and overlay. Empty/disabled stages still have a slot,
+and sky can be submitted first or last. Stage boundaries include the
+actual associated setup and draw commands, not just shader execution.
+Ordinary gameplay/warmup and the default full-frame timer never issue
+per-pass query calls.
+
+For less intrusive diagnosis, `--benchmark-gpu-pass <key>` uses only
+one selected elapsed query in each measured frame, instead of a full
+frame or twelve stage queries. Accepted keys:
+`frame-setup actor-upload shadow scene-setup sky static vegetation actors
+dense-grass leaves-ferns resolve overlay`. The two pass modes cannot be
+combined with each other or the disabled-timer option.
+
+The frame-oriented ring has 16 frame slots: 16 query IDs for normal
+or selected-pass mode, 192 for the all-pass diagnostic. A slot uses one
+ID per label in all-pass mode. Never nest `GL_TIME_ELAPSED_EXT`
+queries; end each before beginning the next. A saturated ring drops
+an entire frame, and no pass result is consumed until every query for
+that frame is AVAILABLE. All twelve series share the same complete
+frame set and skip/pending accounting. Disjoint clock state, invalid
+or incomplete stage sequence invalidates and clears the entire series.
+No glFinish, spin, blocking result waits, extra draw or readback are
+introduced. SDL and unsupported GLES drivers retain clean fallback.
+The labelled sums are diagnostic: queries may perturb scheduling or
+include idle/driver time; especially on software drivers their elapsed
+intervals may not be additive. If the sum significantly exceeds loop
+cadence with high coverage, the program explicitly warns against
+calculating percentages; use targeted single-query runs and controlled
+workload/quality A/B instead. Never infer physical display FPS from this.
+
+Example:
+
+```sh
+SDL_VIDEODRIVER=offscreen ./project-aincrad --gpu --benchmark 120 \
+  --benchmark-warmup 30 --benchmark-size 960x600 --scale 100 \
+  --benchmark-cap 0 --benchmark-no-vsync --benchmark-gpu-pass static
+```
+
+Strict C++17/UBSan timer tests verify default query capacity, nonblocking
+availability, frame-level saturation/wrap, label identity independent
+of order, whole-frame alignment, one query per selected stage, interval
+closure, disjoint invalidation and unsupported/malformed sequence
+handling. The actual offscreen integration covers no-timer/software
+fallback, all/selected pass timing, sky-first, scaled and direct render
+targets, controlled high detail at 70/85%, fixed and adaptive LOD,
+identical route/digest where applicable, and argument rejection. The
+integration's stale fixed-LOD text assertion is updated to handle the
+already existing actor-LOD field without weakening the expected tier,
+height or fixed-LOD value. UBSan benchmark route tests, eight isolated
+JavaScript tests and legacy smoke pass. Real GLES3/GLES2 default High
+captures remain byte-identical to preceding main
+`96a4b8217d0a35f521a3c0334eb15dde1355e0cbd9657d6219db38ceeed39557`;
+orbit, GPU touch 85→70 and SDL software touch are also byte-identical.
+
+Initial Mesa/llvmpipe 960×600 High diagnostic, uncapped/no VSync,
+30 warm-up / 60 measured frames:
+
+| Mode/stage | Loop mean (ms) | Query mean (ms) | Query frames |
+|---|---:|---:|---:|
+| All-pass sum | 270.957 | 544.286 | 59 |
+| Static opaque + rocks (selected) | 237.302 | 181.711 | 59 |
+| Shadow (selected) | 287.195 | 69.355 | 60 |
+| Opaque vegetation + woodland (selected) | 280.119 | 55.089 | 59 |
+| Dense grass (selected) | 287.272 | 42.933 | 59 |
+| Sky (selected) | 253.357 | 41.674 | 59 |
+| Static with relief disabled (selected) | 287.816 | 225.509 | 59 |
+| Ordinary full-frame query | 294.539 | 279.490 | 59 |
+
+All eight runs complete the same route (x=0, z=4.300, yaw=0,
+defeated=0), submission digest 14432407398819864740 and zero skipped
+ring frames. All-pass static interval is the largest (212.344 ms),
+but its sum is twice the actual loop, and even the unscaled resolve
+stage reports 36.867 ms despite having no blit. This is direct
+evidence of nonadditive software-driver intervals, not a valid
+breakdown of GPU percentages. The warning is emitted. The selected
+static interval is also the largest of the tested individual stages;
+investigate static ground/terrain/rock shading and overdraw first
+with repeated controlled A/B. This single no-relief run was slower,
+not evidence that disabling relief improves speed. No actual
+hardware measurements, no performance gain claim for instrumentation.
