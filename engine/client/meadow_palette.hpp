@@ -1,0 +1,62 @@
+#pragma once
+#include "landscape.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace aincrad_render::meadow_palette {
+// Original field-only color and vegetation ecology. Not a material mask,
+// collision surface, canonical geography or source of dynamic lighting.
+inline constexpr flora::Rgb base{94,126,65};
+struct Anchor{float x,z,scale;};
+inline constexpr Anchor tree(unsigned i){
+    return {(i%2?-1.f:1.f)*(13.f+float(i%3)*2.f),float(i*4%36)-18.f,.88f+float(i%4)*.12f};
+}
+inline float boundary(float x,float z){
+    return landscape::smooth((24.f-std::max(std::abs(x),std::abs(z)))/4.f);
+}
+inline float verge(float x,float z){
+    return boundary(x,z)*(1.f-landscape::smooth((std::abs(x)-3.6f)/1.65f));
+}
+inline float woodland(float x,float z){
+    float cover=0;
+    for(unsigned i=0;i<11;i++){
+        const auto a=tree(i);const float dx=x-a.x,dz=z-a.z;
+        const float radius=3.8f*a.scale;
+        cover=std::max(cover,1.f-landscape::smooth((dx*dx+dz*dz)/(radius*radius)));
+    }
+    return cover*boundary(x,z);
+}
+inline float moisture(float x,float z){
+    return landscape::smooth((landscape::valueNoise(x*.084f,z*.084f,1931)-.18f)/.65f);
+}
+inline flora::Rgb ground(float x,float z){
+    const float wet=moisture(x,z),leaf=woodland(x,z),edge=verge(x,z),fade=boundary(x,z);
+    const std::array<float,3> dry{117,133,76},green{76,114,55},litter{82,96,55},gravel{134,122,88};
+    flora::Rgb result{};
+    for(unsigned i=0;i<3;i++){
+        float c=landscape::mix(dry[i],green[i],wet);
+        c=landscape::mix(c,litter[i],leaf*.65f);
+        c=landscape::mix(c,gravel[i],edge*.82f);
+        result[i]=std::uint8_t(std::clamp(std::round(landscape::mix(base[i],c,fade)),0.f,255.f));
+    }
+    return result;
+}
+struct Tuft{float height,width;flora::Rgb color;};
+inline Tuft tuft(float x,float z,flora::Rgb color){
+    const float fade=boundary(x,z),wet=moisture(x,z),edge=verge(x,z),leaf=woodland(x,z);
+    const float height=1.f+.15f*(wet-.5f)*fade-.55f*edge-.27f*leaf;
+    const float width=1.f-.18f*edge-.10f*leaf;
+    const std::array<float,3> dry{127,128,73},green{76,125,48},litter{91,106,51};
+    for(unsigned i=0;i<3;i++){
+        float c=landscape::mix(dry[i],green[i],wet);
+        c=landscape::mix(c,litter[i],leaf*.7f);
+        c=landscape::mix(c,dry[i],edge*.85f);
+        color[i]=std::uint8_t(std::clamp(std::round(landscape::mix(color[i],c,.50f*fade)),0.f,255.f));
+    }
+    return {height,width,color};
+}
+// Explicit shared coordinates for a flat grid. Outer edges are exactly
+// the legacy 48 m square; fine cells never change elevation.
+inline constexpr std::array<float,8> columns{3.6f,4.6f,6.f,9.f,12.f,16.f,20.f,24.f};
+} // namespace aincrad_render::meadow_palette

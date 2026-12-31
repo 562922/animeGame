@@ -155,6 +155,16 @@ same normal lighting, shadow sampling, and haze. This needs no extra
 world sampler, geometry upload or draw calls. `--unified-material-shader`
 selects the full reference shader; if specialization cannot link, the
 client automatically falls back to that unified path.
+
+The high-detail original meadow includes a bounded flat color grid for
+wet/dry grass and woodland litter, shared with the instanced vegetation
+palette. Shorter, drier grass borders the road. A narrow irregular gravel
+verge blends the existing CC0 diffuse, normal, roughness and occlusion
+maps into the grass only where both high-tier textures are available.
+The rest of the meadow retains its existing fade and shader samples;
+there are no new textures or draw calls, and static shadow geometry and
+playable boundaries are unchanged. `--legacy-meadow` restores the previous
+color grid, grass instances and shader path for direct comparison.
 The GPU path
 is a foundation for richer materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target

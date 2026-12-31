@@ -80,10 +80,10 @@ enum class MaterialPass {Unified,Environment,Actors};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true){
     const char* specialization=pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
-    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
+    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
 uniform mediump int uDetail,uShadowQuality,uAtmosphere;
 #ifndef AINCRAD_ACTORS_ONLY
 uniform sampler2D uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail,uMeadowDiffuse;
@@ -146,6 +146,19 @@ void main(){
     vec2 meadowUv=vPosition.xz/2.1;
     float meadowWeight=1.0-smoothstep(14.0,36.0,max(vDepth,0.0));
     vec2 photoUv=vPosition.xz/3.0;
+#ifdef AINCRAD_NATURAL_MEADOW
+    // Only the playable, flat high-detail verge samples road gravel.
+    // Existing texture units and mipmaps are reused. Fade the shoulder
+    // before the scenic boundary and the existing meadow distance limit.
+    float verge=0.0,roadOcclusion=1.0;
+    if(uPhotoGround==2&&uPhotoMeadow==2&&grassSurface&&n.y>.95&&
+        abs(vPosition.x)>=3.599&&abs(vPosition.x)<5.3&&abs(vPosition.z)<24.0&&meadowWeight>0.0){
+        float edgeNoise=texture2D(uMaterials,vPosition.xz*.24).g;
+        float width=1.1+.55*edgeNoise;
+        verge=(1.0-smoothstep(3.6,3.6+width,abs(vPosition.x)))*
+            smoothstep(0.0,1.2,24.0-abs(vPosition.z))*meadowWeight;
+    }
+#endif
     if(photo&&uPhotoGround==2){
         vec4 d=texture2D(uPhotoDetail,photoUv);
         // Stored normal XY uses explicit neutral 128. Reconstruct the
@@ -172,6 +185,16 @@ void main(){
         // projected onto the geometric normal for gently sloped terrain.
         vec3 T=normalize(vec3(1.0,0.0,0.0)-n*n.x),B=normalize(cross(T,n));
         n=normalize(T*xy.x+B*xy.y+n*sqrt(max(.02,1.0-dot(xy,xy))));
+#ifdef AINCRAD_NATURAL_MEADOW
+        if(verge>0.0){
+            vec4 d=texture2D(uPhotoDetail,photoUv);
+            vec2 roadXY=(d.rg*255.0-128.0)/127.0*.76;
+            vec3 roadNormal=vec3(roadXY.x,sqrt(max(.02,1.0-dot(roadXY,roadXY))),roadXY.y);
+            n=normalize(mix(n,roadNormal,verge));
+            roughness=mix(roughness,clamp(d.b,.18,1.0),verge);
+            roadOcclusion=mix(.60,1.0,d.a);
+        }
+#endif
         }
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
     }else if(cutStone&&uDetail==2){
@@ -204,9 +227,23 @@ void main(){
         {
             vec4 ground=texture2D(uMeadowDiffuse,meadowUv);
             vec3 closeColor=ground.rgb*mix(vec3(.64,.72,.59),vec3(.83,.89,.76),patch);
+#ifdef AINCRAD_NATURAL_MEADOW
+            // Authored vertex color now describes local moisture and
+            // woodland litter; preserve the close photo's fine detail.
+            if(uPhotoMeadow==2&&max(abs(vPosition.x),abs(vPosition.z))<=24.0){
+                vec3 tint=clamp(vColor.rgb/vec3(94.0,126.0,65.0)*255.0,vec3(.72),vec3(1.28));
+                closeColor*=tint;
+            }
+#endif
             surface=mix(broadColor,closeColor,meadowWeight);
             if(uPhotoMeadow==2)occlusion=mix(1.0,mix(.66,1.0,ground.a),meadowWeight);
         }
+#ifdef AINCRAD_NATURAL_MEADOW
+        if(verge>0.0){
+            surface=mix(surface,texture2D(uPhotoDiffuse,photoUv).rgb,verge);
+            occlusion=mix(occlusion,roadOcclusion,verge);
+        }
+#endif
     }else if(rock&&uDetail!=0){
         vec4 noise=texture2D(uMaterials,vMaterial.xy);
         float grain=texture2D(uMaterials,vMaterial.xy*3.4).g;

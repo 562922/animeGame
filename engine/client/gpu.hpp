@@ -168,7 +168,7 @@ class Gpu {
     std::vector<DrawSpan> stoneBase,stoneVisible;
     bool stoneReady{};int activeStone{};
     std::size_t stoneVertices{},stoneDraws{};
-    bool photoReady{},meadowReady{},fullMeadowSampling{};
+    bool photoReady{},meadowReady{},fullMeadowSampling{},naturalMeadow{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
     std::vector<SpatialRange> spatialRanges[2];std::vector<DrawSpan> visible;
@@ -608,7 +608,7 @@ class Gpu {
     void initDense(){
         if(!gl.DrawInstanced||!gl.Divisor)return;
         try{
-            grassField=dense_grass::makeField();
+            grassField=dense_grass::makeField(naturalMeadow);
             if(!dense_grass::validField(grassField))throw std::runtime_error("Invalid dense grass field");
             grassSelection.initialize(grassField.instances.size());
             grassProgram=link(shaders::grassVertex(),shaders::grassFragment());
@@ -833,7 +833,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -845,12 +845,12 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;
         if(splitMaterials){
             try{
-                actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors));
+                actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow));
                 actorU=actorLocations(actorProgram);
-                program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Environment));
+                program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Environment,naturalMeadow));
             }catch(const std::exception& e){
                 std::cerr<<"Optional material specialization fallback: "<<e.what()<<"\n";
                 gl.UseProgram(0);
@@ -860,7 +860,7 @@ public:
                 for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
             }
         }
-        if(!program)program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling));
+        if(!program)program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow));
         shadowProgram=link(shaders::shadowVertex(),shaders::shadowFragment());
         skyProgram=link(shaders::skyVertex,shaders::skyFragment());
         blitProgram=link(shaders::fullscreenVertex,shaders::blitFragment());
@@ -1781,7 +1781,7 @@ public:
         bool valid=true;unsigned large=0,changed=0,maxDiff=0;
         std::size_t compared=0;
         try{
-            reference=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling));
+            reference=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow));
             const auto ref=actorLocations(reference);
             const auto loc=[&](const char* n){return gl.GetUniformLocation(reference,n);};
             gl.Uniform1i(loc("uGroundRelief"),3);gl.Uniform1i(loc("uWallRelief"),4);
@@ -1948,7 +1948,7 @@ public:
     bool meadowDistanceSmoke(){
         if(!meadowReady)return false;
         begin(96,96);if(!scaledTarget(96,96))return false;
-        const GLuint alternate=link(shaders::worldVertex(),shaders::worldFragment(!fullMeadowSampling));
+        const GLuint alternate=link(shaders::worldVertex(),shaders::worldFragment(!fullMeadowSampling,shaders::MaterialPass::Unified,naturalMeadow));
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
         using Image=std::array<unsigned char,96*96*4>;
@@ -2011,6 +2011,64 @@ public:
             <<" of "<<total<<" channels; near changed="<<nearChanged<<"; far colored="<<farColored
             <<"; far independent="<<(far==farAlter)<<"; clean="<<clean<<"\n";
         return maxDiff<=2&&large==0&&nearChanged>100&&farColored>8000&&far==farAlter&&clean;
+    }
+    // A real ground-plane readback verifies the narrow gravel/grass
+    // transition and that disabled/mid-tier/missing-road textures do not
+    // introduce a new texture dependency away from it.
+    bool meadowPaletteSmoke(){
+        if(!meadowReady||!photoReady)return false;
+        begin(128,128);if(!scaledTarget(128,128))return false;
+        const GLuint alternate=link(shaders::worldVertex(),
+            shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,!naturalMeadow));
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,128,128);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        using Image=std::array<unsigned char,128*128*4>;
+        const auto v=[](float x,float z){return Vertex{x,0,z,0,1,0,94.f/255,126.f/255,65.f/255,1,x,z,float(Surface::Grass),.93f};};
+        const auto a=v(3.6f,-8),b=v(9,-8),c=v(9,8),d=v(3.6f,8);
+        const std::vector<Vertex> mesh{a,b,c,a,c,d};
+        const auto render=[&](GLuint p,int tier,bool road){
+            gl.UseProgram(p);
+            const auto loc=[&](const char* name){return gl.GetUniformLocation(p,name);};
+            gl.Uniform1i(loc("uMaterials"),1);gl.Uniform1i(loc("uShadowMap"),2);
+            gl.Uniform1i(loc("uGroundRelief"),3);gl.Uniform1i(loc("uWallRelief"),4);gl.Uniform1i(loc("uCanopy"),5);
+            gl.Uniform1i(loc("uMeadowDiffuse"),6);gl.Uniform1i(loc("uPhotoDiffuse"),7);gl.Uniform1i(loc("uPhotoDetail"),0);
+            gl.Uniform1i(loc("uShadowQuality"),0);gl.Uniform1i(loc("uPhotoGround"),road?tier:0);
+            gl.Uniform1i(loc("uDetail"),tier);gl.Uniform1i(loc("uAtmosphere"),1);gl.Uniform1i(loc("uPhotoMeadow"),tier);
+            gl.Uniform3f(loc("uEye"),0,10,0);gl.Uniform3f(loc("uRight"),1,0,0);
+            gl.Uniform3f(loc("uUp"),0,0,1);gl.Uniform3f(loc("uForward"),0,-1,0);gl.Uniform2f(loc("uProjection"),1,1);
+            gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
+            gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,meadowTextures[1]);
+            gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,meadowTextures[0]);
+            gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoTextures[0]);
+            gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,photoTextures[1]);
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            upload(stream,mesh,GL_STREAM_DRAW);gl.DrawArrays(GL_TRIANGLES,0,6);
+            Image result{};gl.ReadPixels(0,0,128,128,GL_RGBA,GL_UNSIGNED_BYTE,result.data());return result;
+        };
+        const auto x=render(program,2,true),y=render(alternate,2,true);
+        const auto mid=render(program,1,true),midRef=render(alternate,1,true);
+        const auto noRoad=render(program,2,false),noRoadRef=render(alternate,2,false);
+        unsigned near=0,far=0,farColored=0,midDiff=0,missingDiff=0;
+        for(unsigned i=0;i<x.size();i+=4){
+            const unsigned column=(i/4)%128;
+            const unsigned delta=unsigned(std::abs(int(x[i])-int(y[i])));
+            if(column>=88&&column<=97)near+=delta>4;
+            if(column>=101&&column<=116){far+=delta>1;farColored+=x[i+1]>20;}
+            for(unsigned c0=0;c0<3;c0++){
+                midDiff+=mid[i+c0]!=midRef[i+c0];
+                missingDiff+=std::abs(int(noRoad[i+c0])-int(noRoadRef[i+c0]))>1;
+            }
+        }
+        gl.UseProgram(program);gl.DeleteProgram(alternate);
+        gl.Uniform1i(meadowMode,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(detail,0);gl.Uniform1i(atmosphereEnabled,0);
+        gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);
+        gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,cloudTexture);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        const bool clean=check();
+        std::cout<<"Meadow verge readback: near changed="<<near<<"; far changed/colored="<<far<<"/"<<farColored
+            <<"; medium differing="<<midDiff<<"; missing road differing="<<missingDiff<<"; clean="<<clean<<"\n";
+        return near>150&&far==0&&farColored>800&&midDiff==0&&missingDiff==0&&clean;
     }
     // Read back the real world program, comparing high-tier color with and
     // without its normal perturbation. This isolates relief from color tint.

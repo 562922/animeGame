@@ -1,5 +1,6 @@
 #pragma once
 #include "flora.hpp"
+#include "meadow_palette.hpp"
 #include "vegetation_lod.hpp"
 #include <cstdint>
 #include <cstddef>
@@ -41,7 +42,7 @@ inline constexpr unsigned cells=24,maxLow=cells,maxHigh=cells*4,patchCount=144;
 inline CullPoint transformed(const Instance& i,Point p){
     return {i.x+i.width*(i.cs*p.x+i.sn*p.z),i.y+i.height*p.y,i.z+i.width*(-i.sn*p.x+i.cs*p.z)};
 }
-inline void addInstance(Field& f,Patch& patch,float x0,float x1,float z0,float z1,unsigned cell,unsigned sub,std::uint32_t seed){
+inline void addInstance(Field& f,Patch& patch,float x0,float x1,float z0,float z1,unsigned cell,unsigned sub,std::uint32_t seed,bool natural){
     const auto h=seed+cell*409u+sub*71u;
     constexpr float inset=.32f;
     const float xSpan=x1-x0-2*inset,zSpan=z1-z0-2*inset;
@@ -53,11 +54,13 @@ inline void addInstance(Field& f,Patch& patch,float x0,float x1,float z0,float z
         z0+inset+zSpan*(iz+.14f+.72f*random(h+19))/12.f,
         std::cos(angle),std::sin(angle),.32f+.16f*random(h+5),.21f+.29f*random(h+7),
         col[0],col[1],col[2],255};
+    if(natural){const auto t=meadow_palette::tuft(i.x,i.z,{i.r,i.g,i.b});
+        i.width*=t.width;i.height*=t.height;i.r=t.color[0];i.g=t.color[1];i.b=t.color[2];}
     f.instances.push_back(i);
     const float r=localRadius*i.width+windRadius;
     patch.bounds.include({i.x-r,i.y,i.z-r});patch.bounds.include({i.x+r,i.y+i.height,i.z+r});
 }
-inline Field makeField(){
+inline Field makeField(bool natural=true){
     Field f;f.patches.reserve(patchCount);f.instances.reserve(patchCount*maxHigh);
     for(int sign:{-1,1})for(int ix=0;ix<6;ix++)for(int iz=0;iz<12;iz++){
         const float lo=4.05f+ix*3.2f,hi=lo+3.2f,x0=sign>0?lo:-hi,x1=sign>0?hi:-lo;
@@ -71,7 +74,7 @@ inline Field makeField(){
         for(unsigned c=0;c<cells;c++){
             if(c&&random(seed+c*313u+17)>density)continue;
             preferred[c]=int(hash(seed+c*313u)%4u);
-            addInstance(f,p,x0,x1,z0,z1,c,unsigned(preferred[c]),seed);
+            addInstance(f,p,x0,x1,z0,z1,c,unsigned(preferred[c]),seed,natural);
         }
         p.low=f.instances.size()-p.first;
         std::array<unsigned,maxHigh-maxLow> extras{};unsigned extraCount=0;
@@ -86,7 +89,7 @@ inline Field makeField(){
             const auto ha=hash(seed+a*971u+173),hb=hash(seed+b*971u+173);
             return ha==hb?a<b:ha<hb;
         });
-        for(unsigned i=0;i<extraCount;i++)addInstance(f,p,x0,x1,z0,z1,extras[i]/4,extras[i]%4,seed);
+        for(unsigned i=0;i<extraCount;i++)addInstance(f,p,x0,x1,z0,z1,extras[i]/4,extras[i]%4,seed,natural);
         p.high=f.instances.size()-p.first;f.patches.push_back(p);
     }
     return f;
