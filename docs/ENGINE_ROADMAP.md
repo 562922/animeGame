@@ -3958,3 +3958,71 @@ timing (~8.3% average loop/query improvement), but the second pair
 is near tied and local transform CPU is slightly higher. No general
 speedup or physical FPS claim; visual improvement and unchanged
 tessellation justify the default.
+
+### Original fitted boots, greaves and knee guards
+
+High's former shin tube, spherical knee pad and elongated ring foot
+are replaced by cached local shoe/armor sculpts with a real shaped
+heel/ball/toe outline, flat bottom, distinct sole bevel, vamp and
+ankle opening. The tapered steel greave is one continuous shell
+with leather backing and a keeled front, narrow ankle/flared calf
+panel, shaped ends and a small raised shared seam. The knee guard
+uses a pointed, bevelled and domed profile aligned to the shin,
+rather than an independent sphere. The parts move with actual
+shin and boot pitch. Longitudinal scaling fits both the existing
+fixed-length gait and optional older gait; normals use inverse
+longitudinal scale before the existing root rotation. The prior
+unoriented sculpt emission path retains identical arithmetic.
+
+Each local foot has 65 vertices/84 triangles, greave leather
+40/48 and steel 20/24, knee guard 17/24. Relative to the old
+pieces this is 26 fewer submitted vertices and 24 additional
+triangles per full player (the total is bounded by the existing
+procedural/High actor limits). No new imported asset or shader.
+`--fitted-boots` is the High crafted default; `--legacy-boots`
+restores the previous feet/leg pads. Medium/Low and the legacy
+player are unchanged, as are collision, combat and locomotion
+targets. Pure gait clearance envelope is unchanged.
+
+Actual local-shape face winding, unit normals, index limits,
+material seam matching, boot clearance, and 16 High pose/gait
+combinations pass; actual CPU/indexed positions are exact,
+upper material/geometry streams unchanged, and Medium/Low/
+legacy toggles are identical. Existing torso/arm/gait, cuirass,
+96-pose, 384 mixed LOD, head bounds and fixed-caster regressions
+and 8 JS/isolated save tests pass. The execution environment was freshly
+provisioned; SDL 2.32.4 headers pinned to official release commit
+2359383fc187386204c3bb22de89655a494cd128, strict native C++17
+build and local asset staging, same GLES llvmpipe renderer but
+host capacity/timing is not comparable with previous iterations.
+
+Actual GLES3/2 High captures match
+`5d10d22910c42e08f0606eda844e06529b4493ca68aaad44a0ae9a7de458d2a2`,
+orbit `991ab2bb10336d497fbfae94ff229709311716c79db4ad13b5cce23162f0d97b`,
+and legacy boots reproduce preceding main exactly
+`fd4585e7c0374fc9e643283be3f6de8b5df8136fc24133091ae3a69924e8cc0c`.
+GPU touch 85→70 and SDL touch match preceding images exactly.
+The actual native close-view comparison of five matching
+walk ticks shows fitted greaves, attached articulated knee
+guards, flatter soles and a better boot profile; still stylized,
+needs finer seam, straps and leather/metal material work.
+The QA camera is not shipped. Actor High peaks become 8,687
+compact head / 10,221 full head and final dynamic vertices
+5,986; 20,676 final indices.
+The ordinary capture differs from old boot pose in 683 pixels
+above three RGB levels (mean 0.01692); five native close frames
+change 8,471–15,410 pixels each above five levels and retain the
+same stance. No increase in simulation or world bounds.
+
+Two sequential comparisons on the newly provisioned Mesa llvmpipe
+host (960×600 High, 60 warm-up, 240 measured frames, no VSync/cap):
+legacy/fitted/fitted/legacy complete-loop means
+34.598/43.439/34.583/35.401 ms, GPU elapsed queries
+33.634/42.004/33.431/34.243 ms. In inverse order
+fitted/legacy/legacy/fitted loop means 37.729/51.684/43.717/33.939 ms,
+GPU means 36.479/49.457/42.554/33.001 ms. All 239/240 query coverage,
+same route x=2.318 z=2.613 yaw=1.467 defeated=1, camera/light index
+sums 5,418,840→5,436,120 per pass, respective deterministic count
+digests 8110307145428445392→13789253218560189584. Mixed first and
+favorable second comparison show software load variance; no general
+speed or hardware claim, all samples exceed the 8.33 ms target.
