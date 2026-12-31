@@ -205,7 +205,110 @@ inline std::vector<Vertex> fitLayeredConifer(const Bounds& reference,bool near=t
     }
     return mesh;
 }
-inline Templates makeTemplates(bool layered=false,bool compact=false){
+// Rounded low-poly foliage mass with staggered upper/lower rings.
+// Unlike a two-ring bipyramid, neither end collapses to a pointed
+// apex. Four/five sides give 12/16 nondegenerate closed triangles.
+inline void roundedCrown(std::vector<Face>& out,Point center,Point radius,Rgb base,std::uint32_t seed,unsigned sides){
+    if(sides<4||sides>5)return;
+    std::array<std::array<Point,5>,2> rows{},normals{};
+    const float spin=2*pi*random(seed+17);
+    for(unsigned j=0;j<2;j++)for(unsigned i=0;i<sides;i++){
+        const auto k=seed+j*193u+i*71u;
+        const float a=spin+2*pi*(float(i)+.5f*float(j))/sides;
+        const float radial=(j?.92f:.96f)*(.89f+.18f*random(k));
+        const float y=(j?.77f:-.71f)*radius.y+.10f*radius.y*(random(k+9)-.5f);
+        const Point local{std::cos(a)*radius.x*radial,y,std::sin(a)*radius.z*radial};
+        rows[j][i]=center+local;
+        normals[j][i]=unit({local.x/(radius.x*radius.x),local.y/(radius.y*radius.y),local.z/(radius.z*radius.z)});
+    }
+    const auto face=[&](Point a,Point b,Point c,Point na,Point nb,Point nc,float value,unsigned id){
+        const auto direction=(a+b+c)*(1.f/3.f)-center;
+        if(dot(cross(c-a,b-a),direction)<0){std::swap(b,c);std::swap(nb,nc);}
+        const auto n=unit(cross(c-a,b-a));
+        const auto uv=[&](Point p){
+            if(std::abs(n.y)>=std::max(std::abs(n.x),std::abs(n.z)))return std::array<float,2>{p.x,p.z};
+            if(std::abs(n.x)>=std::abs(n.z))return std::array<float,2>{p.z,p.y};
+            return std::array<float,2>{p.x,p.y};
+        };
+        out.push_back({{a,b,c},tint(base,value*(.95f+.10f*random(seed+id))),Surface::Canopy,false,true,
+            {na,nb,nc},{uv(a),uv(b),uv(c)}});
+    };
+    for(unsigned i=0;i<sides;i++){
+        const unsigned j=(i+1)%sides;
+        const auto a=rows[0][i],b=rows[0][j],c=rows[1][i],d=rows[1][j];
+        const auto na=normals[0][i],nb=normals[0][j],nc=normals[1][i],nd=normals[1][j];
+        face(a,b,c,na,nb,nc,.86f,i*2u);face(b,d,c,nb,nd,nc,1.02f,i*2u+1u);
+    }
+    for(unsigned j=0;j<2;j++)for(unsigned i=1;i+1<sides;i++)
+        face(rows[j][0],rows[j][i],rows[j][i+1],normals[j][0],normals[j][i],normals[j][i+1],j?1.09f:.77f,61u+j*7u+i);
+}
+// At the same triangle budget, divide selected broadleaf clumps
+// into overlapping principal masses and smaller asymmetrical satellites.
+// The original trunk and boughs, culling envelope and atlas reference
+// remain intact. Only the live High scene tiers use these meshes.
+inline std::vector<Vertex> fitClusteredBroadleaf(const Bounds& reference,bool near=true){
+    constexpr std::uint32_t seed=4137;
+    const unsigned tier=near?2:1;
+    const auto old=broadleaf(seed,tier);
+    std::vector<Face> crowns;crowns.reserve(near?140:100);
+    const float a=2*pi*random(seed),h=.94f+.12f*random(seed+1);
+    const Point lean{.35f*std::cos(a),0,.35f*std::sin(a)};
+    const Point fork=lean+Point{0,2.4f*h,0},tip=lean*1.35f+Point{0,4.15f*h,0};
+    const Rgb leaves=tint({64,102,42},.9f+.18f*random(seed+3));
+    const auto cluster=[&](Point center,Point radius,Point outward,Point side,Rgb color,std::uint32_t k,bool split){
+        const float sign=random(k+87)<.5f?-1.f:1.f;
+        const Point major=center-outward*.08f-side*(sign*.07f);
+        const Point minor=center+outward*(.52f+.10f*random(k+4))+side*(sign*(.28f+.14f*random(k+5)))+
+            Point{0,(.16f+.13f*random(k+6))*h,0};
+        // Preserve the fuller rounded central masses. The High main
+        // crown uses 20 faces plus an inset 8-face satellite, while
+        // medium only splits alternate clumps into 12+8. Its other
+        // clumps retain the original 20-face ellipsoid silhouette.
+        if(!split){flora::organicLobe(crowns,center,radius,color,k,5,3);return;}
+        const Point majorRadius{radius.x*.94f,radius.y*.94f,radius.z*.94f};
+        if(near)flora::organicLobe(crowns,major,majorRadius,color,k+1,5,3);
+        else roundedCrown(crowns,major,majorRadius,color,k+1,4);
+        flora::organicLobe(crowns,minor,{radius.x*.56f,radius.y*.58f,radius.z*.56f},
+            tint(color,.91f+.19f*random(k+17)),k+3,4,2);
+    };
+    const Point topDir{std::cos(a+.84f),0,std::sin(a+.84f)};
+    if(near)cluster(tip+Point{0,.21f,0},{1.30f,1.14f*h,1.22f},topDir,{-topDir.z,0,topDir.x},leaves,seed+9,true);
+    else flora::organicLobe(crowns,tip+Point{0,.21f,0},{1.30f,1.14f*h,1.22f},leaves,seed+9,5,3);
+    for(unsigned i=0;i<4;i++){
+        const auto k=seed+i*199u+23;
+        const float ang=a+pi*.5f*i+.25f*(random(k)-.5f);
+        const Point dir{std::cos(ang),0,std::sin(ang)};
+        const Point end=fork+dir*(1.22f+.48f*random(k+2))+Point{0,.54f+.79f*random(k+3),0};
+        cluster(end+Point{0,.28f,0},{1.01f+.19f*random(k+5),.87f*h,1.09f},
+            dir,{-dir.z,0,dir.x},tint(leaves,.87f+.25f*random(k+6)),k+7,near||i%2==0);
+    }
+    Bounds source;
+    for(const auto& face:crowns)for(auto p:face.points)source.include({p.x,p.y,p.z});
+    // Fit only the foliage. The old branch anchors stay byte-exact;
+    // scale independently around the ground origin, correcting normals
+    // by inverse scale. Preserve the former shared crown height to
+    // avoid changing projected extent across LOD transitions.
+    const float sx=std::min(1.f,std::min(reference.hi.x/source.hi.x,reference.lo.x/source.lo.x));
+    const float sz=std::min(1.f,std::min(reference.hi.z/source.hi.z,reference.lo.z/source.lo.z));
+    const float sy=reference.hi.y/source.hi.y;
+    std::vector<Vertex> mesh;mesh.reserve(old.size()*3);
+    const auto append=[&](const Face& face,bool crown){
+        const auto normal=unit(cross(face.points[2]-face.points[0],face.points[1]-face.points[0]));
+        const auto m=mapping(face.surface);
+        for(unsigned i=0;i<3;i++){
+            const auto p=face.points[i],n=face.smooth?face.normals[i]:normal;
+            const auto q=crown?Point{p.x*sx,p.y*sy,p.z*sz}:p;
+            const auto corrected=crown?unit({n.x/sx,n.y/sy,n.z/sz}):n;
+            mesh.push_back({q.x,q.y,q.z,corrected.x,corrected.y,corrected.z,
+                face.uv[i][0]*m.repeats,face.uv[i][1]*m.repeats,face.color[0],face.color[1],face.color[2],
+                std::uint8_t(crown?255:0)});
+        }
+    };
+    for(const auto& face:old)if(face.surface==Surface::Bark)append(face,false);
+    for(const auto& face:crowns)append(face,true);
+    return mesh;
+}
+inline Templates makeTemplates(bool layered=false,bool compact=false,bool clustered=false){
     Templates t;
     for(unsigned i=0;i<t.meshes.size();i++){
         const unsigned tier=i%3;
@@ -226,6 +329,7 @@ inline Templates makeTemplates(bool layered=false,bool compact=false){
     // Keep the original union of all tiers, even with the high mesh
     // replaced. Placement, projected extent and atlas charts stay exact.
     if(layered||compact)t.meshes[5]=fitLayeredConifer(t.bounds[1],true,compact);
+    if(clustered)t.meshes[2]=fitClusteredBroadleaf(t.bounds[0],true);
     return t;
 }
 inline bool validTemplates(const Templates& t){

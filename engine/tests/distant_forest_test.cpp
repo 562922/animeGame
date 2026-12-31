@@ -4,6 +4,7 @@
 #include <cstring>
 #include <iostream>
 #include <map>
+#include <set>
 #include <tuple>
 using namespace aincrad_render;
 int main(){
@@ -102,12 +103,93 @@ int main(){
     }
     std::cout<<"Compact conifers: "<<compactMid.size()/3<<"/"<<compact.meshes[5].size()/3
         <<" medium/high faces, deterministic closed volumes within exact original bounds PASS\n";
+    // Compact rounded foliage is a closed two-ring volume, not a
+    // pointy billboarding fan. Check every seam shares exactly two
+    // incident faces and each face winds outward.
+    for(unsigned sides:{4u,5u}){
+        std::vector<flora::Face> rounded;
+        const flora::Point center{.3f,2.1f,-.2f};
+        roundedCrown(rounded,center,{1.f,.9f,.8f},{64,100,46},4137,sides);
+        assert(rounded.size()==4*sides-4);
+        std::map<std::pair<Coord,Coord>,unsigned> ringEdges;
+        std::set<Coord> ringVertices;
+        for(const auto& face:rounded){
+            const auto n=flora::cross(face.points[2]-face.points[0],face.points[1]-face.points[0]);
+            const auto mid=(face.points[0]+face.points[1]+face.points[2])*(1.f/3.f);
+            assert(flora::dot(n,mid-center)>0.f);
+            for(unsigned i=0;i<3;i++){
+                auto a=key(face.points[i]),b=key(face.points[(i+1)%3]);
+                ringVertices.insert(a);if(b<a)std::swap(a,b);++ringEdges[{a,b}];
+            }
+        }
+        assert(ringVertices.size()==2*sides&&ringEdges.size()==6*sides-6);
+        for(const auto& edge:ringEdges)assert(edge.second==2);
+    }
+    const auto clustered=makeTemplates(false,false,true),clusteredAgain=makeTemplates(false,false,true);
+    assert(validTemplates(clustered)&&validTemplates(clusteredAgain));
+    const auto broadMid=fitClusteredBroadleaf(t.bounds[0],false),broadMidAgain=fitClusteredBroadleaf(t.bounds[0],false);
+    assert(broadMid.size()==t.meshes[1].size()&&broadMid.size()==broadMidAgain.size());
+    assert(std::memcmp(broadMid.data(),broadMidAgain.data(),broadMid.size()*sizeof(distant_forest::Vertex))==0);
+    for(unsigned i=0;i<templateCount;i++){
+        const auto& mesh=clustered.meshes[i];
+        assert(mesh.size()==t.meshes[i].size()&&mesh.size()==clusteredAgain.meshes[i].size());
+        assert(std::memcmp(mesh.data(),clusteredAgain.meshes[i].data(),mesh.size()*sizeof(distant_forest::Vertex))==0);
+        if(i!=2)assert(std::memcmp(mesh.data(),t.meshes[i].data(),mesh.size()*sizeof(distant_forest::Vertex))==0);
+        const auto& b=clustered.bounds[i/3];const auto& old=t.bounds[i/3];
+        assert(b.lo.x==old.lo.x&&b.lo.y==old.lo.y&&b.lo.z==old.lo.z&&b.hi.x==old.hi.x&&b.hi.y==old.hi.y&&b.hi.z==old.hi.z);
+    }
+    for(unsigned tier:{1u,2u}){
+        const auto& mesh=tier==1?broadMid:clustered.meshes[2];
+        const auto& prior=t.meshes[tier];
+        std::vector<distant_forest::Vertex> bark,oldBark;
+        float top=0;
+        const auto b=t.bounds[0];
+        for(const auto& q:mesh){
+            if(q.kind==0)bark.push_back(q);
+            const float normal=q.nx*q.nx+q.ny*q.ny+q.nz*q.nz;
+            assert(q.x>=b.lo.x-1e-5f&&q.x<=b.hi.x+1e-5f&&q.y>=b.lo.y-1e-5f&&q.y<=b.hi.y+1e-5f&&q.z>=b.lo.z-1e-5f&&q.z<=b.hi.z+1e-5f);
+            assert(std::isfinite(normal)&&std::abs(normal-1.f)<.002f&&std::isfinite(q.u)&&std::isfinite(q.v));
+            top=std::max(top,q.y);
+        }
+        for(const auto& q:prior)if(q.kind==0)oldBark.push_back(q);
+        assert(bark.size()==oldBark.size()&&std::memcmp(bark.data(),oldBark.data(),bark.size()*sizeof(distant_forest::Vertex))==0);
+        assert(std::abs(top-b.hi.y)<1e-5f);
+        // Every secondary crown must intersect its principal mass.
+        // At least one satellite vertex lies within all principal face
+        // half-spaces, so the added silhouettes are not floating lobes.
+        const auto point=[](distant_forest::Vertex v){return flora::Point{v.x,v.y,v.z};};
+        std::size_t clump=bark.size();
+        for(unsigned g=0;g<5;g++){
+            if(tier==2||(g!=0&&(g-1)%2==0)){
+                const unsigned major=tier==2?20:12;unsigned overlap=0;
+                for(std::size_t k=clump+major*3;k<clump+(major+8)*3;k++){
+                    const auto q=point(mesh[k]);bool inside=true;
+                    for(std::size_t j=clump;j<clump+major*3;j+=3){
+                        const auto a=point(mesh[j]),b=point(mesh[j+1]),c=point(mesh[j+2]);
+                        const auto n=flora::unit(flora::cross(c-a,b-a));
+                        if(flora::dot(n,q-a)>.003f){inside=false;break;}
+                    }
+                    overlap+=inside;
+                }
+                assert(overlap>=4);
+            }
+            clump+=(tier==2?28:20)*3;
+        }
+        assert(clump==mesh.size());
+        for(std::size_t i=0;i<mesh.size();i+=3){
+            const auto a=mesh[i],b=mesh[i+1],c=mesh[i+2];
+            const auto n=flora::cross({b.x-a.x,b.y-a.y,b.z-a.z},{c.x-a.x,c.y-a.y,c.z-a.z});
+            assert(flora::dot(n,n)>1e-12f);
+        }
+    }
+    std::cout<<"Clustered broadleaf: "<<broadMid.size()/3<<"/"<<clustered.meshes[2].size()/3
+        <<" exact prior medium/high triangles, attached crowns, bark bytes and shared bounds unchanged PASS\n";
     const auto p=placements(t),repeat=placements(t);
     assert(p.size()==160&&repeat.size()==p.size());
-    const auto richPlacements=placements(rich),compactPlacements=placements(compact);assert(richPlacements.size()==p.size()&&compactPlacements.size()==p.size());
+    const auto richPlacements=placements(rich),compactPlacements=placements(compact),clusteredPlacements=placements(clustered);assert(richPlacements.size()==p.size()&&compactPlacements.size()==p.size()&&clusteredPlacements.size()==p.size());
     for(std::size_t i=0;i<p.size();i++){
         const auto& a=p[i];
-        for(const auto* other:{&richPlacements[i],&compactPlacements[i]}){
+        for(const auto* other:{&richPlacements[i],&compactPlacements[i],&clusteredPlacements[i]}){
             const auto& b=*other;
             assert(a.variant==b.variant&&std::memcmp(&a.instance,&b.instance,sizeof(Instance))==0);
             assert(a.bounds.lo.x==b.bounds.lo.x&&a.bounds.lo.y==b.bounds.lo.y&&a.bounds.lo.z==b.bounds.lo.z&&
@@ -225,7 +307,8 @@ int main(){
     const auto richOldAtlas=forest_impostor::makeAtlas(rich),richNewAtlas=forest_impostor::makeAtlas(rich,true);
     assert(atlas.rgba==richOldAtlas.rgba&&natural.rgba==richNewAtlas.rgba);
     assert(atlas.rgba==forest_impostor::makeAtlas(compact).rgba&&natural.rgba==forest_impostor::makeAtlas(compact,true).rgba);
-    std::cout<<"Both impostor atlases byte-identical after high conifer refinement PASS\n";
+    assert(atlas.rgba==forest_impostor::makeAtlas(clustered).rgba&&natural.rgba==forest_impostor::makeAtlas(clustered,true).rgba);
+    std::cout<<"Both impostor atlases byte-identical after live conifer/broadleaf refinement PASS\n";
     unsigned silhouetteChanges=0,coniferPartial=0,originalConiferPartial=0;
     for(unsigned v=0;v<2;v++){
         const auto e=natural.extent[v],old=atlas.extent[v];

@@ -4850,3 +4850,100 @@ Clean CMake 3.31.10 Release explicit client target and all test targets
 built with the matching SDL 2.32.4 scratch adapter documented above;
 40/40 CTests passed (3.43 s), including expanded landscape test,
 client copies and input queue. No new dependency or project setting.
+
+### Clustered live distant broadleaf crowns
+
+The existing distant broadleaf High templates now break up some large
+single crown masses into a principal clump and a smaller overlapping
+satellite. Preserve the original bough/trunk geometry and colors
+byte-for-byte. High uses 20+8 foliage faces per cluster instead of
+one 28-face lobe. Medium splits two alternate branch clumps into a
+closed rounded 12-face principal volume and inset 8-face satellite;
+the other three clumps retain the original 20-face rounded lobes.
+Thus both live tiers retain the same 136/192 total faces respectively.
+The compact rounded volume has two staggered rings without pointed
+end poles; four/five stations generate 12/16 closed triangles.
+Fit the foliage independently to the exact old union culling
+envelope with inverse-scale normals, preserving trunk positions,
+overall height, all 160 placements, projected size, LOD thresholds and
+both directional atlas variants.
+
+The new High-only live medium buffer adds 136×3×36 = 14,688 static
+bytes; the existing high broadleaf buffer is simply replaced.
+No extra faces, instance data, draw calls, textures or shader work.
+Lower presets, ultra geometry and both legacy/natural atlas source
+meshes remain unchanged. `--clustered-broadleaf` is the High default,
+`--legacy-distant-broadleaf` restores the previous live meshes.
+Existing optional forest/no-instancing fallback unchanged.
+
+Strict C++17 UBSan forest tests: deterministic exact face budgets,
+bounds, bark bytes and all five unchanged templates; the rounded
+four/five-station shapes have closed edge incidence and outward
+winding, all seven split clumps overlap their principal volume
+(4–12 satellite vertex occurrences inside the principal face
+half-spaces per group), no detached crowns. All 160 placement bounds,
+original/natural impostor bytes, culling, mip and LOD checks pass.
+Actual instanced GLSL A/B: four yaw angles and both live tiers
+(8 comparisons) preserve exact triangle/instance/draw counts,
+coverage 11,613 prior vs 10,874 new across captures;
+4,652 pixels changed by over three channel values, 1,199 silhouette
+coverage pixels changed. Four lower-tier controls byte-exact.
+Per-angle coverage within the bounded 80–125% guard. An initial
+double-bipyramid candidate failed the per-angle coverage guard
+(11,613/10,055 overall); a second all-rounded staggered two-ring
+candidate passed but appeared overly box-shaped in the scene.
+The final hybrid retains rounded principal clumps and only adds
+inset satellite shapes where their overlap is verified.
+
+Actual High straight capture changes 1,188 pixels by over three
+levels (976 over five, mean .0400/255), and orbit changes 2,237
+(1,583 over five, mean .0837/255). In a temporary closer QA view
+from (-2.8,8,38) toward the original broadleaf at (-2.81335,8.7,56.2945),
+there are 45,132 pixels changed by over three values (35,906 over five,
+mean 1.8647/255); visible smaller clumps break up the uniform large
+crown silhouettes without changing branches, terrain or trees'
+positions. Still stylized distant meshes, not a high-detail nearby
+tree system; the temporary scenic camera is not shipped and does
+not add traversable area.
+
+Default GLES3 and forced GLES2 match exactly
+(`501334cd30f847ff4a247cd51ad4b0becdd30539dc83251b6689691b534b6107`).
+Legacy straight is byte-identical to preceding main
+(`8155f6242bf6615d5a0d0cbd697f6eed68711c485c9ce70c5e754eb2af850c29`).
+Orbit legacy also exact; new orbit
+`fb4a609fe54c2434f3a2fc6a3d3c35f8171f3bfcfba6fcb8ed36344d463222bb`.
+GPU 85→70 touch and SDL touch match prior main; the no-atlas geometry
+fallback, 170 input queue checks, eight JS unit tests and isolated smoke
+also pass. Actual default/legacy straight forest counts remain
+43 instances, 2,848 triangles, five draws, 24 impostors and zero
+steady instance upload bytes.
+
+Mesa llvmpipe 960×600 High, 60 warm-up/240 full route measured frames,
+uncapped/no VSync; same binary with legacy/new/new/legacy and reverse:
+
+| Mode | Full loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Legacy 1 | 34.145 | 33.206 |
+| New 1 | 31.780 | 30.896 |
+| New 2 | 32.241 | 31.247 |
+| Legacy 2 | 38.429 | 36.930 |
+| New 3 | 32.775 | 31.780 |
+| Legacy 3 | 37.195 | 36.064 |
+| Legacy 4 | 39.090 | 37.558 |
+| New 4 | 37.885 | 36.883 |
+
+All runs recorded 239/240 GPU queries; submitted-count digest
+6334279981632609296, 5,441,880 camera/light actor indices each,
+57 peak woodland instances, 3,468 peak triangles, five peak draws,
+42,408 total instance upload bytes and 37 peak impostors, with exact
+route x=2.318 z=2.613 yaw=1.467 defeated=1. Both grouped comparisons
+favor the new mesh on this variable software host, but identical
+geometry counts and considerable scheduling variation warrant no
+general speedup claim. All measured frames exceed 8.33 ms; no
+physical 120 FPS proof. Keep the same-count clustered silhouette
+option enabled at High with explicit legacy fallback.
+
+Clean CMake 3.31.10 Release built the explicit SDL client and all test
+targets using the previously verified matching SDL 2.32.4 headers/runtime
+adapter. All 40 CTests passed in 1.91 s, including forest attachments,
+asset copies and input edge regression.
