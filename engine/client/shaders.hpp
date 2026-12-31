@@ -227,7 +227,11 @@ vec3 reliefNormal(vec3 n,float material){
     // Human skin is tagged separately from ivory/other legacy Skin.
     // Use exactly the legacy UV/color/roughness treatment at every tier.
     bool humanSkin=material>17.5&&material<18.5;
-    if(humanSkin)material=9.0;
+    bool humanEye=material>18.5&&material<19.5;
+    if(humanSkin||humanEye)material=9.0;
+    // The imported, vertex-colored eye mesh has its own wet dielectric
+    // response. Far and lower-quality eyes keep the exact Skin mapping.
+    float eyeBlend=humanEye&&uDetail==2?1.0-smoothstep(3.5,9.0,max(vDepth,0.0)):0.0;
 #endif
     float roughness=clamp(vMaterial.w,0.18,1.0),occlusion=1.0;
 #ifndef AINCRAD_ENVIRONMENT_ONLY
@@ -586,6 +590,19 @@ vec3 reliefNormal(vec3 n,float material){
     if(uDetail==2&&(cutStone||(material>2.5&&material<3.5)))
         weatherStone(vPosition,vDepth,surface,roughness,occlusion);
 #endif
+#ifndef AINCRAD_ENVIRONMENT_ONLY
+    if(eyeBlend>0.0){
+        // Preserve dark pupil and authored iris, modestly neutralize
+        // and brighten the light sclera only. No texture fetch.
+        float sclera=smoothstep(.38,.67,surface.r);
+        float iris=smoothstep(.12,.22,surface.r)*(1.0-smoothstep(.33,.47,surface.r));
+        // The baked brown iris is distinguishable from the near-black
+        // pupil by its vertex pigmentation; lift only this range so the
+        // natural ring remains legible, without changing geometry.
+        surface*=mix(vec3(1.0),vec3(1.42,1.35,1.26),eyeBlend*iris);
+        surface*=mix(vec3(1.0),vec3(1.07,1.10,1.13),eyeBlend*sclera);
+    }
+#endif
     vec3 base=surface*surface; // approximate linear conversion
     vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);
 #if defined(AINCRAD_MICROFACET_METAL) && !defined(AINCRAD_ENVIRONMENT_ONLY)
@@ -625,6 +642,28 @@ vec3 reliefNormal(vec3 n,float material){
         // reflection or a waxy white highlight. No additional samples.
         float edge=1.0-max(dot(n,viewDir),0.0);
         spec=spec*.66+.025*edge*edge*direct;
+    }
+    if(eyeBlend>0.0){
+        // Restrained corneal sheen: a tight neutral sun highlight is
+        // gated by existing shadow visibility, plus a small cool sky
+        // reflection from the reflected viewing direction. Leave
+        // geometric normals, color of the iris, and diffuse gate intact.
+        float nV=max(dot(n,viewDir),0.0),edge=1.0-nV;
+        float edge2=edge*edge;
+        vec3 reflection=reflect(-viewDir,n);
+        float sky=smoothstep(.12,.82,reflection.y)*(.006+.012*edge2*edge2);
+        // A small neutral reflected upper-sky patch gives the iris
+        // a localized catchlight even when the sun is behind the face.
+        // It lives in world light space, not on the camera or texture,
+        // and is sharply bounded to avoid a glowing eye in shade.
+        float skySpot=max(dot(reflection,vec3(-.35,.90,.25)),0.0);
+        skySpot*=skySpot;skySpot*=skySpot;skySpot*=skySpot;skySpot*=skySpot;
+        sky+=.043*skySpot*mix(.35,1.0,visibility);
+        float highlight=max(dot(n,normalize(L+viewDir)),0.0);
+        highlight*=highlight;highlight*=highlight;highlight*=highlight;
+        highlight*=highlight;highlight*=highlight; // 32
+        lit+=eyeBlend*smoothstep(0.0,.14,nV)*(sky*vec3(.78,.89,1.0)+.22*direct*highlight*vec3(1.0,.96,.89));
+        spec*=1.0-.72*eyeBlend;
     }
     if(forged){
         // Restrained broad sky reflection on the worn metal; no chrome-like

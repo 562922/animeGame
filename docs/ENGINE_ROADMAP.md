@@ -4442,3 +4442,90 @@ camera/light index sums 5,447,640→5,441,880 as expected
 and route endpoint x=2.318 z=2.613 yaw=1.467 defeated=1.
 Fewer submitted vertices/triangles and sampled sleeve
 clearance are verified; general frame benefit is not.
+
+### Original eye-specific dielectric response
+
+The existing CC0-derived adult head's authored eye spheres
+used the same diffuse material as skin and boar ivory. The
+new separate HumanEye tag is applied only to the two imported
+eye parts in crafted High detail. Both head tiers retain
+their exact geometry, normals, corner colors, UV repeats and
+base roughness. In the near High shader, distinguish the
+authored brown iris pigmentation from the dark pupil and pale
+sclera with bounded color lifts, cool the sclera slightly,
+add a small cool reflected upper-sky patch plus a tight neutral
+direct-light glint, and attenuate the old broad skin specular
+lobe. The directional glint uses the same geometric sun and
+shadow visibility; the small ambient reflection also fades
+under occlusion and at back-facing normals. This is an
+approximate dielectric response with no added samples,
+texture, vertices, tangent stream or runtime asset; not
+a physically complete eye model. The effect fades from
+3.5–9 m; Low/Medium and fully faded eyes remap to the
+identical original Skin shading. `--eye-light` defaults
+on, `--legacy-eye-light` restores the exact previous mesh
+tag/render path. Procedural heads, skin, tusks, hair, pose,
+gameplay and all other materials remain unchanged.
+
+Strict C++17; UBSan material mapping/periodicity tests,
+eight JS regression tests and isolated simulation; the
+170-check shared SDL input edge diagnostic passes. Actual
+GLSL readback on pupil, iris and sclera tints: 46,403 near
+changed pixels; 28 exact lower, far and backface controls;
+zero unexpected changes, zero white clipping, 2,636 pixels
+verified shadowed with a real occluder and bounded shadowed
+brightness. The specialized/unified shader paths match
+all 5,898,240 compared channels. The actual mesh tag smoke
+tests 32 poses/presets per imported tier, 2,960 full and
+1,200 compact authored-eye-only vertices remapped, then
+compares entire CPU/indexed streams with legacy, including
+unchanged boars and other materials. Existing head envelope,
+skin, metal, LOD, caster and pose regressions pass. Geometry
+and actor bounds/counts are unchanged.
+
+Default normal GLES3/forced GLES2, unified, and explicit
+legacy screenshots all remain exact preceding
+`c50544e41d7cc15e626522f788f51320fd738430f3c2ccaba80d21c61172cc53`;
+orbit `0f0561a284d88c93cb41192d0745a239479981a97b616c5847a2ef5b9514955b`
+and touch85→70/SDL prior exact. This is close-view rather
+than ordinary third-person fidelity. Four matching actual
+0.68 m face QA views show 696–744 pixels changed above
+five levels, mean absolute .0138–.0159. Compared with
+an earlier candidate that added only corneal sheen, the
+final iris/sky-patch formulation alters another 443–467
+pixels, giving more legible brown irises and a restrained
+catchlight without copying a likeness or adding geometry.
+The model is still stylized; further eyelid/face shape
+work is not represented by this material improvement.
+The temporary close camera is not shipped.
+
+Performance check: same-host Mesa llvmpipe 960×600 High,
+60 warm-up/240 measured full route frames, uncapped/VSync
+off. Normal camera legacy/eye/eye/legacy loop means
+32.928/36.316/37.043/33.943 ms, GPU 32.052/35.389/
+35.930/32.713; reverse eye/legacy/legacy/eye loop
+41.632/56.709/60.865/61.663, GPU 40.299/54.870/
+58.761/59.818. Temporary 0.68m close camera QA route
+legacy/eye/eye/legacy loop 37.923/62.656/69.405/52.801,
+GPU 37.000/60.403/67.347/51.081; reverse eye/legacy/
+legacy/eye loop 92.306/80.616/80.261/84.066, GPU
+90.098/78.330/78.593/81.478. Same-mode counts and route
+exact in all runs: standard digest 6334279981632609296,
+camera/light indices 5,441,880 each; QA digest
+11099617800243282307, camera 6,546,360/light 5,441,880
+due to closer head LOD. All 239/240 queries; endpoint
+x=2.318 z=2.613 yaw=1.467 defeated=1. Large host variance
+even within legacy mode; standard comparisons mixed, close
+route means slower with eye material, not a reliable isolated
+shader-cost measurement.
+
+A separate temporary same-process actual shader diagnostic
+alternated 16 batches of 40 completed 96×96 draws with the
+entire quad tagged Skin or HumanEye, same geometry/tint/
+lighting and uploads outside timing. Skin median of batch
+means 1.027 ms, tagged eye .836 ms (means 1.098/.860).
+This does not prove a speedup or scale linearly to gameplay,
+but does not reproduce a large isolated eye-shader cost.
+Keep the bounded High near path and exact fallback, no
+generic physical performance claim. All full-route samples
+exceeded 8.33 ms. Temporary QA diagnostics not shipped.

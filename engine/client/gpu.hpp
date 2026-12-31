@@ -2407,6 +2407,81 @@ public:
                  <<"; unexpected="<<unexpected<<"; white clipped="<<clipped<<"; shadowed="<<shadowed<<"; clean="<<clean<<"\n";
         return pass&&affected>4000&&shadowed>50&&clipped==0&&clean;
     }
+    // Actual actor shader readback on mapped eye tints. Tag isolation
+    // must preserve every lower tier and fully faded far surface, and
+    // the visible direct glint must respect a real shadow-map occluder.
+    bool humanEyeSmoke(){
+        begin(96,96);cacheValid=false;
+        if(!shadowTarget(512))return false;
+        const auto quad=[](float y,float half,CullPoint n,std::array<float,3> c,Surface m){
+            const float r=mapping(m).roughness,id=float(m);
+            const auto v=[&](float x,float z,float u,float w){
+                return Vertex{x,y,z,n.x,n.y,n.z,c[0],c[1],c[2],1,u,w,id,r};
+            };
+            const auto a=v(-half,-half,0,0),b=v(half,-half,1,0),
+                c0=v(half,half,1,1),d=v(-half,half,0,1);
+            return std::vector<Vertex>{a,b,c0,a,c0,d};
+        };
+        constexpr std::array<float,3> pupil{.082f,.071f,.059f},iris{.26f,.19f,.118f},
+            sclera{.706f,.667f,.608f};
+        upload(stream,quad(2,1.2f,{0,1,0},sclera,Surface::Flat),GL_STREAM_DRAW);
+        beginShadow();bindPosition(stream,3,sizeof(Vertex));gl.DrawArrays(GL_TRIANGLES,0,6);endShadow();
+        if(!scaledTarget(96,96))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        gl.UseProgram(actorProgram?actorProgram:program);
+        const auto u=actorOrUnified();
+        struct Camera{CullPoint eye{0,2,0},right{1,0,0},up{0,0,1},forward{0,-1,0};};
+        Camera cam;
+        gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);gl.ActiveTexture(GL_TEXTURE0);
+        using Image=std::array<unsigned char,96*96*4>;
+        const auto read=[&](Surface m,CullPoint n,std::array<float,3> c,int tier,int shadow){
+            upload(stream,quad(0,cam.eye.y,n,c,m),GL_STREAM_DRAW);
+            setActorView(u,cam,tier,shadow,0,1.0f);
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            gl.DrawArrays(GL_TRIANGLES,0,6);
+            Image img{};gl.ReadPixels(0,0,96,96,GL_RGBA,GL_UNSIGNED_BYTE,img.data());return img;
+        };
+        bool pass=true;unsigned nearChanged=0,controls=0,unexpected=0,clipped=0,shadowed=0;
+        const auto compare=[&](const Image& a,const Image& b,bool expect){
+            unsigned changed=0;
+            for(unsigned y=12;y<84;y++)for(unsigned x=12;x<84;x++){
+                const auto k=(y*96+x)*4;
+                unsigned delta=0;
+                for(unsigned c=0;c<3;c++)delta=std::max(delta,unsigned(std::abs(int(a[k+c])-int(b[k+c]))));
+                changed+=delta>(expect?2u:0u);
+                if(expect)clipped+=b[k]==255&&b[k+1]==255&&b[k+2]==255;
+            }
+            if(expect){nearChanged+=changed;pass=pass&&changed>300;}
+            else{++controls;unexpected+=changed;pass=pass&&changed==0;}
+        };
+        for(const auto tint:{pupil,iris,sclera}){
+            for(const auto normal:{CullPoint{0,1,0},CullPoint{-.24f,.96f,-.13f},CullPoint{.35f,.92f,.15f}}){
+                for(int tier:{0,1,2})compare(read(Surface::Skin,normal,tint,tier,0),
+                    read(Surface::HumanEye,normal,tint,tier,0),tier==2);
+                cam.eye.y=12;
+                compare(read(Surface::Skin,normal,tint,2,0),read(Surface::HumanEye,normal,tint,2,0),false);
+                cam.eye.y=2;
+            }
+        }
+        // Back-facing dark pupil gets no environment sheen.
+        compare(read(Surface::Skin,{0,-1,0},pupil,2,0),read(Surface::HumanEye,{0,-1,0},pupil,2,0),false);
+        const auto lit=read(Surface::HumanEye,{0,1,0},sclera,2,0);
+        const auto dark=read(Surface::HumanEye,{0,1,0},sclera,2,2);
+        const auto oldDark=read(Surface::Skin,{0,1,0},sclera,2,2);
+        for(unsigned y=12;y<84;y++)for(unsigned x=12;x<84;x++){
+            const auto k=(y*96+x)*4;
+            if(int(lit[k])-int(dark[k])>20){
+                ++shadowed;pass=pass&&int(dark[k])-int(oldDark[k])<30;
+            }
+        }
+        gl.Uniform1i(u.detail,0);gl.Uniform1i(u.shadowQuality,0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);cacheValid=false;
+        const bool clean=check();
+        std::cout<<"Human eye readback: affected="<<nearChanged<<"; controls="<<controls
+            <<"; unexpected="<<unexpected<<"; white clipped="<<clipped<<"; shadowed="<<shadowed<<"; clean="<<clean<<"\n";
+        return pass&&nearChanged>10000&&shadowed>50&&clipped==0&&clean;
+    }
     bool terrainSpecializationSmoke(){
         if(!terrainProgram)return true;
         begin(64,64);cacheValid=false;
@@ -2501,7 +2576,7 @@ public:
             const TestCamera cam;
             for(const auto surface:{Surface::Flat,Surface::Grass,Surface::Earth,Surface::Masonry,Surface::Bark,
                 Surface::Foliage,Surface::Cloth,Surface::Leather,Surface::Steel,Surface::Skin,Surface::Canopy,
-                Surface::GrassBlade,Surface::Rock,Surface::Fur,Surface::CutStone,Surface::WovenCloth,Surface::ForgedSteel,Surface::TannedLeather,Surface::HumanSkin}){
+                Surface::GrassBlade,Surface::Rock,Surface::Fur,Surface::CutStone,Surface::WovenCloth,Surface::ForgedSteel,Surface::TannedLeather,Surface::HumanSkin,Surface::HumanEye}){
                 const auto m=float(surface),r=mapping(surface).roughness;
                 const bool actor=(surface>=Surface::Cloth&&surface<=Surface::Skin)||surface==Surface::Fur||surface>=Surface::WovenCloth;
                 const Vertex a{-7,0,-7,0,1,0,.62f,.57f,.51f,1,0,0,m,r},b{7,0,-7,0,1,0,.62f,.57f,.51f,1,2,0,m,r},
