@@ -2413,3 +2413,82 @@ Two extra 60-frame/30-warm-up checks confirm the independent
 `--legacy-grass-light` still draws the modern high shape with 21,423
 peak grass triangles and lighting disabled, and `--no-dense-grass`
 submits zero dense instances/triangles/draws. Both complete.
+
+### Original dressed tower mouldings and battlements
+
+The experimental dressed-trim variant of the high-detail field-test ruin's existing recessed photo-faced shafts
+and 13 beveled arch voussoirs remain unchanged. Replace the nine plain
+open-bottom trim boxes per tower with stepped cut-stone plinth/cornice,
+three beveled shaft bands, four octagon-cornered merlons and four low
+parapet links between the merlons. The authored maximum tower height
+9.75 m, coping width/depth 3 m, base 2.9×3.1 m, shaft joins and original
+visual footprint remain unchanged. The new trim uses the already
+supported CutStone material and actual sloped surfaces for lighting,
+rather than coplanar decoration or more photo texture charts. This is
+original decorative scenery, not an assertion of canonical gate art or
+new collision, traversal or tower gameplay.
+
+Each component is a closed rectangular/octagonal profile with convex
+quad caps and consistently outward render normals. The two towers'
+closed authoring kit has 920 triangles. The 84 hidden lower-cap
+triangles (their supporting ground, shaft or cornice already occupies
+that plane) are omitted from the runtime scene and static caster
+meshes, leaving 836 triangles versus the earlier 180 open-bottom
+box triangles. The added 656 static triangles introduce no extra
+shader, texture, dynamic geometry, or driver call. The low tier and
+the earlier full gate diagnostic remain unchanged. Use
+`--dressed-trim` for the new experimental trim and `--legacy-trim`
+(the default) for the exact original trim while retaining the refined
+shafts and arch.
+
+The native UBSan stone/facing test validates closed component edge
+pairs, both triangles' winding/area, exact original profile envelope,
+shaft joins, band heights, material/photo flags, 42 buried cap quads,
+the original 84 shaft photo vertices and existing arch/shaft checks.
+The actual final high screenshot with buried caps omitted matches
+the all-caps development render byte-for-byte, and reduces 252
+unused static vertices while retaining the visible profile.
+
+At the sampled 960×600 high frame, the final scene submits 22,812
+static vertices rather than 20,844 (same 29 spans, three driver
+calls); the static scanned-rock-plus-scene shadow caster count is
+38,076 rather than 36,108. The cached static shadow map still handles
+the architecture, without changing actor casters or dynamic workload.
+
+Strict C++17 native client, UBSan stone/facing regression, eight Node
+tests and isolated legacy smoke pass. Actual final high screenshot
+matches across GLES3 and forced GLES2, including the all-caps test
+frame (44469335330eff5960b9482d5e292c226c52587180661ff0bd10d978326bfc84).
+`--legacy-trim` matches preceding main byte-for-byte; GLES2 85→70
+touch and SDL touch are unchanged. The new straight 960×600 capture
+changes 8,700 pixels by more than five channel values, mean absolute
+RGB channel difference .3797/255. A temporary close-camera QA view
+of the left tower using the real renderer/materials (not a shipped
+camera change) changes 24,728 pixels above five, mean 1.0297/255.
+The sloped plinth/bands, larger cut-stone cornice, corner bevels
+and low parapet are clearly distinguishable from the old square
+boxes while the photo shaft, recessed slit, arch curve and landscape
+remain unchanged.
+
+Mesa/llvmpipe High, 960×600, 60 warm-up and 240 measured frames,
+uncapped/no VSync, legacy/dressed/dressed/legacy:
+
+| Mode | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Legacy 1 | 291.894 | 280.241 |
+| Dressed 1 | 330.481 | 317.438 |
+| Dressed 2 | 295.942 | 283.799 |
+| Legacy 2 | 288.479 | 276.785 |
+
+Every run yielded 239 GPU queries, identical route endpoint x=2.318,
+z=2.613, yaw=1.467, defeated=1, and unchanged actor/vegetation workload.
+Static caster vertices rose from 32,328 to 34,296 in the high source
+(the scanned-rock path replaces its static rock representation). All
+four measured 240 static shadow copies and no static rebakes/full
+rasterizations. Submitted count digest is stable for each geometry
+(legacy 10174699211597706291, dressed 13006855500896752819).
+Mean loop/GPU increased about 7.9% on this variable software host.
+Keep the detailed trim opt-in (`--dressed-trim`) until a compact
+distance-tier or physical-device test supports enabling it. The
+previous high art remains default, and the art upgrade is available
+for close inspection. No physical-device speed or 120 FPS claim.

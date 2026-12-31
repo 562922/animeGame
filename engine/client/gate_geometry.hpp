@@ -63,6 +63,91 @@ inline std::vector<Face> shaft(float x){
     face(out,recess,{0,0,-1},.23f,Surface::Flat);
     return out;
 }
+// Original dressed stone mouldings. All footprints stay inside the
+// existing architectural envelope. Ring slopes shape the actual stone
+// surfaces, not decals or coplanar decorations. No new photo UV charts.
+struct Profile{float y,hx,hz,corner;};
+inline Ring horizontalRect(float x,float z,Profile p){
+    return {{{x-p.hx,p.y,z-p.hz},{x+p.hx,p.y,z-p.hz},
+        {x+p.hx,p.y,z+p.hz},{x-p.hx,p.y,z+p.hz}}};
+}
+using Octagon=std::array<Point,8>;
+inline Octagon horizontalOctagon(float x,float z,Profile p){
+    return {{{x-p.hx+p.corner,p.y,z-p.hz},{x+p.hx-p.corner,p.y,z-p.hz},
+        {x+p.hx,p.y,z-p.hz+p.corner},{x+p.hx,p.y,z+p.hz-p.corner},
+        {x+p.hx-p.corner,p.y,z+p.hz},{x-p.hx+p.corner,p.y,z+p.hz},
+        {x-p.hx,p.y,z+p.hz-p.corner},{x-p.hx,p.y,z-p.hz+p.corner}}};
+}
+template<std::size_t N,class RingAt,std::size_t M>
+void mouldedBlock(std::vector<Face>& out,float x,float z,const std::array<Profile,M>& profile,
+                  const std::array<Point,N>& outward,RingAt ringAt,float tone){
+    static_assert(N%2==0&&N>=4&&M>=2);
+    for(std::size_t i=1;i<M;++i){
+        const auto a=ringAt(x,z,profile[i-1]),b=ringAt(x,z,profile[i]);
+        const bool slope=profile[i-1].hx!=profile[i].hx||profile[i-1].hz!=profile[i].hz;
+        for(unsigned j=0;j<N;++j){
+            const unsigned k=(j+1)%N;
+            face(out,{a[j],a[k],b[k],b[j]},outward[j],tone*(slope?1.025f:1.f),Surface::CutStone);
+        }
+    }
+    // Fan of convex quads covers each cap without T-junctions along the
+    // straight or corner-chamfered ring boundary. All shells are closed.
+    for(const bool upper:{false,true}){
+        const auto ring=ringAt(x,z,upper?profile.back():profile.front());
+        for(unsigned j=1;j+2<N;j+=2)
+            face(out,{ring[0],ring[j],ring[j+1],ring[j+2]},{0,upper?1.f:-1.f,0},
+                tone*(upper?1.01f:.86f),Surface::CutStone);
+    }
+}
+inline constexpr std::array<Point,4> trimDirections{{{0,0,-1},{1,0,0},{0,0,1},{-1,0,0}}};
+inline constexpr std::array<Point,8> merlonDirections{{{0,0,-1},{1,0,-1},{1,0,0},{1,0,1},
+    {0,0,1},{-1,0,1},{-1,0,0},{-1,0,-1}}};
+inline constexpr std::size_t trimBlockFaces=14,merlonFaces=30,parapetFaces=10;
+// Each trim component sits on solid stone or ground; its lower closing
+// cap is buried, exactly like the prior open-bottom render boxes.
+// Retain closed authoring geometry for topology checks, but skip these
+// proven interior-only quads in the static scene and caster meshes.
+inline bool trimVisibleFace(const Face& f) noexcept{return f.outward.y>-.99f||f.outward.x!=0.f||f.outward.z!=0.f;}
+inline std::vector<Face> plinth(float x){
+    std::vector<Face> out;out.reserve(trimBlockFaces);
+    constexpr std::array<Profile,4> p{{{0,1.45f,1.55f,0},{.19f,1.45f,1.55f,0},
+        {.38f,1.31f,1.38f,0},{.55f,1.20f,1.20f,0}}};
+    mouldedBlock(out,x,gateZ,p,trimDirections,horizontalRect,.87f);
+    return out;
+}
+inline std::vector<Face> cornice(float x){
+    std::vector<Face> out;out.reserve(trimBlockFaces);
+    constexpr std::array<Profile,4> p{{{8.45f,1.20f,1.20f,0},{8.66f,1.37f,1.37f,0},
+        {8.74f,1.50f,1.50f,0},{9.f,1.50f,1.50f,0}}};
+    mouldedBlock(out,x,gateZ,p,trimDirections,horizontalRect,.91f);
+    return out;
+}
+inline std::vector<Face> shaftBands(float x){
+    std::vector<Face> out;out.reserve(3*trimBlockFaces);
+    for(float y:{1.15f,3.8f,6.55f}){
+        const std::array<Profile,4> p{{{y,1.20f,1.20f,0},{y+.042f,1.325f,1.325f,0},
+            {y+.098f,1.325f,1.325f,0},{y+.14f,1.20f,1.20f,0}}};
+        mouldedBlock(out,x,gateZ,p,trimDirections,horizontalRect,.89f);
+    }
+    return out;
+}
+inline std::vector<Face> battlements(float x){
+    std::vector<Face> out;out.reserve(4*(merlonFaces+parapetFaces));
+    for(float dx:{-.96f,.96f})for(float dz:{-.96f,.96f}){
+        constexpr std::array<Profile,4> p{{{9.f,.325f,.325f,.038f},{9.12f,.285f,.285f,.035f},
+            {9.60f,.325f,.325f,.041f},{9.75f,.294f,.294f,.044f}}};
+        mouldedBlock(out,x+dx,gateZ+dz,p,merlonDirections,horizontalOctagon,.97f);
+    }
+    // Low continuous parapet between corner merlons. This original
+    // silhouette stays under the previous 9.75m height and 3m coping.
+    for(float sign:{-1.f,1.f}){
+        constexpr std::array<Profile,3> across{{{9.f,.665f,.155f,0},{9.21f,.665f,.155f,0},{9.29f,.645f,.13f,0}}};
+        constexpr std::array<Profile,3> depth{{{9.f,.155f,.665f,0},{9.21f,.155f,.665f,0},{9.29f,.13f,.645f,0}}};
+        mouldedBlock(out,x,gateZ+sign*.96f,across,trimDirections,horizontalRect,.94f);
+        mouldedBlock(out,x+sign*.96f,gateZ,depth,trimDirections,horizontalRect,.94f);
+    }
+    return out;
+}
 inline constexpr int segments=13;
 inline constexpr float pi=3.14159265359f,archBase=3.8f,inner=4.4f,outer=5.24f,halfDepth=.8f;
 inline constexpr std::size_t coreFaces=segments*4+2,wedgeFaces=14;

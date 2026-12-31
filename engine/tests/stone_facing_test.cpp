@@ -90,5 +90,50 @@ int main(){
         assert(r>=gate::inner-.001f&&r<=gate::outer+.001f);
         assert(std::abs(p.z-gate::gateZ)<=gate::halfDepth+.001f);
     }
+    for(float x:{-6.f,6.f}){
+        const auto plinth=gate::plinth(x),cornice=gate::cornice(x),bands=gate::shaftBands(x),battlements=gate::battlements(x);
+        assert(plinth.size()==gate::trimBlockFaces&&cornice.size()==gate::trimBlockFaces);
+        assert(bands.size()==3*gate::trimBlockFaces&&battlements.size()==4*(gate::merlonFaces+gate::parapetFaces));
+        closed(plinth,0,plinth.size());closed(cornice,0,cornice.size());
+        for(std::size_t i=0;i<3;++i)closed(bands,i*gate::trimBlockFaces,gate::trimBlockFaces);
+        for(std::size_t i=0;i<4;++i)closed(battlements,i*gate::merlonFaces,gate::merlonFaces);
+        for(std::size_t i=0;i<4;++i)closed(battlements,4*gate::merlonFaces+i*gate::parapetFaces,gate::parapetFaces);
+        const auto bounds=[&](const auto& faces,float halfX,float halfZ,float bottom,float top){
+            for(const auto& f:faces)for(const auto& p:f.p){
+                assert(!f.photo&&f.material==Surface::CutStone);
+                assert(std::abs(p.x-x)<=halfX+.00001f&&std::abs(p.z-gate::gateZ)<=halfZ+.00001f);
+                assert(p.y>=bottom-.00001f&&p.y<=top+.00001f);
+            }
+        };
+        bounds(plinth,1.45f,1.55f,0,.55f);bounds(cornice,1.5f,1.5f,8.45f,9.f);
+        const auto buried=[](const auto& faces){
+            unsigned count=0;for(const auto& f:faces)if(!gate::trimVisibleFace(f)){
+                assert(f.photo==false&&f.outward.y<-.99f);
+                for(const auto p:f.p)assert(p.y==f.p[0].y);
+                ++count;
+            }
+            return count;
+        };
+        assert(buried(plinth)==1&&buried(cornice)==1&&buried(bands)==3&&buried(battlements)==16);
+        bounds(bands,1.325f,1.325f,1.15f,6.69f);bounds(battlements,1.5f,1.5f,9.f,9.75f);
+        const auto join=[&](const auto& faces,float y){
+            unsigned matching=0;
+            for(const auto& f:faces)for(const auto p:f.p)if(std::abs(p.y-y)<.000001f){
+                assert(std::abs(std::abs(p.x-x)-gate::shaftHalf)<.00001f);
+                assert(std::abs(std::abs(p.z-gate::gateZ)-gate::shaftHalf)<.00001f);
+                ++matching;
+            }
+            assert(matching>0);
+        };
+        join(plinth,gate::shaftBottom);join(cornice,gate::shaftTop);
+        // Every existing and new band is within its designated height
+        // interval; no new shaft obstruction or floating stone.
+        for(unsigned i=0;i<3;++i)for(std::size_t j=i*gate::trimBlockFaces;j<(i+1)*gate::trimBlockFaces;++j)
+            for(const auto p:bands[j].p){
+                constexpr std::array<float,3> y{1.15f,3.8f,6.55f};
+                assert(p.y>=y[i]&&p.y<=y[i]+.14f);
+            }
+    }
+    std::cout<<"Dressed tower plinth, cornice, shaft bands and octagonal merlons: closed component edges, original bounds, shaft joins and non-photo material PASS ("<<2*(5*gate::trimBlockFaces+4*(gate::merlonFaces+gate::parapetFaces))*2<<" triangles)\n";
     std::cout<<"Stone facing 48/84-vertex ranges and visibility partition PASS; closed splayed shafts, recessed mortar and 13 beveled wedges ("<<stones.size()*2<<" faces) PASS\n";
 }
