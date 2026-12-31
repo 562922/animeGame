@@ -32,6 +32,8 @@ int main(){
     assert(mapping(Surface::WovenCloth).roughness>mapping(Surface::Cloth).roughness);
     assert(mapping(Surface::ForgedSteel).roughness>mapping(Surface::Steel).roughness);
     assert(mapping(Surface::TannedLeather).roughness>mapping(Surface::Leather).roughness);
+    assert(mapping(Surface::HumanSkin).roughness==mapping(Surface::Skin).roughness);
+    assert(mapping(Surface::HumanSkin).repeats==mapping(Surface::Skin).repeats);
     for(float repeat:{mapping(Surface::WovenCloth).repeats*2.f,mapping(Surface::ForgedSteel).repeats*2.f,mapping(Surface::TannedLeather).repeats*1.5f})
         assert(repeat==std::floor(repeat));
     const float furPeriod=mapping(Surface::Fur).repeats*2.f;

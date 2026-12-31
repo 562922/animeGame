@@ -3183,3 +3183,82 @@ There is no measured physical-device performance claim. Keep the
 swept shape as the High default given unchanged geometry/dispatch
 budget and the fuller original silhouette; preserve the legacy
 diagnostic for future physical-device A/B.
+
+### High original human skin: bounded soft-light approximation
+
+The sculpted original player's face, neck and ears use a distinct
+`HumanSkin` surface tag on High. The old `Skin` material is retained
+for boar ivory, the simplified legacy head and deliberately pigmented
+facial-feature patches. The new material has the exact original UV
+frequency and roughness. In the actor/unified shader it first maps to
+the previous Skin color path; only High tagged human skin receives the
+extra light response. A restrained warmer bounced component and
+geometrically gated diffuse wrap soften the lit/shaded transition;
+the direct wrap contribution is multiplied by the existing geometric
+sun gate and shadow lookup so it cannot light an unlit backface or
+bypass an occluder. A restrained dielectric grazing term softens the
+older white highlight. This is a bounded single-layer approximation,
+not true subsurface scattering, scene HDR or a measured skin BRDF.
+The environment shader excludes the new branch; no additional
+texture, samples, geometry, attributes, draw or caster count are needed.
+`--legacy-skin-light` retains the old material assignment and lighting;
+`--human-skin-light` is High default.
+
+An actual mesh A/B normalizes only the new surface tag and compares
+every indexed attribute, topology, bounds and range across eight poses,
+lower/high and legacy/sculpted head choices. 3,760 new tags on the High
+face/ears/neck (470 per pose); ivory, other surfaces and lower tiers
+are exact. The 96-pose CPU/indexed/profile-cache and 384 mixed-LOD
+fixed-caster parity checks remain intact.
+
+An actual GLSL same-shader A/B uses three skin tints at three normal
+incidences. 20,535 High central pixels change by more than two channel
+levels, all 18 lower controls match exactly; no white-clipped central
+pixels. An actual raised occluder substantially shadows 169 pixels
+while the added warm bounce stays bounded. Split/unified material
+comparison is exact on 5,603,328 channels, including the new material
+with shadows on/off and all haze tiers. The prior forged-metal and
+micro-normal isolation tests pass unchanged.
+
+GLES3, forced GLES2 and unified High screenshots all match SHA-256
+`96a4b8217d0a35f521a3c0334eb15dde1355e0cbd9657d6219db38ceeed39557`.
+Explicit legacy-skin-light reproduces preceding main
+`3f0c0267cb2190363939fd0d378a0ffdc767a4e3e221d66e99a559d6e2febd1b`
+and the preceding orbit and close-QA captures match exactly. The
+straight/orbit images change 107/146 pixels by more than five channel
+levels (mean .001929/.002567 of 255). Actual temporary 1.10 m close
+player QA changes 11,148 pixels above five levels (mean .205240 of
+255): warmer, softer complexion and more coherent transition around
+the cheek and neck, while eyes, brows, lips, hair, armor and ivory
+remain authored separately. Art remains stylized original development
+content and the close camera is QA-only. The 85→70 touch and SDL
+software touch remain byte-identical to the preceding main. Strict
+C++17, UBSan material test, eight JavaScript regressions, isolated
+legacy smoke, actual GLES3/GLES2/unified/orbit/touch and software
+touch pass.
+
+Mesa/llvmpipe offscreen High 960×600, 30 warm-up / 120 measured frames,
+uncapped/no VSync; compare the previous main binary against the new
+default, ABBA followed by BAAB to account for host variation:
+
+| Binary | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Previous 1 | 261.678 | 246.681 |
+| New 1 | 254.720 | 242.496 |
+| New 2 | 285.757 | 271.417 |
+| Previous 2 | 247.280 | 234.843 |
+| New 3 | 255.883 | 244.418 |
+| Previous 3 | 238.225 | 227.007 |
+| Previous 4 | 269.059 | 255.174 |
+| New 4 | 265.255 | 250.989 |
+
+All eight runs have 119 GPU samples, identical digest
+17361882572901724176, 120 static shadow copies/no rebakes, and route
+end x=0.000, z=4.300, yaw=.733, defeated=1. Across both groups the new
+mean is about 4.5% higher for loop cadence and 4.7% higher for GPU
+queries, with the adjacent pairs changing sign. This modest possible
+regression/noisy software result warrants continued performance
+measurement rather than claiming a speedup. Enable on High for the
+visible near-face improvement and unchanged resource/geometry budget;
+preserve the legacy color path for diagnosis. No actual hardware
+120 FPS or AAA fidelity claim.

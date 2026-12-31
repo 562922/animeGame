@@ -2239,6 +2239,75 @@ public:
             <<"; unexpected="<<unexpected<<"; white clipped="<<saturated<<"; incidence changed="<<viewVariation<<"; clean="<<clean<<"\n";
         return valid&&viewVariation>1000&&clean;
     }
+    // Compare the new tagged skin with the original Skin material on
+    // the same shader, so even future material/lighting changes have an
+    // actual numerical isolation check. Legacy Skin also covers ivory.
+    bool humanSkinSmoke(){
+        begin(64,64);cacheValid=false;
+        if(!shadowTarget(512))return false;
+        const auto quad=[](float y,float half,CullPoint n,std::array<float,3> c,Surface m){
+            const float r=mapping(m).roughness,id=float(m);
+            const auto v=[&](float x,float z,float u,float w){
+                return Vertex{x,y,z,n.x,n.y,n.z,c[0],c[1],c[2],1,u,w,id,r};
+            };
+            const auto a=v(-half,-half,0,0),b=v(half,-half,1,0),
+                c0=v(half,half,1,1),d=v(-half,half,0,1);
+            return std::vector<Vertex>{a,b,c0,a,c0,d};
+        };
+        const std::array<float,3> lightSkin{.72f,.54f,.40f};
+        upload(stream,quad(2,1.2f,{0,1,0},lightSkin,Surface::Flat),GL_STREAM_DRAW);
+        beginShadow();bindPosition(stream,3,sizeof(Vertex));gl.DrawArrays(GL_TRIANGLES,0,6);endShadow();
+        if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        gl.UseProgram(actorProgram?actorProgram:program);
+        const auto u=actorOrUnified();
+        struct Camera{CullPoint eye{0,8,0},right{1,0,0},up{0,0,1},forward{0,-1,0};};
+        const Camera cam;
+        gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);gl.ActiveTexture(GL_TEXTURE0);
+        using Image=std::array<unsigned char,64*64*4>;
+        const auto read=[&](Surface m,CullPoint n,std::array<float,3> c,int tier,int shadow){
+            upload(stream,quad(0,7,n,c,m),GL_STREAM_DRAW);
+            setActorView(u,cam,tier,shadow,0,1.0f);
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            gl.DrawArrays(GL_TRIANGLES,0,6);
+            Image img{};gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,img.data());return img;
+        };
+        bool pass=true;unsigned affected=0,controls=0,unexpected=0,clipped=0,shadowed=0;
+        for(const auto tint:{lightSkin,std::array<float,3>{.49f,.34f,.24f},std::array<float,3>{.30f,.18f,.125f}})
+            for(const auto n:{CullPoint{0,1,0},CullPoint{.8f,.6f,0},CullPoint{0,-1,0}})
+                for(int tier:{0,1,2}){
+                    const auto a=read(Surface::Skin,n,tint,tier,0),b=read(Surface::HumanSkin,n,tint,tier,0);
+                    unsigned changed=0;
+                    for(unsigned y=8;y<56;y++)for(unsigned x=8;x<56;x++){
+                        const auto k=(y*64+x)*4;
+                        unsigned delta=0;
+                        for(unsigned c=0;c<3;c++)delta=std::max(delta,unsigned(std::abs(int(a[k+c])-int(b[k+c]))));
+                        changed+=delta>(tier==2?2u:0u);
+                        if(tier==2)clipped+=b[k]==255&&b[k+1]==255&&b[k+2]==255;
+                    }
+                    if(tier==2){pass=pass&&changed>300;affected+=changed;}
+                    else{++controls;unexpected+=changed;pass=pass&&changed==0;}
+                }
+        // A real raised occluder, not a simulated shadow scalar. The
+        // skin-specific lobe must still be substantially shadowed.
+        const auto lit=read(Surface::HumanSkin,{0,1,0},lightSkin,2,0);
+        const auto dark=read(Surface::HumanSkin,{0,1,0},lightSkin,2,2);
+        const auto oldDark=read(Surface::Skin,{0,1,0},lightSkin,2,2);
+        for(unsigned y=8;y<56;y++)for(unsigned x=8;x<56;x++){
+            const auto k=(y*64+x)*4;
+            if(int(lit[k])-int(dark[k])>20){
+                ++shadowed;
+                pass=pass&&int(dark[k])-int(oldDark[k])<28;
+            }
+        }
+        gl.Uniform1i(u.detail,0);gl.Uniform1i(u.shadowQuality,0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);cacheValid=false;
+        const bool clean=check();
+        std::cout<<"Human skin readback: affected="<<affected<<"; lower controls="<<controls
+                 <<"; unexpected="<<unexpected<<"; white clipped="<<clipped<<"; shadowed="<<shadowed<<"; clean="<<clean<<"\n";
+        return pass&&affected>4000&&shadowed>50&&clipped==0&&clean;
+    }
     bool materialSpecializationSmoke(){
         if(!actorProgram)return true; // intentional unified path
         GLuint reference{};
@@ -2270,7 +2339,7 @@ public:
             const TestCamera cam;
             for(const auto surface:{Surface::Flat,Surface::Grass,Surface::Earth,Surface::Masonry,Surface::Bark,
                 Surface::Foliage,Surface::Cloth,Surface::Leather,Surface::Steel,Surface::Skin,Surface::Canopy,
-                Surface::GrassBlade,Surface::Rock,Surface::Fur,Surface::CutStone,Surface::WovenCloth,Surface::ForgedSteel,Surface::TannedLeather}){
+                Surface::GrassBlade,Surface::Rock,Surface::Fur,Surface::CutStone,Surface::WovenCloth,Surface::ForgedSteel,Surface::TannedLeather,Surface::HumanSkin}){
                 const auto m=float(surface),r=mapping(surface).roughness;
                 const bool actor=(surface>=Surface::Cloth&&surface<=Surface::Skin)||surface==Surface::Fur||surface>=Surface::WovenCloth;
                 const Vertex a{-7,0,-7,0,1,0,.62f,.57f,.51f,1,0,0,m,r},b{7,0,-7,0,1,0,.62f,.57f,.51f,1,2,0,m,r},

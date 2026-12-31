@@ -217,6 +217,12 @@ vec3 reliefNormal(vec3 n,float material){
     float visibility=shadowVisibility(n,L,sun);
     float direct=sun*visibility;
     float material=vMaterial.z;
+#ifndef AINCRAD_ENVIRONMENT_ONLY
+    // Human skin is tagged separately from ivory/other legacy Skin.
+    // Use exactly the legacy UV/color/roughness treatment at every tier.
+    bool humanSkin=material>17.5&&material<18.5;
+    if(humanSkin)material=9.0;
+#endif
     float roughness=clamp(vMaterial.w,0.18,1.0),occlusion=1.0;
 #ifndef AINCRAD_ENVIRONMENT_ONLY
     bool woven=material>14.5&&material<15.5;
@@ -520,6 +526,22 @@ vec3 reliefNormal(vec3 n,float material){
     float wide=spec;spec*=spec;spec*=spec;
     spec=mix(spec,wide,roughness)*direct*mix(.23,.025,roughness);
     #ifndef AINCRAD_ENVIRONMENT_ONLY
+    if(humanSkin&&uDetail==2){
+        // Bounded skin-specific diffuse wrap and warm bounce. This is a
+        // single-layer approximation, not a screen-space scattering pass.
+        // Warm terminator redistribution is limited by the existing
+        // geometric sun gate and shadow-map visibility; it cannot light
+        // an unlit backface or bypass an occluder. The independent
+        // low-frequency bounce softens shadowed complexion consistently.
+        float wrap=max(0.0,(dot(n,L)+.22)/1.22);
+        float scatter=max(0.0,wrap-sun)*visibility*smoothstep(.015,.12,sun);
+        lit+=base*(scatter*vec3(.90,.46,.27)+
+                    vec3(.115,.090,.075)*(1.0-hemi*.35));
+        // Restrained dielectric grazing response, not metallic colored
+        // reflection or a waxy white highlight. No additional samples.
+        float edge=1.0-max(dot(n,viewDir),0.0);
+        spec=spec*.66+.025*edge*edge*direct;
+    }
     if(forged){
         // Restrained broad sky reflection on the worn metal; no chrome-like
         // white blobs. Keep the ordinary light/shadow visibility intact.
