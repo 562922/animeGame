@@ -17,6 +17,36 @@ int main(){
         const auto equal=[](Point a,Point b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
         assert(equal(low[i*3],high[i*9])&&equal(low[i*3+1],high[i*9+1])&&equal(low[i*3+2],high[i*9+8]));
     }
+    const auto highLit=litTuft(true),lowLit=litTuft(false);
+    const auto equal=[](Point a,Point b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+    assert(highLit.size()==high.size()&&lowLit.size()==low.size());
+    for(unsigned tier=0;tier<2;tier++){
+        const auto& lit=tier?highLit:lowLit;const auto& positions=tier?high:low;
+        for(unsigned i=0;i<lit.size();i++){
+            assert(equal(lit[i].p,positions[i]));
+            assert(std::isfinite(flora::dot(lit[i].n,lit[i].n))&&std::abs(flora::dot(lit[i].n,lit[i].n)-1)<1e-5f);
+            assert(lit[i].tint>=.91f&&lit[i].tint<=1.09f);
+        }
+    }
+    for(unsigned i=0;i<highBlades;i++){
+        const auto k=i*9;const auto side=flora::unit(high[k+1]-high[k]);
+        for(unsigned j=0;j<9;j++)assert(std::abs(flora::dot(side,highLit[k+j].n))<1e-5f);
+        assert(equal(highLit[k].n,highLit[k+1].n)&&equal(highLit[k+2].n,highLit[k+5].n)&&equal(highLit[k+5].n,highLit[k+7].n));
+        assert(flora::dot(highLit[k].n,highLit[k+8].n)<.999f);
+        if(i<lowBlades){
+            assert(equal(lowLit[i*3].n,highLit[k].n)&&equal(lowLit[i*3+1].n,highLit[k+1].n)&&equal(lowLit[i*3+2].n,highLit[k+8].n));
+            assert(lowLit[i*3].tint==highLit[k].tint&&lowLit[i*3+2].tint==highLit[k+8].tint);
+        }
+    }
+    // Shader uses the same inverse-transpose as a scaled/rotated/sheared
+    // surface, multiplied by width*height to avoid reciprocals.
+    for(const auto& v:highLit)for(float w:{.2f,.48f})for(float h:{.12f,.5f})for(float a:{0.f,.9f,2.1f}){
+        const float c=std::cos(a),s=std::sin(a),dx=.084f*std::sin(a)*v.p.y,dz=.044f*std::cos(a)*v.p.y;
+        const Point r{c*v.n.x+s*v.n.z,v.n.y,-s*v.n.x+c*v.n.z};
+        const Point reference=flora::unit({r.x/w,r.y/h-(r.x*dx+r.z*dz)/(w*h),r.z/w});
+        const Point scaled=flora::unit({r.x*h,r.y*w-r.x*dx-r.z*dz,r.z*h});
+        const Point delta=reference-scaled;assert(flora::dot(delta,delta)<1e-11f);
+    }
     const auto field=makeField(),again=makeField();assert(validField(field)&&validField(again));
     const auto legacy=makeField(false);
     assert(validField(legacy)&&legacy.instances.size()==field.instances.size());
@@ -68,5 +98,5 @@ int main(){
     for(unsigned i=0;i<2;i++){assert(on.visible[i].size()<=off.visible[i].size());assert(off.visible[i].size()<=field.instances.size());}
     assert(on.previous==off.previous&&on.visible[0].size()+on.visible[1].size()>0);
     const auto c=on.visible[0].capacity();const auto revisions=on.revision;select(field,fr,cam.eye,600,true,on);assert(on.visible[0].capacity()==c&&on.revision==revisions);
-    std::cout<<"Dense grass shared silhouette, deterministic patch packing, wind bounds, meadow palette, legacy anchor parity and culling passed ("<<field.instances.size()<<" tufts)\n";
+    std::cout<<"Dense grass shared silhouette, deterministic patch packing, wind bounds, exact blade-frame silhouette and LOD parity, meadow palette, legacy anchor parity and culling passed ("<<field.instances.size()<<" tufts)\n";
 }

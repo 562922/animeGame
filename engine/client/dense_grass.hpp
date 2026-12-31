@@ -31,6 +31,32 @@ inline std::vector<Point> tuft(bool detailed){
     }
     return out;
 }
+// Shared static blade frame, not a per-instance attribute. The original
+// silhouette is preserved bit-for-bit. Lower/high tiers share the same
+// root and tip samples; the detailed midpoint blends segment normals.
+struct BladeVertex{Point p,n;float tint{};};
+static_assert(sizeof(BladeVertex)==28&&offsetof(BladeVertex,n)==12&&offsetof(BladeVertex,tint)==24,
+    "Dense grass static blade layout");
+inline std::vector<BladeVertex> litTuft(bool detailed){
+    const auto high=tuft(true),positions=tuft(detailed);
+    std::vector<BladeVertex> out;out.reserve(positions.size());
+    constexpr std::array<unsigned,9> rings{0,0,1,0,1,1,1,1,2};
+    const unsigned stride=detailed?9:3;
+    for(unsigned i=0;i<(detailed?highBlades:lowBlades);i++){
+        const auto j=i*9;
+        const Point root=(high[j]+high[j+1])*.5f,mid=(high[j+2]+high[j+5])*.5f,tip=high[j+8];
+        const Point side=flora::unit(high[j+1]-high[j]);
+        const Point n0=flora::unit(flora::cross(side,mid-root));
+        const Point n2=flora::unit(flora::cross(side,tip-mid));
+        const std::array<Point,3> normal{n0,flora::unit(n0+n2),n2};
+        const float tint=.91f+.18f*random(i*197u+517u);
+        for(unsigned v=0;v<stride;v++){
+            const unsigned ring=detailed?rings[v]:v==2?2u:0u;
+            out.push_back({positions[i*stride+v],normal[ring],tint});
+        }
+    }
+    return out;
+}
 struct Instance {
     float x{},y{},z{},cs{},sn{},width{},height{};
     std::uint8_t r{},g{},b{},a{255};

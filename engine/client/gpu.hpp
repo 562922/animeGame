@@ -160,7 +160,7 @@ class Gpu {
     struct GrassUniforms{GLint eye,right,up,forward,projection,wind,shadowQuality,shadowTexel,atmosphere,meadow;} grassU{};
     dense_grass::Field grassField;
     dense_grass::Selection grassSelection;
-    bool grassReady{},activeDense{};
+    bool grassReady{},activeDense{},grassLighting{};
     std::size_t grassDraws{},grassInstances{},grassTriangles{},grassBytes{},grassUploads{},grassReuses{};
     GLuint stoneProgram{},stoneTextures[2]{};
     struct StoneUniforms{GLint eye,right,up,forward,projection,tier,shadow,shadowTexel,atmosphere;} stoneU{};
@@ -624,7 +624,14 @@ class Gpu {
             grassField=dense_grass::makeField(naturalMeadow);
             if(!dense_grass::validField(grassField))throw std::runtime_error("Invalid dense grass field");
             grassSelection.initialize(grassField.instances.size());
-            grassProgram=link(shaders::grassVertex(),shaders::grassFragment());
+            try{
+                grassProgram=link(shaders::grassVertex(grassLighting),shaders::grassFragment(grassLighting));
+            }catch(const std::exception& e){
+                if(!grassLighting)throw;
+                std::cerr<<"Optional blade light fallback: "<<e.what()<<"\n";grassLighting=false;
+                for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+                grassProgram=link(shaders::grassVertex(),shaders::grassFragment());
+            }
             gl.UseProgram(grassProgram);
             const auto location=[&](const char* name){return gl.GetUniformLocation(grassProgram,name);};
             grassU={location("uEye"),location("uRight"),location("uUp"),location("uForward"),location("uProjection"),
@@ -632,7 +639,7 @@ class Gpu {
             gl.Uniform1i(location("uShadowMap"),2);
             gl.GenBuffers(2,grassTufts);gl.GenBuffers(2,grassStream);
             for(unsigned i=0;i<2;i++){
-                const auto mesh=dense_grass::tuft(i==1);
+                const auto mesh=dense_grass::litTuft(i==1);
                 grassVertices[i]=GLsizei(mesh.size());
                 gl.BindBuffer(GL_ARRAY_BUFFER,grassTufts[i]);
                 gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh.size()*sizeof(mesh[0])),mesh.data(),GL_STATIC_DRAW);
@@ -646,12 +653,16 @@ class Gpu {
         }
         gl.UseProgram(program);
     }
-    void grassBatch(unsigned tier,const std::vector<dense_grass::Instance>& instances,bool upload=true){
+    void grassBatch(unsigned tier,const std::vector<dense_grass::Instance>& instances,bool upload,bool lighting){
         if(instances.empty())return;
-        using dense_grass::Instance;
-        attributes(15);gl.BindBuffer(GL_ARRAY_BUFFER,grassTufts[tier]);
-        gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(dense_grass::Point),nullptr);
+        using dense_grass::Instance;using dense_grass::BladeVertex;
+        attributes(lighting?31:15);gl.BindBuffer(GL_ARRAY_BUFFER,grassTufts[tier]);
+        gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(BladeVertex),nullptr);
         gl.Divisor(0,0);
+        if(lighting){
+            gl.VertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,sizeof(BladeVertex),reinterpret_cast<void*>(offsetof(BladeVertex,n)));
+            gl.Divisor(4,0);
+        }
         gl.BindBuffer(GL_ARRAY_BUFFER,grassStream[tier]);
         if(upload)gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(instances.size()*sizeof(Instance)),instances.data(),GL_STREAM_DRAW);
         gl.VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(Instance),nullptr);
@@ -680,7 +691,7 @@ class Gpu {
             const auto& list=grassSelection.visible[i];
             if(list.empty())continue;
             const bool upload=!cache||uploadedGrassRevision[i]!=grassSelection.revision[i];
-            grassBatch(i,list,upload);
+            grassBatch(i,list,upload,grassLighting);
             if(upload){uploadedGrassRevision[i]=grassSelection.revision[i];grassBytes+=list.size()*sizeof(dense_grass::Instance);++grassUploads;}else ++grassReuses;
             ++grassDraws;grassInstances+=list.size();grassTriangles+=list.size()*std::size_t(grassVertices[i])/3;
         }
@@ -846,7 +857,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -858,7 +869,7 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;
         if(splitMaterials){
             try{
                 actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow));
@@ -1348,6 +1359,7 @@ public:
     std::size_t scannedRockDraws()const{return rockDraws;}
     std::size_t scannedRockBytes()const{return rockBytes;}
     bool denseGrassAvailable()const{return grassReady;}
+    bool bladeLightingAvailable()const{return grassReady&&grassLighting;}
     bool denseGrassActive()const{return activeDense;}
     const char* denseGrassPath()const{return grassReady?gl.instancePath:"legacy";}
     std::size_t denseGrassDraws()const{return grassDraws;}
@@ -1415,7 +1427,7 @@ public:
             {.60f,0,2,0,1,.65f,.95f,20,220,25,255}
         };
         gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-        grassBatch(1,sample);
+        grassBatch(1,sample,true,grassLighting);
         std::array<unsigned char,64*64*4> image{};gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,image.data());
         unsigned red=0,green=0,wrong=0;
         for(unsigned y=0;y<64;y++)for(unsigned x=0;x<64;x++){
@@ -1424,14 +1436,55 @@ public:
             if(int(image[i+1])>int(image[i])+30){if(x>=32)++green;else ++wrong;}
         }
         std::array<unsigned char,64*64*4> reused{},windy{};
-        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);grassBatch(1,sample,false);
+        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);grassBatch(1,sample,false,grassLighting);
         gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,reused.data());
-        gl.Uniform1f(grassU.wind,3.14159265f);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);grassBatch(1,sample,false);
+        gl.Uniform1f(grassU.wind,3.14159265f);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);grassBatch(1,sample,false,grassLighting);
         gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,windy.data());
         unsigned changed=0;
         for(std::size_t i=0;i<image.size();i+=4)if(image[i]!=windy[i]||image[i+1]!=windy[i+1]||image[i+2]!=windy[i+2])++changed;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
         return red>10&&green>10&&wrong==0&&image==reused&&changed>10&&check();
+    }
+    // Real shader A/B on identical template positions and instance bytes.
+    // Lighting may change only existing covered pixels, not geometry,
+    // wind displacement, tier prefix, or ground placement.
+    bool grassLightSmoke(){
+        if(!grassReady||!grassLighting)return false;
+        begin(96,96);if(!scaledTarget(96,96))return false;
+        const GLuint reference=link(shaders::grassVertex(),shaders::grassFragment());
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        using Image=std::array<unsigned char,96*96*4>;
+        const auto render=[&](GLuint p,bool lit,unsigned tier,float angle,float wind,int meadow){
+            gl.UseProgram(p);const auto loc=[&](const char* n){return gl.GetUniformLocation(p,n);};
+            gl.Uniform3f(loc("uEye"),0,.30f,0);gl.Uniform3f(loc("uRight"),1,0,0);
+            gl.Uniform3f(loc("uUp"),0,1,0);gl.Uniform3f(loc("uForward"),0,0,1);gl.Uniform2f(loc("uProjection"),1.72f,1.72f);
+            gl.Uniform1f(loc("uWind"),wind);gl.Uniform1i(loc("uShadowQuality"),0);
+            gl.Uniform1i(loc("uShadowMap"),2);gl.Uniform1i(loc("uAtmosphere"),0);gl.Uniform1i(loc("uPhotoMeadow"),meadow);
+            const std::vector<dense_grass::Instance> sample{
+                {-.48f,0,1.30f,std::cos(angle),std::sin(angle),.70f,.85f,106,145,62,255},
+                {.48f,0,1.60f,std::cos(angle+.72f),std::sin(angle+.72f),.66f,.92f,106,145,62,255}
+            };
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            grassBatch(tier,sample,true,lit);
+            Image image{};gl.ReadPixels(0,0,96,96,GL_RGBA,GL_UNSIGNED_BYTE,image.data());return image;
+        };
+        unsigned covered=0,changed=0,maskDiff=0;
+        for(unsigned tier=0;tier<2;tier++)for(float angle:{0.f,.73f,1.56f})for(float wind:{0.f,3.14159265f}){
+            const auto old=render(reference,false,tier,angle,wind,1),lit=render(grassProgram,true,tier,angle,wind,1);
+            for(unsigned i=0;i<old.size();i+=4){
+                const bool a=old[i]||old[i+1]||old[i+2],b=lit[i]||lit[i+1]||lit[i+2];
+                covered+=a;maskDiff+=a!=b;
+                changed+=a&&b&&(std::abs(int(old[i+1])-int(lit[i+1]))>3||
+                    std::abs(int(old[i])-int(lit[i]))>3);
+            }
+        }
+        gl.UseProgram(program);gl.DeleteProgram(reference);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
+        gl.Disable(GL_DEPTH_TEST);attributes(15);
+        const bool clean=check();
+        std::cout<<"Grass blade light A/B: covered="<<covered<<"; color changed="<<changed
+            <<"; silhouette differences="<<maskDiff<<"; clean="<<clean<<"\n";
+        return covered>1000&&changed>covered/5&&maskDiff==0&&clean;
     }
     bool scannedRockSmoke(){
         if(!rockReady)return false;

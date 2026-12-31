@@ -467,17 +467,21 @@ varying mediump float vDepth;
 // Compact instanced opaque foliage. Only the shared tuft geometry is
 // per-vertex; the four standard attributes carry local position, origin,
 // rotation/size and normalized per-instance color. No material sampling.
-inline std::string grassVertex(){return std::string(R"GLSL(attribute vec3 aPosition;
+inline std::string grassVertex(bool lighting=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+R"GLSL(attribute vec3 aPosition;
 attribute vec3 aNormal;
 attribute vec4 aColor;
 attribute vec4 aMaterial;
+#ifdef AINCRAD_BLADE_LIGHT
+attribute vec4 aInstance; // authored local normal + stable blade tint
+varying mediump vec3 vBladeSun;
+#endif
 uniform mediump vec3 uEye,uRight,uUp,uForward;
 uniform mediump vec2 uProjection;
 uniform mediump float uWind;
 uniform mediump int uPhotoMeadow;
 varying mediump vec3 vGrass;
 varying mediump float vDepth;
-)GLSL")+lightVarying+lightCoordinates+R"GLSL(void main(){
+)GLSL"+lightVarying+lightCoordinates+R"GLSL(void main(){
     vec2 local=aPosition.xz*aColor.z;
     vec2 rotated=vec2(aColor.x*local.x+aColor.y*local.y,-aColor.y*local.x+aColor.x*local.y);
     float bend=aPosition.y*aPosition.y;
@@ -487,17 +491,38 @@ varying mediump float vDepth;
     vShadow=lightCoordinates(p);
     vGrass=aMaterial.rgb*mix(.60,1.13,clamp(aPosition.y,0.0,1.0));
     if(uPhotoMeadow>0)vGrass*=vec3(.83,.87,.80);
+#ifdef AINCRAD_BLADE_LIGHT
+    // Inverse scale and yaw transform the blade normal. The y derivative
+    // of the same quadratic wind shear tilts the normal with the tip.
+    // All directional/transmitted light is evaluated once per vertex;
+    // no new per-instance data, texture fetch or per-fragment normal.
+    // Multiply the inverse-transpose by the common positive
+    // width*height factor before normalizing: no size reciprocals.
+    vec2 nr=vec2(aColor.x*aInstance.x+aColor.y*aInstance.z,-aColor.y*aInstance.x+aColor.x*aInstance.z);
+    vec2 slope=vec2(.084*sin(wave),.044*cos(wave))*aPosition.y;
+    vec3 N=normalize(vec3(nr.x*aColor.w,aInstance.y*aColor.z-dot(nr,slope),nr.y*aColor.w));
+    const vec3 L=normalize(vec3(-.42,.82,-.27));
+    float incidence=abs(dot(N,L)); // two sided blades, no normal-sign popping
+    float direct=mix(.48,1.00,incidence);
+    float transmit=.20*(1.0-incidence);
+    vBladeSun=direct*vec3(.94,.85,.64)+transmit*vec3(.32,.55,.12);
+    float tip=smoothstep(.48,.95,aPosition.y);
+    vGrass*=aInstance.w*mix(vec3(.98,1.00,.98),vec3(1.06,1.02,.86),tip);
+#endif
     vec3 d=p-uEye;float z=dot(d,uForward);
     const float n=.42,f=180.0;
     gl_Position=vec4(dot(d,uRight)*uProjection.x,dot(d,uUp)*uProjection.y-z*.04,
         (f+n)/(f-n)*z-2.0*f*n/(f-n),z);
     vDepth=z;
 })GLSL";}
-inline std::string grassFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uShadowMap;
+inline std::string grassFragment(bool lighting=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+precision+R"GLSL(uniform sampler2D uShadowMap;
 uniform mediump int uShadowQuality,uAtmosphere;
 uniform mediump vec2 uShadowTexel;
 varying mediump vec3 vGrass;
 varying mediump float vDepth;
+#ifdef AINCRAD_BLADE_LIGHT
+varying mediump vec3 vBladeSun;
+#endif
 )GLSL"+lightVarying+R"GLSL(float tap(vec2 p,float receiver){
     vec2 d=texture2D(uShadowMap,p).rg;
     return step(receiver,d.r+d.g/255.0);
@@ -519,10 +544,16 @@ float visibility(vec3 L){
 void main(){
     vec3 L=normalize(vec3(-.42,.82,-.27));
     vec3 base=vGrass*vGrass;
+#ifdef AINCRAD_BLADE_LIGHT
+    // Interpolated directional leaf response; preserve the existing
+    // shadow lookup and root-to-tip pigment.
+    vec3 srgb=sqrt(max(base*(vec3(.42,.53,.65)+visibility(L)*vBladeSun),vec3(0.0)));
+#else
     float direct=L.y*visibility(L);
     // Leaf roots and tips have original tonal variation; a softly
     // upward diffuse normal avoids metallic specular and extra samplers.
     vec3 srgb=sqrt(max(base*(vec3(.42,.53,.65)+direct*vec3(.94,.85,.64)),vec3(0.0)));
+#endif
     float haze=clamp(max(vDepth,0.0)*.012,0.0,.85);
     vec3 horizon=vec3(.64,.76,.81);
     if(uAtmosphere!=0){haze=1.0-exp(-max(vDepth,0.0)*.015);horizon=vec3(.65,.765,.82);}

@@ -179,6 +179,15 @@ material variant and temporarily reuses the two photo texture units.
 No extra geometry, simultaneous sampler or draw call; lower presets,
 distant forest and missing/invalid asset paths retain procedural bark.
 `--no-photo-bark` restores the earlier material for comparison.
+The original instanced grass blades now use shared authored root,
+bend and tip normals. Their directional diffuse and subtle transmitted
+light are evaluated per vertex with nonuniform instance scale, yaw and
+the existing wind shear. Each blade receives stable pigment variation
+and a slightly warmer tip. Template positions, instance records, patch
+bounds, shadow samples and draw counts are unchanged; only 1,200 bytes
+of extra static template data are needed. `--legacy-grass-light` restores
+the earlier upward-light calculation, also used if the optional shader
+cannot link.
 The GPU path
 is a foundation for richer materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target
