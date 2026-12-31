@@ -2,7 +2,8 @@
 #include "distant_forest.hpp"
 
 namespace aincrad_render::forest_impostor {
-// Baked from the original mid-tier tree meshes, never from external art.
+// Baked from original tree meshes (legacy mid-tier or rich bake-only
+// foliage source), never from external art.
 // Eight horizontal viewing directions per species, 64x64 tiles with gutter.
 // RGB is premultiplied by geometric coverage in both maps, so normal and
 // color filtering do not introduce dark silhouettes or transparent normals.
@@ -41,7 +42,97 @@ inline float sample(const std::vector<std::uint8_t>& rgba,int size,float u,float
     return mix(mix(at(ix,iy),at(ix+1,iy),fx),mix(at(ix,iy+1),at(ix+1,iy+1),fx),fy);
 }
 struct Sample {float depth{-1e20f};std::array<float,3> rgb{},normal{};bool hit{};};
-inline Atlas makeAtlas(const distant_forest::Templates& t){
+// Rich bake-only foliage geometry. Nothing here enters the live forest
+// meshes, instance stream, collision or shadow pass. The small tapered
+// conifer sprays give irregular branch openings and tips rather than
+// treating each whorl as a solid pyramid.
+inline void needleSpray(std::vector<flora::Face>& out,flora::Point root,flora::Point tip,
+                        float width,float thickness,flora::Rgb color,std::uint32_t seed){
+    using namespace flora;
+    const auto axis=unit(tip-root),side=unit(cross(axis,Point{0,1,0})),up=unit(cross(side,axis));
+    const auto center=root+(tip-root)*.43f;
+    const std::array<Point,4> ring{center+side*width,center+up*thickness,center-side*width,center-up*thickness};
+    const auto face=[&](Point a,Point b,Point c,Point outward,float tone,unsigned i){
+        if(dot(cross(c-a,b-a),outward)<0)std::swap(b,c);
+        const auto n=unit(cross(c-a,b-a));
+        const auto uv=[&](Point p){const auto delta=p-root;return std::array<float,2>{dot(delta,axis)*1.7f,dot(delta,side)*3.f};};
+        out.push_back({{a,b,c},tint(color,tone*(.93f+.15f*random(seed+i))),Surface::Canopy,false,true,
+            {n,n,n},{uv(a),uv(b),uv(c)}});
+    };
+    for(unsigned i=0;i<4;i++){
+        const unsigned j=(i+1)%4;
+        const auto outward=(ring[i]+ring[j])*.5f-center;
+        const float tone=outward.y>=0?1.07f:.82f;
+        face(root,ring[i],ring[j],outward,tone,i);
+        face(tip,ring[j],ring[i],outward,tone,i+4);
+    }
+}
+inline std::vector<flora::Face> bakeConifer(std::uint32_t seed){
+    using namespace flora;
+    std::vector<Face> faces;faces.reserve(6500);
+    const float h=.94f+.12f*random(seed+1),w=.87f+.20f*random(seed+2);
+    const Rgb bark{84,64,43},green=tint({48,88,50},.94f+.14f*random(seed+5));
+    smoothTube(faces,{0,0,0},{.07f,5.42f*h,.04f},.21f,.018f,9,bark,seed+11);
+    for(unsigned tier=0;tier<9;tier++){
+        const float y=(1.15f+.45f*tier)*h;
+        const float radius=(1.73f-.177f*tier)*w;
+        const unsigned count=9-tier/3;
+        const float spin=2*pi*random(seed+tier*137u+81);
+        // Dense inner buds keep the trunk covered through the crown,
+        // while the outer branch tips and separations stay irregular.
+        organicLobe(faces,{.011f*tier,y+.15f*h,.008f*tier},{radius*.31f,.32f*h,radius*.31f},
+            tint(green,.84f+.025f*tier),seed+tier*173u+29,8,3);
+        for(unsigned i=0;i<count;i++){
+            const auto k=seed+tier*941u+i*113u+71;
+            const float a=spin+2*pi*float(i)/count+.14f*(random(k)-.5f);
+            const Point dir{std::cos(a),0,std::sin(a)},side{-dir.z,0,dir.x};
+            const float reach=radius*(.88f+.22f*random(k+1));
+            const Point root{.011f*tier,y+.31f*(random(k+2)-.5f),.008f*tier};
+            const Point end=root+dir*reach+Point{0,.20f-.25f*reach+.25f*(random(k+5)-.5f),0};
+            smoothTube(faces,root,end,.032f,.009f,4,bark,k+3);
+            const Rgb c=tint(green,(.87f+.024f*tier)*(.88f+.24f*random(k+4)));
+            needleSpray(faces,root+dir*.05f,end+Point{0,.075f,0},reach*.18f,.18f*reach,c,k+20);
+            for(unsigned j=0;j<4;j++)for(float sign:{-1.f,1.f}){
+                const float f=.20f+.17f*j;
+                const auto branch=root+(end-root)*f+Point{0,.05f,0};
+                const float length=reach*(.42f-.069f*j)*(.84f+.25f*random(k+39+j*17u+(sign>0?1u:0u)));
+                const auto tip=branch+dir*(length*.66f)+side*(sign*length*.74f)+Point{0,.10f+.10f*length+.10f*(random(k+38+j)-.5f),0};
+                needleSpray(faces,branch,tip,length*.30f,length*.24f,tint(c,.91f+.20f*random(k+67+j)),k+87+j*13u);
+            }
+        }
+    }
+    distant_forest::coniferTier(faces,{.07f,4.76f*h,.04f},.30f*w,.80f*h,
+        tint(green,1.13f),seed+9471,2);
+    return faces;
+}
+inline std::vector<distant_forest::Vertex> naturalBakeMesh(const distant_forest::Templates& t,unsigned variant){
+    using namespace flora;
+    const auto faces=variant==0?organicBroadleaf(4137,Detail::High):bakeConifer(7139);
+    float inputRadius=0,inputTop=0,referenceRadius=0,referenceLow=0,referenceTop=0;
+    for(const auto& f:faces)for(const auto p:f.points){
+        inputRadius=std::max(inputRadius,std::hypot(p.x,p.z));inputTop=std::max(inputTop,p.y);
+    }
+    for(const auto& v:t.meshes[variant*3+1]){
+        referenceRadius=std::max(referenceRadius,std::hypot(v.x,v.z));
+        referenceLow=std::min(referenceLow,v.y);referenceTop=std::max(referenceTop,v.y);
+    }
+    // Fit the exact prior mid-tier radial/vertical envelope. Keep the
+    // root at zero; any tiny root protrusion is confined to the old base.
+    const float sx=referenceRadius/inputRadius,sy=referenceTop/inputTop;
+    std::vector<distant_forest::Vertex> out;out.reserve(faces.size()*3);
+    for(const auto& f:faces){
+        const auto fn=unit(cross(f.points[2]-f.points[0],f.points[1]-f.points[0]));
+        const auto m=mapping(f.surface);
+        for(unsigned i=0;i<3;i++){
+            const auto p=f.points[i],n=f.smooth?f.normals[i]:fn;
+            const auto normal=unit({n.x/sx,n.y/sy,n.z/sx});
+            out.push_back({p.x*sx,std::max(referenceLow,p.y*sy),p.z*sx,normal.x,normal.y,normal.z,
+                f.uv[i][0]*m.repeats,f.uv[i][1]*m.repeats,f.color[0],f.color[1],f.color[2],std::uint8_t(f.surface==Surface::Bark?0:255)});
+        }
+    }
+    return out;
+}
+inline Atlas makeAtlas(const distant_forest::Templates& t,bool natural=false){
     Atlas result;
     for(auto& m:result.rgba)m.resize(std::size_t(atlasSize)*atlasSize*4);
     const auto materials=makeMaterialTexture(),canopy=flora::makeCanopyTexture();
@@ -50,7 +141,8 @@ inline Atlas makeAtlas(const distant_forest::Templates& t){
     std::vector<Sample> samples(std::size_t(res)*res);
     for(unsigned type=0;type<2;type++){
         const auto e=extent(t,type);result.extent[type]=e;
-        const auto& mesh=t.meshes[type*3+1];
+        const auto rich=natural?naturalBakeMesh(t,type):std::vector<distant_forest::Vertex>{};
+        const auto& mesh=natural?rich:t.meshes[type*3+1];
         for(unsigned angle=0;angle<views;angle++){
             const float theta=2*flora::pi*angle/views,cs=std::cos(theta),sn=std::sin(theta);
             std::fill(samples.begin(),samples.end(),Sample{});

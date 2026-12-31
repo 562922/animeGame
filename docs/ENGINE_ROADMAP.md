@@ -2628,3 +2628,91 @@ static shadow caster vertices. The roughly 5% lower measured mean is
 not a frame-speedup claim: the palette changes only static color
 values and this software host varies substantially. Keep the new
 High palette enabled because it has no added per-frame workload.
+
+### Natural distant woodland impostor foliage
+
+The far woodland color/normal atlas can now bake from much richer
+original trees rather than the six shared low-poly live forest
+templates. The broadleaf source uses the existing organic, connected
+trunk, root-flare and nested/fringed crown model (1,614 source triangles).
+The new conifer has nine irregular whorls of tapered branch sprays,
+inner buds, bark branches and a small terminal leader (6,098 source
+triangles). Its needles and gaps are actual bake-only geometry, not
+painted transparent pyramids. The original conifer and broadleaf
+mid/near meshes remain unchanged. Both bake sources fit the prior
+mid-tier radial and vertical envelope; quad extents, root anchor,
+placement, direction count, LOD bounds and live geometry stay the same.
+
+The existing supersampled atlas still uses eight directions per species,
+64×64 tiles in two premultiplied 256×256 RGBA textures, identical
+coverage/depth discard, texture units, mip levels, instance layout,
+and two runtime triangles per ultra tree. No extra live geometry,
+texture memory, sampler, shadow, physics or draw is required. The
+natural foliage atlas is the default when instanced impostors are
+available. `--legacy-forest-impostors` restores the previous bake,
+`--natural-forest-impostors` explicitly selects this one, and
+`--no-forest-impostors` remains the six-mesh fallback. Invalid new
+coverage automatically falls back to original views.
+
+The native UBSan forest test verifies new source triangle areas,
+deterministic bytes, finite unit normals, exact old atlas extent,
+both directional premultiplied atlases through all aligned mip
+levels, and unchanged 160 placements/LOD. All 16 tiles have viable
+coverage and transparent gutters; 8,022 alpha texels change from
+the old atlas. Conifer partially covered texels increase from 1,034
+to 1,750, with total coverage similar to the original. The
+actual enlarged source atlas reveals more rounded broadleaf edges,
+an irregular branching crown and a less geometric evergreen
+silhouette. The tiny far trees in the normal development view
+remain stylized and this is not an AAA or complete-world milestone.
+The actual GPU diagnostic renders two ultra trees with 2,283 green
+pixels vs 2,115 for the old atlas, verifies repeated frame equality,
+rotation changes, zero repeated instance upload bytes, four triangles
+and no GL errors; GLES3 and forced GLES2 agree. High straight
+visible changes are subtle: 374 pixels differ by more than five RGB
+channel values, mean .01185/255, while the much larger mid-range
+meshes are unchanged. The native client, UBSan forest, eight Node
+tests and isolated legacy smoke pass.
+
+The actual High new capture has identical bytes on GLES3 and
+forced GLES2 (`6c5b21edb51735ae8946e1795086001e638cab1bc9ac20fb2ef854522882f411`);
+the original-atlas capture is identical to the preceding main
+(`dc02de54c1dc63cce2dc909613d97775b0afe79e0e316ef8b2fde0be7d0315d7`).
+The actual orbit view changes 607 pixels above five levels, mean
+.01821/255. The 85→70 touch and SDL touch frames remain byte-identical
+to preceding main. The no-impostor fallback smoke passes with the
+two ultra trees rendered as 120 triangles and zero impostors
+rather than four triangles and two impostors. The sampled real
+high scene still submits 43 distant trees, 4,192 triangles and
+five draws (11 impostor instances), unchanged from previous main.
+
+An isolated C++17/O2 bake microbenchmark (one warm bake per type,
+five bakes per measured run, validates the atlas and hashes every
+byte) measured original/natural/natural/original: 206.376 / 294.629 /
+270.814 / 222.729 ms mean per bake. Repeated digests agree within
+each source (7948706268629550746 and 17964255316930015260).
+This roughly 68 ms mean one-time CPU overhead is not live frame
+work. Temporary bake meshes are discarded after atlas generation;
+the uploaded two RGBA base levels remain 512 KiB in total
+(about 683 KiB with mipmaps). The separate final strict default
+and explicit legacy builds reproduce their tested high captures
+byte-for-byte. No physical-device startup or FPS estimate is made.
+
+Mesa/llvmpipe offscreen High 960×600, 60 warm-up / 240 measured
+frames uncapped/no VSync, original/natural/natural/original:
+
+| Atlas | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Original 1 | 259.594 | 250.032 |
+| Natural 1 | 256.001 | 246.352 |
+| Natural 2 | 279.389 | 268.359 |
+| Original 2 | 293.089 | 281.351 |
+
+Every run recorded 239 GPU queries, identical route endpoint x=2.318,
+z=2.613, yaw=1.467, defeated=1, render-count digest
+10174699211597706291 and 240 static-shadow copies without rebakes
+or full rerasterizations. The mean loop and GPU query differences
+are about -3.1% on this variable software host, not a speedup claim.
+The richer atlas is enabled because it preserves the same live
+resource/draw workload and improves the ultra source silhouettes
+without a measured consistent frame regression.

@@ -76,27 +76,68 @@ int main(){
         }
         assert(differences>50); // real directional silhouettes, not copied cards
     }
+    const auto natural=forest_impostor::makeAtlas(t,true),naturalAgain=forest_impostor::makeAtlas(t,true);
+    assert(forest_impostor::validAtlas(natural)&&natural.rgba==naturalAgain.rgba);
+    unsigned silhouetteChanges=0,coniferPartial=0,originalConiferPartial=0;
+    for(unsigned v=0;v<2;v++){
+        const auto e=natural.extent[v],old=atlas.extent[v];
+        assert(e.halfWidth==old.halfWidth&&e.bottom==old.bottom&&e.top==old.top);
+        const auto source=forest_impostor::naturalBakeMesh(t,v),source2=forest_impostor::naturalBakeMesh(t,v);
+        assert((source.size()==std::array<std::size_t,2>{1614*3,6098*3}[v]&&source.size()==source2.size()));
+        assert(std::memcmp(source.data(),source2.data(),source.size()*sizeof(distant_forest::Vertex))==0);
+        for(const auto& q:source){
+            const float normal=q.nx*q.nx+q.ny*q.ny+q.nz*q.nz;
+            assert(std::isfinite(q.x)&&std::isfinite(q.y)&&std::isfinite(q.z)&&std::isfinite(normal));
+            assert(std::hypot(q.x,q.z)<e.halfWidth&&q.y>e.bottom&&q.y<e.top&&std::abs(normal-1.f)<.002f);
+            assert(std::isfinite(q.u)&&std::isfinite(q.v)&&(q.kind==0||q.kind==255));
+        }
+        for(std::size_t i=0;i<source.size();i+=3){
+            const auto a=source[i],b=source[i+1],c=source[i+2];
+            const auto n=flora::cross({b.x-a.x,b.y-a.y,b.z-a.z},{c.x-a.x,c.y-a.y,c.z-a.z});
+            assert(flora::dot(n,n)>1e-12f);
+        }
+        for(unsigned view=0;view<8;view++){
+            const unsigned tile=v*8+view;
+            unsigned diff=0,oldCovered=0,newCovered=0,directional=0;
+            for(int y=0;y<64;y++)for(int x=0;x<64;x++){
+                const auto i=(std::size_t(tile/4*64+y)*256+tile%4*64+x)*4;
+                const unsigned nextTile=v*8+(view+1)%8;
+                const auto j=(std::size_t(nextTile/4*64+y)*256+nextTile%4*64+x)*4;
+                const auto before=atlas.rgba[0][i+3],after=natural.rgba[0][i+3];
+                diff+=before!=after;oldCovered+=before>127;newCovered+=after>127;
+                directional+=after!=natural.rgba[0][j+3];
+                if(v==1){originalConiferPartial+=before>0&&before<255;coniferPartial+=after>0&&after<255;}
+            }
+            assert(diff>100&&directional>50&&newCovered*4>oldCovered*3&&newCovered*4<oldCovered*5);
+            silhouetteChanges+=diff;
+        }
+    }
+    assert(coniferPartial*10>originalConiferPartial*14);
+    std::cout<<"Natural atlas "<<silhouetteChanges<<" changed coverage texels; conifer partial samples "
+        <<originalConiferPartial<<" -> "<<coniferPartial<<"; 1614/6098 bake faces, exact extent, deterministic directional source PASS\n";
     auto invalid=atlas;invalid.rgba[1][3]=255;assert(!forest_impostor::validAtlas(invalid));
     // Aligned 64x64 tiles can mip independently through a 1x1 tile.
     // Premultiplication keeps transparent colors zero and both alpha fields
     // equal when weighted across each 2x2 mip footprint.
-    auto mips=atlas.rgba;
-    for(unsigned size=256;size>4;size/=2){
-        std::array<std::vector<std::uint8_t>,2> next;
-        const unsigned half=size/2;
-        for(unsigned n=0;n<2;n++){
-            next[n].resize(std::size_t(half)*half*4);
-            for(unsigned y=0;y<half;y++)for(unsigned x=0;x<half;x++)for(unsigned k=0;k<4;k++){
-                unsigned sum=0;for(unsigned dy=0;dy<2;dy++)for(unsigned dx=0;dx<2;dx++)
-                    sum+=mips[n][(std::size_t(y*2+dy)*size+x*2+dx)*4+k];
-                next[n][(std::size_t(y)*half+x)*4+k]=std::uint8_t((sum+2)/4);
+    for(const auto* source:{&atlas,&natural}){
+        auto mips=source->rgba;
+        for(unsigned size=256;size>4;size/=2){
+            std::array<std::vector<std::uint8_t>,2> next;
+            const unsigned half=size/2;
+            for(unsigned n=0;n<2;n++){
+                next[n].resize(std::size_t(half)*half*4);
+                for(unsigned y=0;y<half;y++)for(unsigned x=0;x<half;x++)for(unsigned k=0;k<4;k++){
+                    unsigned sum=0;for(unsigned dy=0;dy<2;dy++)for(unsigned dx=0;dx<2;dx++)
+                        sum+=mips[n][(std::size_t(y*2+dy)*size+x*2+dx)*4+k];
+                    next[n][(std::size_t(y)*half+x)*4+k]=std::uint8_t((sum+2)/4);
+                }
             }
+            for(std::size_t i=0;i<next[0].size();i+=4){
+                assert(next[0][i+3]==next[1][i+3]);
+                for(unsigned n=0;n<2;n++)for(unsigned k=0;k<3;k++)assert(next[n][i+k]<=next[n][i+3]);
+            }
+            mips=std::move(next);
         }
-        for(std::size_t i=0;i<next[0].size();i+=4){
-            assert(next[0][i+3]==next[1][i+3]);
-            for(unsigned n=0;n<2;n++)for(unsigned k=0;k<3;k++)assert(next[n][i+k]<=next[n][i+3]);
-        }
-        mips=std::move(next);
     }
     std::cout<<"Original forest color/normal impostors: 16 views, deterministic coverage, direction and premultiplied mip PASS\n";
     std::cout<<"Forest templates/placements/cull/LOD PASS: "<<p.size()<<" trees ("<<variants[0]<<"/"<<variants[1]<<"), six shapes, "<<count<<" in fixed frustum\n";

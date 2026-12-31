@@ -494,9 +494,12 @@ class Gpu {
         for(unsigned i=0;i<2;i++)forestImpostorQuads[i]=forestImpostorTextures[i]=0;
         forestImpostorProgram=0;forestImpostorReady=false;
     }
-    void initForestImpostors(const distant_forest::Templates& t){
+    void initForestImpostors(const distant_forest::Templates& t,bool natural){
         try{
-            const auto atlas=forest_impostor::makeAtlas(t);
+            auto atlas=forest_impostor::makeAtlas(t,natural);
+            if(natural&&!forest_impostor::validAtlas(atlas)){
+                std::cerr<<"Natural forest atlas invalid; retaining original views\n";atlas=forest_impostor::makeAtlas(t);natural=false;
+            }
             if(!forest_impostor::validAtlas(atlas))throw std::runtime_error("Invalid forest impostor atlas");
             forestImpostorProgram=link(shaders::forestImpostorVertex(),shaders::forestImpostorFragment());
             gl.UseProgram(forestImpostorProgram);
@@ -519,7 +522,7 @@ class Gpu {
                 if(!forestImpostorTextures[i]||!forestImpostorQuads[i])throw std::runtime_error("Forest impostor allocation failed");
             }
             if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Forest impostor GPU initialization failed");
-            forestImpostorReady=true;std::cout<<"Distant forest ultra impostors: 16 original color/normal views\n";
+            forestImpostorReady=true;std::cout<<"Distant forest ultra impostors: 16 "<<(natural?"natural foliage":"original")<<" color/normal views\n";
         }catch(const std::exception& e){
             std::cerr<<"Optional forest impostor fallback: "<<e.what()<<"\n";releaseForestImpostors();
             for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
@@ -1247,7 +1250,7 @@ public:
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
     }
-    void initForest(bool fullLod=false,bool impostors=true){
+    void initForest(bool fullLod=false,bool impostors=true,bool natural=false){
         fullForestLod=fullLod;
         if(!gl.DrawInstanced||!gl.Divisor)return;
         try{
@@ -1269,7 +1272,7 @@ public:
             }
             if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Forest GPU allocation failed");
             forestReady=true;
-            if(impostors&&!fullLod)initForestImpostors(t);
+            if(impostors&&!fullLod)initForestImpostors(t,natural);
             std::cout<<"Distant woodland "<<forestPlacements.size()<<" placements, six shared meshes\n";
         }catch(const std::exception& e){
             std::cerr<<"Optional distant forest fallback: "<<e.what()<<"\n";releaseForest();
