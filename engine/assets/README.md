@@ -273,3 +273,32 @@ metallic map, or game art is included. The original tree's planar chart
 and smooth surface normal provide the local tangent basis; the texture
 is drawn only with the existing high-detail tree batch, fading to the
 original procedural bark at distance. No live download.
+
+## Original imported adult human head prototype
+
+- Source: [MakeHuman hm08 base mesh at immutable revision a8bc2d54ff0ac92e78ff71431b1023eda42bf482](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data/3dobjs/base.obj). The file's own header identifies its September 2020 CC0 release (Data Collection AB, Joel Palmius and Jonas Hauquier).
+- License: [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) per the source file's header and the pinned [bundled-asset license explanation](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md), section C, and [CC0 text](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.ASSETS.md). No third-party downloaded assets or AGPL program code are used. Source OBJ SHA-256 `8e761e6624b8f54536409135d1636da63b32486a90d4897f84e121d144f6fb4c`, license explanation `edd99571ca62698f78c943fd4fffb159a413c315fa0d4819d3cec5cadaf8b4f1`, license text `f6089cba01cb570a24712b41ab8a586ccd3cc5ef53dc266ca50b95c288956d2c`. Retrieved Dec 31, 2026.
+- Derived local asset: `original_head.human` (70,704 bytes), SHA-256
+  `2d4cd90488f0b754b77fe16e12f5fb884bc086b1aa65df9639d2721677321acb`.
+  The original offline conversion in `engine/asset_tools/build_human_head.py`
+  verifies source SHA, crops only head/neck body geometry, simplifies skin,
+  shapes a short cropped scalp overlay, and constructs tinted eyes fitted
+  to original helper bounds. No full-body source mesh, upstream executable
+  code, helper groups, source texture, or character likeness is shipped.
+  Hair/eye geometry and pigment are authored in the converter. The neck
+  cut is hidden inside the existing original armor collar.
+- Authoring tool for this conversion: Blender 4.3.2, offline only. The game
+  has no Blender, MakeHuman, engine, OBJ-decoder or network dependency.
+  Reproduce with the source above:
+  `blender -b --factory-startup -t 2 --python engine/asset_tools/build_human_head.py -- base.obj engine/assets/original_head.human`.
+- Binary layout: four-byte magic AHM1, little-endian 32-bit FNV-1a
+  checksum of the remaining payload, three ordered parts (skin 913
+  vertices/1,799 triangles; hair 224/359; eyes 370/576). Each part has
+  32-bit part tag, vertex count and index count, 36-byte vertices
+  (eight IEEE float32 position/normal/UV and RGBA8), and uint16 indices.
+  The runtime loader checks file-size/corruption limits, tag order, counts,
+  bounded head-local coordinates, finite unit normals, UV range, alpha,
+  indices, nondegenerate triangles, face winding and exact length.
+  Missing or invalid asset falls back to the existing procedural head.
+  This is generic original development art, not an SAO character or
+  canon design.

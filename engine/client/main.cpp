@@ -14,6 +14,7 @@
 #include "visibility.hpp"
 #include "profile_circle.hpp"
 #include "actor_lod.hpp"
+#include "human_head_asset.hpp"
 #include <cstring>
 #include <map>
 #include <type_traits>
@@ -594,6 +595,29 @@ public:
         }
     }
     struct HeadSculpt{Sculpt face,hair,features;};
+    struct ImportedHead{Sculpt skin,hair,eyes;};
+    static std::optional<ImportedHead> loadImportedHead(const std::string& path){
+        const auto asset=aincrad_render::human_head::load(path);
+        if(!asset)return std::nullopt;
+        ImportedHead head;std::array<Sculpt*,3> parts{&head.skin,&head.hair,&head.eyes};
+        for(unsigned i=0;i<3;i++){
+            const auto& part=asset->parts[i];auto& target=*parts[i];
+            target.v.reserve(part.vertices.size());target.f.reserve(part.indices.size()/3);
+            for(const auto& v:part.vertices)
+                target.v.push_back({{v.p[0],v.p[1],v.p[2]},{v.n[0],v.n[1],v.n[2]},
+                    {v.rgba[0],v.rgba[1],v.rgba[2],v.rgba[3]},v.uv});
+            for(std::size_t j=0;j<part.indices.size();j+=3)
+                target.f.push_back({part.indices[j],part.indices[j+1],part.indices[j+2]});
+        }
+        return head;
+    }
+    void importedHumanHead(const ImportedHead& head,float bob,Surface skinSurface){
+        const Vec3 offset{0,bob,0};
+        sculpt(head.skin,offset,skinSurface);
+        sculpt(head.hair,offset,Surface::Fur);
+        sculpt(head.eyes,offset,Surface::Skin);
+    }
+
     static HeadSculpt makeHead(bool sweptHair=true){
         // Front-facing angle zero. Deliberately asymmetric sagittal
         // profile: chin, mouth, nose bridge, eye sockets and temples.
@@ -832,7 +856,7 @@ public:
     }
 };
 template<class Mesh>
-void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool detailed,bool crafted=true,bool sculpted=true,bool cache=true,bool sweptHair=true,bool humanSkin=true){
+void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool detailed,bool crafted=true,bool sculpted=true,bool cache=true,bool sweptHair=true,bool humanSkin=true,const ModelBuilder::ImportedHead* imported=nullptr){
     const auto& pose=snapshot.player;
     ModelBuilder m(mesh,snapshot.position,pose.heading,1.f,detailed,cache);
     const auto woven=crafted?Surface::WovenCloth:Surface::Cloth;
@@ -882,6 +906,11 @@ void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool de
     // Adult head proportions with a jaw, cheek plane, narrower neck and
     // a close-fitting hair silhouette. Original character design.
     const auto skinSurface=detailed&&crafted&&sculpted&&humanSkin?Surface::HumanSkin:Surface::Skin;
+    if(detailed&&crafted&&sculpted&&imported){
+        // This conforming head includes its own ears and cropped neck;
+        // retain the authored armor/collar and existing body/pose.
+        m.importedHumanHead(*imported,bob,skinSurface);
+    }else{
     m.fittedLimb({0,1.43f+bob,0},{0,1.61f+bob,0},.068f,.070f,skin,skinSurface,.94f);
     if(detailed&&crafted&&sculpted)m.humanHead(bob,skin,sweptHair,skinSurface);
     else {
@@ -896,6 +925,7 @@ void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool de
             m.oval({x*2.14f,1.672f+bob,-.015f},{.016f,.037f,.024f},skin,Surface::Skin);
         }
         m.oval({0,1.617f+bob,.105f},{.030f,.008f,.010f},{128,78,65,255},Surface::Skin);
+    }
     }
     }
     for(int i=0;i<2;i++){
@@ -1027,7 +1057,7 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,b
 template<class Mesh>
 void makeDynamicWorld(const aincrad_render::DrawSnapshot& snapshot,Mesh& world,bool detailed,
                       std::vector<aincrad_render::SpatialRange>& ranges,bool natural=true,bool crafted=true,bool sculpted=true,bool cache=true,
-                      const aincrad_render::ActorDetail& full=aincrad_render::fullActors,bool sweptHair=true,bool humanSkin=true){
+                      const aincrad_render::ActorDetail& full=aincrad_render::fullActors,bool sweptHair=true,bool humanSkin=true,const ModelBuilder::ImportedHead* imported=nullptr){
     world.clear();ranges.clear();
     const auto actor=[&](auto build){
         if constexpr(std::is_same_v<Mesh,aincrad_render::IndexedMesh>){
@@ -1048,7 +1078,7 @@ void makeDynamicWorld(const aincrad_render::DrawSnapshot& snapshot,Mesh& world,b
         const auto& enemy=snapshot.enemies[i];
         if(enemy.visible)actor([&](){boarModel(world,enemy,detailed,natural,cache,full[i]);});
     }
-    actor([&](){playerModel(world,snapshot,detailed,crafted,sculpted,cache,sweptHair,humanSkin);});
+    actor([&](){playerModel(world,snapshot,detailed,crafted,sculpted,cache,sweptHair,humanSkin,imported);});
 }
 // Build the fixed compact light-pass mesh and selected camera mesh in
 // lockstep. Shared actors (especially the expensive player head) are
@@ -1057,7 +1087,7 @@ void makeDynamicWorld(const aincrad_render::DrawSnapshot& snapshot,Mesh& world,b
 void makeAdaptiveGpuWorld(const aincrad_render::DrawSnapshot& snapshot,
                           aincrad_render::IndexedMesh& scene,aincrad_render::IndexedMesh& light,
                           std::vector<aincrad_render::SpatialRange>& sr,std::vector<aincrad_render::SpatialRange>& lr,
-                          const aincrad_render::ActorDetail& full,bool crafted,bool sculpted,bool cache,bool sweptHair=true,bool humanSkin=true){
+                          const aincrad_render::ActorDetail& full,bool crafted,bool sculpted,bool cache,bool sweptHair=true,bool humanSkin=true,const ModelBuilder::ImportedHead* imported=nullptr){
     using namespace aincrad_render;
     scene.clear();light.clear();sr.clear();lr.clear();
     const auto build=[](IndexedMesh& target,std::vector<SpatialRange>& ranges,auto generate){
@@ -1085,11 +1115,12 @@ void makeAdaptiveGpuWorld(const aincrad_render::DrawSnapshot& snapshot,
             build(scene,sr,[&](){boarModel(scene,enemy,true,true,cache,true);});
         else copy(scene,sr,light,lr.back(),base);
     }
-    const auto base=build(scene,sr,[&](){playerModel(scene,snapshot,true,crafted,sculpted,cache,sweptHair,humanSkin);});
+    const auto base=build(scene,sr,[&](){playerModel(scene,snapshot,true,crafted,sculpted,cache,sweptHair,humanSkin,imported);});
     copy(light,lr,scene,sr.back(),base);
 }
-bool validModelMesh(const std::vector<Triangle>& mesh){
-    if(mesh.empty()||mesh.size()>8500)return false;
+constexpr std::size_t importedActorTriangleBudget=11650;
+bool validModelMesh(const std::vector<Triangle>& mesh,std::size_t limit=8500){
+    if(mesh.empty()||mesh.size()>limit)return false;
     unsigned smoothFaces=0;
     for(const auto& t:mesh){
         for(const auto& p:{t.a,t.b,t.c})if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))return false;
@@ -1103,8 +1134,8 @@ bool validModelMesh(const std::vector<Triangle>& mesh){
     }
     return smoothFaces>100;
 }
-bool validModelMesh(const aincrad_render::IndexedMesh& mesh){
-    if(!mesh.valid()||mesh.indices.size()>8500*3||mesh.vertices.size()>=mesh.indices.size())return false;
+bool validModelMesh(const aincrad_render::IndexedMesh& mesh,std::size_t limit=8500){
+    if(!mesh.valid()||mesh.indices.size()>limit*3||mesh.vertices.size()>=mesh.indices.size())return false;
     for(const auto& v:mesh.vertices){
         const float n=v.nx*v.nx+v.ny*v.ny+v.nz*v.nz;
         if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z)||
@@ -1258,6 +1289,46 @@ bool craftedPoseSmoke(){
     std::cout<<"Crafted actor mesh pose grid: "<<samples<<" high/low walking/attack samples; stable indices, finite normals, CPU/GPU triangle parity and exact profile cache PASS\n";
     return true;
 }
+bool importedHeadPoseSmoke(const ModelBuilder::ImportedHead& head){
+    using namespace aincrad_render;
+    IndexedMesh asset,legacy,light,adaptive;
+    std::vector<Triangle> cpu;std::vector<SpatialRange> ar,lr,cr,sr,br;
+    std::vector<Index> topology;
+    std::size_t peak=0;
+    for(bool rich:{false,true})for(unsigned phase=0;phase<8;phase++){
+        const auto pose=actorPoseSample(phase,float(phase)*.05f);
+        makeDynamicWorld(pose,asset,rich,ar,true,true,true,true,fullActors,true,true,&head);
+        makeDynamicWorld(pose,cpu,rich,cr,true,true,true,true,fullActors,true,true,&head);
+        makeDynamicWorld(pose,legacy,rich,lr);
+        if(!validModelMesh(asset,rich?importedActorTriangleBudget:8500)||
+            !validModelMesh(cpu,rich?importedActorTriangleBudget:8500)||asset.indices.size()/3!=cpu.size()||
+            !completeRanges(ar,asset.indices.size())||!completeRanges(cr,cpu.size()))return false;
+        if(!rich&&!sameActorVertices(asset,legacy))return false;
+        if(rich){
+            if(topology.empty())topology=asset.indices;
+            else if(topology!=asset.indices)return false;
+            // Unrelated enemy geometry remains identical, including all
+            // submitted vertices preceding the player.
+            if(ar.size()!=lr.size()||ar.size()!=4)return false;
+            for(unsigned i=0;i<3;i++)
+                if(ar[i].first!=lr[i].first||ar[i].count!=lr[i].count)return false;
+            const auto playerFirst=ar.back().first;
+            for(std::size_t k=0;k<playerFirst;k++){
+                if(asset.indices[k]!=legacy.indices[k])return false;
+                const auto& a=asset.vertices[asset.indices[k]],&b=legacy.vertices[legacy.indices[k]];
+                if(std::memcmp(&a,&b,sizeof(a))!=0)return false;
+            }
+            // Independent fixed-caster mode must share the exact same
+            // imported player, not the preceding procedural head.
+            makeAdaptiveGpuWorld(pose,adaptive,light,sr,br,fullActors,true,true,true,true,true,&head);
+            if(!sameActorVertices(asset,adaptive)||!sameActorRanges(ar,sr)||
+                !validModelMesh(light,importedActorTriangleBudget)||br.size()!=4)return false;
+            peak=std::max(peak,asset.indices.size()/3);
+        }
+    }
+    std::cout<<"Imported CC0 head: eight High/Low poses; CPU/index topology, lower/other actors and alternate caster path PASS; peak triangles="<<peak<<"\n";
+    return peak>8500&&peak<=importedActorTriangleBudget;
+}
 bool adaptiveActorSmoke(){
     using namespace aincrad_render;
     IndexedMesh scene,light,reference,compact;
@@ -1391,9 +1462,9 @@ void appendVegetationCasters(const VegetationWorld& world,std::vector<aincrad_re
         }
     }
 }
-void renderWorld(SDL_Renderer* r,const aincrad_render::DrawSnapshot& snapshot,int w,int h,RenderScratch& scratch,bool detailed,bool culling,bool lod,bool cover,bool natural,bool crafted,bool sculpted,bool cache,bool sweptHair,bool humanSkin){
+void renderWorld(SDL_Renderer* r,const aincrad_render::DrawSnapshot& snapshot,int w,int h,RenderScratch& scratch,bool detailed,bool culling,bool lod,bool cover,bool natural,bool crafted,bool sculpted,bool cache,bool sweptHair,bool humanSkin,const ModelBuilder::ImportedHead* imported){
     const auto meshStart=std::chrono::steady_clock::now();
-    auto& world=scratch.dynamic;makeDynamicWorld(snapshot,world,detailed,scratch.actorRanges,natural,crafted,sculpted,cache,aincrad_render::fullActors,sweptHair,humanSkin);
+    auto& world=scratch.dynamic;makeDynamicWorld(snapshot,world,detailed,scratch.actorRanges,natural,crafted,sculpted,cache,aincrad_render::fullActors,sweptHair,humanSkin,imported);
     Camera cam(snapshot.position,snapshot.yaw,w,h);
     auto& tris=scratch.projected;tris.clear();
     const auto projectMesh=[&](const std::vector<Triangle>& mesh,std::size_t first,std::size_t count){
@@ -1532,6 +1603,8 @@ struct App{
     aincrad_render::Presentation presentation;
     aincrad_render::DrawSnapshot displayed{};
     std::optional<VerticalSlice> game;
+    std::optional<ModelBuilder::ImportedHead> importedHead;
+    const ModelBuilder::ImportedHead* headAsset()const{return importedHead?&*importedHead:nullptr;}
     bool running=true,perm=false,privatePerm=false,touchVisible=false,shadows=true,culling=true,relief=true,lod=true,atmosphere=true,skyLast=true,cover=true,multi=true,photoGround=true,photoMeadow=true,denseGrass=true,grassCache=true,leafCards=true,naturalBoars=true,craftedPlayer=true,sculptedHead=true,profileCache=true,sweptHair=true,humanSkin=true;
     bool mouseAttack=false,mouseOrbit=false;
     float mouseTurn{};
@@ -1665,11 +1738,11 @@ struct App{
                 targetW=sw;targetH=sh;
             }
             if(sceneTarget&&SDL_SetRenderTarget(r,sceneTarget)==0){
-                renderWorld(r,snapshot,sw,sh,renderScratch,detailed(),culling,lod,cover,naturalBoars,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin);
+                renderWorld(r,snapshot,sw,sh,renderScratch,detailed(),culling,lod,cover,naturalBoars,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin,headAsset());
                 SDL_SetRenderTarget(r,nullptr);SDL_RenderCopy(r,sceneTarget,nullptr,nullptr);sceneScaled=true;return;
             }
         }
-        renderWorld(r,snapshot,w,h,renderScratch,detailed(),culling,lod,cover,naturalBoars,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin);
+        renderWorld(r,snapshot,w,h,renderScratch,detailed(),culling,lod,cover,naturalBoars,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin,headAsset());
     }
     void drawTouch(Ui& ui,int w,int h){
         const Color fill{10,32,50,102},line{97,212,225,210};
@@ -1739,13 +1812,13 @@ struct App{
                         mixed|=displayed.enemies[i].visible&&renderScratch.actorLod.full[i];
                     if(mixed){
                         makeAdaptiveGpuWorld(displayed,renderScratch.gpuDynamic,renderScratch.gpuActorCasters,
-                            renderScratch.actorRanges,renderScratch.actorCasterRanges,renderScratch.actorLod.full,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin);
+                            renderScratch.actorRanges,renderScratch.actorCasterRanges,renderScratch.actorLod.full,craftedPlayer,sculptedHead,profileCache,sweptHair,humanSkin,headAsset());
                         casters=&renderScratch.gpuActorCasters;
                     }
                 }
                 if(!casters){
                     renderScratch.gpuActorCasters.clear();renderScratch.actorCasterRanges.clear();
-                    makeDynamicWorld(displayed,renderScratch.gpuDynamic,rich,renderScratch.actorRanges,naturalBoars,craftedPlayer,sculptedHead,profileCache,renderScratch.actorLod.full,sweptHair,humanSkin);
+                    makeDynamicWorld(displayed,renderScratch.gpuDynamic,rich,renderScratch.actorRanges,naturalBoars,craftedPlayer,sculptedHead,profileCache,renderScratch.actorLod.full,sweptHair,humanSkin,headAsset());
                 }
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
                 gpu->world(cam,renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround,photoMeadow,denseGrass,displayed.windPhase,grassCache,leafCards,benchmarkFixedLod,clearAerial,casters);
@@ -2047,9 +2120,9 @@ void pushFinger(Uint32 type,SDL_FingerID id,float x,float y){SDL_Event e{};e.typ
 void pushKey(SDL_Scancode key,bool down){SDL_Event e{};e.type=down?SDL_KEYDOWN:SDL_KEYUP;e.key.keysym.scancode=key;e.key.state=down?SDL_PRESSED:SDL_RELEASED;SDL_PushEvent(&e);}
 }
 int main(int argc,char** argv){
-    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,noPhotoBark=false,legacyGrassLight=false,uncachedProfiles=false,unifiedMaterialShader=false,discardSceneDepth=false,legacyBranches=false,legacyAerial=false,actorLod=false,legacyCasterStream=false,legacyClouds=false,refinedFlowers=false,flowerLod=false,legacyTufts=false,refinedTrim=false,weatherStone=true,erodedHills=true,naturalForest=true,wideForest=true,layeredConifer=false,compactConifer=true,microfacetMetal=true,forgeDetail=true,sweptHair=true,humanSkin=true,terrainShader=true,partialShadow=true;std::string shot;unsigned startupScale=0;
+    bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,noPhotoBark=false,legacyGrassLight=false,uncachedProfiles=false,unifiedMaterialShader=false,discardSceneDepth=false,legacyBranches=false,legacyAerial=false,actorLod=false,legacyCasterStream=false,legacyClouds=false,refinedFlowers=false,flowerLod=false,legacyTufts=false,refinedTrim=false,weatherStone=true,erodedHills=true,naturalForest=true,wideForest=true,layeredConifer=false,compactConifer=true,microfacetMetal=true,forgeDetail=true,sweptHair=true,humanSkin=true,terrainShader=true,partialShadow=true,importedHeadRequested=true;std::string shot;unsigned startupScale=0;
     aincrad_render::BenchSettings bench;bool benchOption=false;unsigned meshFrames=0;
-    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--partial-static-shadow")partialShadow=true;else if(a=="--full-static-shadow-copy")partialShadow=false;else if(a=="--discard-scene-depth")discardSceneDepth=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--legacy-aerial")legacyAerial=true;else if(a=="--actor-lod")actorLod=true;else if(a=="--legacy-caster-stream")legacyCasterStream=true;else if(a=="--legacy-clouds")legacyClouds=true;else if(a=="--refined-flowers"){refinedFlowers=true;flowerLod=false;}else if(a=="--adaptive-flowers"){refinedFlowers=false;flowerLod=true;}else if(a=="--legacy-flowers"){refinedFlowers=false;flowerLod=false;}else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--dressed-trim")refinedTrim=true;else if(a=="--legacy-trim")refinedTrim=false;else if(a=="--weathered-stone")weatherStone=true;else if(a=="--legacy-stone-weather")weatherStone=false;else if(a=="--microfacet-metal")microfacetMetal=true;else if(a=="--legacy-metal-light")microfacetMetal=false;else if(a=="--forge-micro-detail")forgeDetail=true;else if(a=="--legacy-forge-detail")forgeDetail=false;else if(a=="--eroded-hills")erodedHills=true;else if(a=="--legacy-hill-palette")erodedHills=false;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--swept-hair")sweptHair=true;else if(a=="--legacy-hair-shape")sweptHair=false;else if(a=="--human-skin-light")humanSkin=true;else if(a=="--legacy-skin-light")humanSkin=false;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--legacy-branches")legacyBranches=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--legacy-tufts")legacyTufts=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--terrain-shader")terrainShader=true;else if(a=="--legacy-terrain-shader")terrainShader=false;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--natural-forest-impostors")naturalForest=true;else if(a=="--legacy-forest-impostors")naturalForest=false;else if(a=="--wide-forest-impostors")wideForest=true;else if(a=="--legacy-forest-band")wideForest=false;else if(a=="--layered-conifers"){layeredConifer=true;compactConifer=false;}else if(a=="--compact-conifers"){layeredConifer=false;compactConifer=true;}else if(a=="--legacy-conifers"){layeredConifer=false;compactConifer=false;}else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){
+    for(int i=1;i<argc;i++){std::string a=argv[i];if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--partial-static-shadow")partialShadow=true;else if(a=="--full-static-shadow-copy")partialShadow=false;else if(a=="--discard-scene-depth")discardSceneDepth=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--legacy-aerial")legacyAerial=true;else if(a=="--actor-lod")actorLod=true;else if(a=="--legacy-caster-stream")legacyCasterStream=true;else if(a=="--legacy-clouds")legacyClouds=true;else if(a=="--refined-flowers"){refinedFlowers=true;flowerLod=false;}else if(a=="--adaptive-flowers"){refinedFlowers=false;flowerLod=true;}else if(a=="--legacy-flowers"){refinedFlowers=false;flowerLod=false;}else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--dressed-trim")refinedTrim=true;else if(a=="--legacy-trim")refinedTrim=false;else if(a=="--weathered-stone")weatherStone=true;else if(a=="--legacy-stone-weather")weatherStone=false;else if(a=="--microfacet-metal")microfacetMetal=true;else if(a=="--legacy-metal-light")microfacetMetal=false;else if(a=="--forge-micro-detail")forgeDetail=true;else if(a=="--legacy-forge-detail")forgeDetail=false;else if(a=="--eroded-hills")erodedHills=true;else if(a=="--legacy-hill-palette")erodedHills=false;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--imported-head")importedHeadRequested=true;else if(a=="--procedural-head")importedHeadRequested=false;else if(a=="--swept-hair")sweptHair=true;else if(a=="--legacy-hair-shape"){sweptHair=false;importedHeadRequested=false;}else if(a=="--human-skin-light")humanSkin=true;else if(a=="--legacy-skin-light")humanSkin=false;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--legacy-branches")legacyBranches=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--legacy-tufts")legacyTufts=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--terrain-shader")terrainShader=true;else if(a=="--legacy-terrain-shader")terrainShader=false;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--natural-forest-impostors")naturalForest=true;else if(a=="--legacy-forest-impostors")naturalForest=false;else if(a=="--wide-forest-impostors")wideForest=true;else if(a=="--legacy-forest-band")wideForest=false;else if(a=="--layered-conifers"){layeredConifer=true;compactConifer=false;}else if(a=="--compact-conifers"){layeredConifer=false;compactConifer=true;}else if(a=="--legacy-conifers"){layeredConifer=false;compactConifer=false;}else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],96,20000);
         if(!v){std::cerr<<"--mesh-benchmark expects 96..20000 poses\n";return 2;}meshFrames=*v;
     }else if(a=="--benchmark"&&i+1<argc){
@@ -2109,6 +2182,13 @@ int main(int argc,char** argv){
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
     App app(!legacyTrees,!noScenery,!legacyLandscape,!legacyGate,!legacyMeadow,!legacyRoots,!legacyBranches,refinedFlowers,flowerLod,refinedTrim,erodedHills);app.fullTreeShadows=fullTreeShadows;app.fullRockShadows=fullRockShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.clearAerial=!legacyAerial;app.actorLodEnabled=actorLod;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;app.naturalBoars=!legacyBoars;app.craftedPlayer=!legacyPlayer;app.sculptedHead=!legacyHead;app.profileCache=!uncachedProfiles;app.sweptHair=sweptHair;app.humanSkin=humanSkin;if(startupScale)app.quality(startupScale);
+    if(importedHeadRequested&&!legacyPlayer&&!legacyHead){
+        if(char* base=SDL_GetBasePath()){
+            const std::string path=std::string(base)+"assets/original_head.human";SDL_free(base);
+            app.importedHead=ModelBuilder::loadImportedHead(path);
+        }
+        std::cout<<"Imported CC0 head: "<<(app.importedHead?"loaded validated local asset":"unavailable; procedural fallback")<<"\n";
+    }
     SDL_Window* w=nullptr;
     SDL_GLContext context=nullptr;
     std::unique_ptr<aincrad_render::Gpu> gpu;
@@ -2326,7 +2406,7 @@ int main(int argc,char** argv){
     };
     if(bench.frames){const int result=runBenchmark(app,w,r,gpu.get(),bench,swapSetResult);cleanup();return result;}
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
-    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(craftedPoseSmoke()&&adaptiveActorSmoke());
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(craftedPoseSmoke()&&adaptiveActorSmoke()&&(!app.importedHead||importedHeadPoseSmoke(*app.importedHead)));
     bool motionTrace=true;unsigned smoothSamples=0,turnSamples=0;float previousPresentedZ=0,previousPresentedYaw=0;
     while(app.running){
         const int scripted=motionSmoke?frame/2:frame;
@@ -2375,7 +2455,8 @@ int main(int argc,char** argv){
             previousPresentedZ=app.displayed.position.z;previousPresentedYaw=app.displayed.yaw;
         }
         if(gpu)gpu->flush();
-        if(smoke&&issue&&app.game&&(scripted==63||scripted==65)){std::cout<<"Actor sample triangles="<<(gpu?app.renderScratch.gpuDynamic.indices.size()/3:app.renderScratch.dynamic.size())<<"\n";modelTest=modelTest&&(gpu?validModelMesh(app.renderScratch.gpuDynamic):validModelMesh(app.renderScratch.dynamic))
+        if(smoke&&issue&&app.game&&(scripted==63||scripted==65)){std::cout<<"Actor sample triangles="<<(gpu?app.renderScratch.gpuDynamic.indices.size()/3:app.renderScratch.dynamic.size())<<"\n";modelTest=modelTest&&(gpu?validModelMesh(app.renderScratch.gpuDynamic,app.importedHead&&app.detailed()?importedActorTriangleBudget:8500):
+                    validModelMesh(app.renderScratch.dynamic,app.importedHead&&app.detailed()?importedActorTriangleBudget:8500))
             &&aincrad_render::completeRanges(app.renderScratch.actorRanges,gpu?app.renderScratch.gpuDynamic.indices.size():app.renderScratch.dynamic.size());}
         if(smoke&&issue&&gpu&&app.game&&(scripted==63||scripted==65)){
             const int expected=app.shadows&&app.settings.renderScale>70?(app.settings.renderScale==100?2:1):0;

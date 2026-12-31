@@ -360,3 +360,19 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME cardinal-actor-lod COMMAND cardinal-actor-lod-tests)
 endif()
+
+if(TARGET project-aincrad)
+  set_property(TARGET project-aincrad APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head.human")
+  add_custom_command(TARGET project-aincrad POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:project-aincrad>/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head.human"
+      "$<TARGET_FILE_DIR:project-aincrad>/assets/original_head.human"
+    VERBATIM)
+endif()
+if(BUILD_TESTING)
+  add_executable(cardinal-human-head-asset-tests tests/human_head_asset_test.cpp)
+  target_compile_features(cardinal-human-head-asset-tests PRIVATE cxx_std_17)
+  add_test(NAME cardinal-human-head-asset COMMAND cardinal-human-head-asset-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/original_head.human")
+endif()

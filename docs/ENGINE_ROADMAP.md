@@ -3529,3 +3529,106 @@ and lower texel counts with identical route/submission digest, in
 addition to CLI, fallback, pass timing, scaling and LOD tests. Default
 partial restoration is enabled for the retained static shadow cache
 on compatible GLES3 devices; original full-copy switch remains.
+
+### Local validated CC0 human-head asset pipeline
+
+The stylized procedural head remains a reliable fallback, but is not
+a realistic face mesh. The native client now has an optional
+`--imported-head` path for the original armor-clad player on High.
+It uses a locally decoded compact indexed head asset derived from the
+verified CC0 MakeHuman hm08 base mesh at immutable revision
+`a8bc2d54ff0ac92e78ff71431b1023eda42bf482`; source hashes and
+the source's explicit bundled-asset license are in
+`engine/assets/README.md`. No upstream program logic, full-body
+mesh, helper assets, SAO likeness or other expressive asset is
+included. Blender is used for offline mesh simplification only;
+the runtime remains independent native C++/SDL/GLES.
+
+The original converter crops the source head/neck, gently opens
+the neutral eyelids around the verified eye helper centers, tapers
+the neck rim below the armor collar, fits the original cropped
+scalp shell, and generates original colored eye geometry and
+skin/hair pigment. Offline decimation gives 1,507 vertices and
+2,734 triangles across three parts (skin 913/1,799, scalp 224/359,
+eyes 370/576). The single 70,704-byte local asset has a checksum,
+hard size/part/index budgets and validated finite bounded coordinates,
+unit normals, UVs, opaque colors, triangle area/winding and exact
+file length. No runtime OBJ parser, external download, engine or
+extra texture sampling is needed. The reader and CMake local-asset
+copy have corruption/path tests; missing/invalid asset or
+`--procedural-head` uses the preceding original head. Lower presets,
+legacy simplified player/head and existing body/armor remain
+unchanged.
+
+The current native pose model reuses the imported head/ear/neck
+geometry and existing head bob/yaw; this asset has no facial animation
+or independent skeletal skinning yet. CPU and indexed render paths
+use the same compact decoded data, and the alternate fixed caster
+stream shares the imported player geometry. The actual eight
+High/Low pose grid checks unchanged unrelated actors and lower
+geometry, stable indexed topology, CPU/indexed triangle parity,
+and fixed-caster path. The imported High full actor scene is 10,221
+triangles (legacy 8,483, +1,738), within an explicit bounded 11,650
+triangle test limit only when the imported asset is active; the
+legacy 8,500 bound remains unchanged. The asset loader checks malformed
+magic, checksum, length, count/tag, float bounds, NaN normal, alpha,
+index and degenerate triangle. Strict native/UBSan loader tests and
+eight JavaScript/isolated legacy smoke pass.
+
+Actual temporary 1.10 m camera QA shows a substantially more
+anatomically shaped nose, lips, eyelids, jaw, ears and neck than
+the preceding stylized ring/painted-feature mesh. The taper places
+the neck cut inside the existing collar. Eye/hair detail, skin
+texture, expression, clothing, anatomy and animation still need
+substantial work; this is a CC0-derived original character pipeline
+test, not AAA-quality art. The QA camera is not committed.
+
+Controlled High Mesa/llvmpipe 960×600, 30 warm-up / 120 measured
+frames, uncapped/no VSync, standard full-frame elapsed query,
+procedural/imported/imported/procedural:
+
+| Head path | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Procedural 1 | 277.492 | 267.234 |
+| Imported 1 | 301.945 | 291.128 |
+| Imported 2 | 298.163 | 287.402 |
+| Procedural 2 | 314.801 | 300.948 |
+
+All four runs yield 119 GPU samples, same route endpoint x=0,
+z=4.300, yaw=.733, defeated=1. Submitted count digest intentionally
+changes from 17361882572901724176 to 5192095771925946968; camera/light
+actor index sum from 2,881,560 to 3,507,240 (same path and simulation
+but more head geometry). Average loop/GPU query time increases
+roughly 1.3%/1.8%, adjacent pairs reverse sign on the variable
+software host. The actual close comparison with preceding main
+changes 12,432 pixels above five channel levels (mean .653188 of
+255). Given the substantial anatomy improvement, bounded asset and
+no consistent observed regression, enable the imported head by
+default on High when the validated asset is present, preserve the
+procedural reference and lower tiers. No physical FPS claim.
+
+The offline converter was rerun from the pinned source in the same
+Blender version and produced byte-identical output (70,704 bytes).
+For eventual Apple bundle packaging, verify **all then-required art
+payloads** in the actual installed bundle at the loader-relative
+`SDL_GetBasePath()/assets/` path, with matching hashes and decoded
+active High renderer/asset status, before timing physical devices.
+A missing-art negative control must demonstrate the fallback can
+boot but fails visual-integrity acceptance. SDL base path may be the
+resource directory inside a macOS/iOS bundle, not the executable
+directory. Pair that check with drawable size/rotation/resume and
+multi-touch verification; no native iOS package or device trace
+is claimed here.
+
+Final High default and forced GLES2 actual captures match
+`368bae6ae8ee9c3f2cd266d5fafce03dd86c9daa7d08544f350d7b2ec844ffb9`;
+orbit capture
+`ab383f03df66503ea5f7bc7ed835fe1eeb0b243350721f528b7f5f8c82c9820c`
+passes. The explicit procedural flag and an actual copied install with
+only the head asset omitted both reproduce the preceding main
+`96a4b8217d0a35f521a3c0334eb15dde1355e0cbd9657d6219db38ceeed39557`.
+GPU touch 85→70 and SDL software touch match preceding main exactly.
+The asset loaded/fallback markers, actual imported pose grid and
+input/scene/shadow tests pass. CMake stages the new file beside the
+other assets; CMake itself was unavailable in this build environment,
+so the strict direct native build and local asset staging were tested.
