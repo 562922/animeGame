@@ -180,6 +180,29 @@ class Gpu {
     std::array<GLsizei,maxBatch> batchCount{};
     std::array<const void*,maxBatch> batchOffsets{};
     GLint eye{},right{},up{},forward{},projection{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{},atmosphereEnabled{},photoMode{},meadowMode{};
+    GLuint actorProgram{};
+    struct ActorUniforms{GLint eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphere;} actorU{};
+    ActorUniforms actorOrUnified()const{
+        return actorProgram?actorU:ActorUniforms{eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphereEnabled};
+    }
+    ActorUniforms actorLocations(GLuint p){
+        const auto loc=[&](const char* name){return gl.GetUniformLocation(p,name);};
+        gl.UseProgram(p);gl.Uniform1i(loc("uMaterials"),1);gl.Uniform1i(loc("uShadowMap"),2);
+        return {loc("uEye"),loc("uRight"),loc("uUp"),loc("uForward"),loc("uProjection"),
+            loc("uDetail"),loc("uShadowQuality"),loc("uShadowTexel"),loc("uAtmosphere")};
+    }
+    template<class Camera>
+    void setActorView(const ActorUniforms& u,const Camera& cam,int tier,int shadow,bool atmosphere,float aspect){
+        gl.Uniform3f(u.eye,cam.eye.x,cam.eye.y,cam.eye.z);
+        gl.Uniform3f(u.right,cam.right.x,cam.right.y,cam.right.z);
+        gl.Uniform3f(u.up,cam.up.x,cam.up.y,cam.up.z);
+        gl.Uniform3f(u.forward,cam.forward.x,cam.forward.y,cam.forward.z);
+        gl.Uniform2f(u.projection,aspect,1.72f);
+        gl.Uniform1i(u.detail,tier);gl.Uniform1i(u.shadowQuality,shadow);
+        gl.Uniform2f(u.shadowTexel,1.f/std::max(1,shadowSize),1.f/std::max(1,shadowSize));
+        gl.Uniform1i(u.atmosphere,atmosphere?1:0);
+    }
+
     GLint skyRight{},skyUp{},skyForward{},skyProjection{},skyQuality{};
     unsigned activeAttributes{};
     int screenW{},screenH{},targetW{},targetH{};
@@ -803,14 +826,14 @@ public:
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
         if(gl.DeleteRenderbuffers){gl.DeleteRenderbuffers(1,&depth);gl.DeleteRenderbuffers(1,&shadowDepth);}
-        if(gl.DeleteProgram)for(GLuint p:{program,shadowProgram,skyProgram,blitProgram,uiProgram})if(p)gl.DeleteProgram(p);
-        program=shadowProgram=skyProgram=blitProgram=uiProgram=stream=indexStream=ui=quad=treeMesh=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
+        if(gl.DeleteProgram)for(GLuint p:{program,actorProgram,shadowProgram,skyProgram,blitProgram,uiProgram})if(p)gl.DeleteProgram(p);
+        program=actorProgram=shadowProgram=skyProgram=blitProgram=uiProgram=stream=indexStream=ui=quad=treeMesh=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
         shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=reliefTextures[0]=reliefTextures[1]=canopyTexture=cloudTexture=0;shadowSize=0;cacheValid=false;photoTextures[0]=photoTextures[1]=0;photoReady=false;activePhoto=0;meadowTextures[0]=meadowTextures[1]=0;meadowReady=false;activeMeadow=0;
     }
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -822,7 +845,22 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling));
+        fullMeadowSampling=fullMeadow;
+        if(splitMaterials){
+            try{
+                actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors));
+                actorU=actorLocations(actorProgram);
+                program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Environment));
+            }catch(const std::exception& e){
+                std::cerr<<"Optional material specialization fallback: "<<e.what()<<"\n";
+                gl.UseProgram(0);
+                if(actorProgram)gl.DeleteProgram(actorProgram);
+                if(program)gl.DeleteProgram(program);
+                actorProgram=program=0;
+                for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+            }
+        }
+        if(!program)program=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling));
         shadowProgram=link(shaders::shadowVertex(),shaders::shadowFragment());
         skyProgram=link(shaders::skyVertex,shaders::skyFragment());
         blitProgram=link(shaders::fullscreenVertex,shaders::blitFragment());
@@ -1195,6 +1233,10 @@ public:
             bind(treeMesh);staticApiDraws+=drawSpans(visible,false,multi);
         }
         if(detailed&&forestReady)drawForest(cam,frustum,sceneHeight,culling,lod,detailed,atmosphere);
+        if(actorProgram){
+            gl.UseProgram(actorProgram);
+            setActorView(actorU,cam,textured?(detailed&&relief?2:1):0,activeShadow,atmosphere,1.72f*screenH/screenW);
+        }
         bind(stream);
         submittedActors=0;drawsActors=0;actorApiDraws=0;
         if(!indices.empty()&&!actorRanges.empty()&&completeRanges(actorRanges,indices.size())){
@@ -1204,6 +1246,7 @@ public:
             for(const auto& span:visible)submittedActors+=span.count;
             drawsActors=visible.size();actorApiDraws=drawSpans(visible,true,multi);
         }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=actorApiDraws=1;}
+        if(actorProgram)gl.UseProgram(program);
         if(activeDense)drawDense(cam,frustum,scaleApplied?h:screenH,culling,windPhase,atmosphere,grassCache);
         if(leafCards&&leafReady&&detailed)drawLeaves(cam,frustum,culling,multi,atmosphere);
         if(activeFern)drawFerns(cam,frustum,sceneHeight,culling,lod,atmosphere);
@@ -1216,6 +1259,7 @@ public:
             gl.BindTexture(GL_TEXTURE_2D,color);fullscreen(blitProgram);gl.BindTexture(GL_TEXTURE_2D,0);
         }
     }
+    bool splitMaterialShaders()const{return actorProgram!=0;}
     bool multiDrawArraysAvailable()const{return gl.MultiDrawArrays!=nullptr;}
     bool multiDrawElementsAvailable()const{return gl.MultiDrawElements!=nullptr;}
     std::size_t staticSubmissions()const{return staticApiDraws;}
@@ -1672,10 +1716,11 @@ public:
     bool furSmoke(){
         begin(64,64);if(!scaledTarget(64,64))return false;
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
-        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(program);
-        gl.Uniform1i(shadowQuality,0);
-        gl.Uniform3f(eye,0,2,0);gl.Uniform3f(right,1,0,0);gl.Uniform3f(up,0,0,1);
-        gl.Uniform3f(forward,0,-1,0);gl.Uniform2f(projection,1,1);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(actorProgram?actorProgram:program);
+        const auto u=actorOrUnified();
+        gl.Uniform1i(u.shadowQuality,0);gl.Uniform1i(u.atmosphere,0);
+        gl.Uniform3f(u.eye,0,2,0);gl.Uniform3f(u.right,1,0,0);gl.Uniform3f(u.up,0,0,1);
+        gl.Uniform3f(u.forward,0,-1,0);gl.Uniform2f(u.projection,1,1);
         gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);gl.ActiveTexture(GL_TEXTURE0);
         const float m=float(Surface::Fur);
         const Vertex a{-2,0,-2,0,1,0,.55f,.54f,.48f,1,0,0,m,.93f},b{2,0,-2,0,1,0,.55f,.54f,.48f,1,2,0,m,.93f},
@@ -1683,7 +1728,7 @@ public:
         upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
         std::array<unsigned char,64*64*4> images[3]{};
         for(int tier=0;tier<3;tier++){
-            gl.Uniform1i(detail,tier);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            gl.Uniform1i(u.detail,tier);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
             gl.DrawArrays(GL_TRIANGLES,0,6);gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,images[tier].data());
         }
         unsigned textureChanged=0,reliefChanged=0;int lo=255,hi=0;
@@ -1692,17 +1737,18 @@ public:
             if(std::abs(int(images[1][i])-int(images[2][i]))>3)++reliefChanged;
             lo=std::min(lo,int(images[1][i]));hi=std::max(hi,int(images[1][i]));
         }
-        gl.Uniform1i(detail,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        gl.Uniform1i(u.detail,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
         std::cout<<"Fur readback changed="<<textureChanged<<" tier difference="<<reliefChanged<<" range="<<hi-lo<<"\n";
         return textureChanged>500&&images[1]==images[2]&&hi-lo>8&&check();
     }
     bool playerMaterialSmoke(){
         begin(64,64);if(!scaledTarget(64,64))return false;
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
-        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(program);
-        gl.Uniform1i(shadowQuality,0);
-        gl.Uniform3f(eye,0,2,0);gl.Uniform3f(right,1,0,0);gl.Uniform3f(up,0,0,1);
-        gl.Uniform3f(forward,0,-1,0);gl.Uniform2f(projection,1,1);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(actorProgram?actorProgram:program);
+        const auto u=actorOrUnified();
+        gl.Uniform1i(u.shadowQuality,0);gl.Uniform1i(u.atmosphere,0);
+        gl.Uniform3f(u.eye,0,2,0);gl.Uniform3f(u.right,1,0,0);gl.Uniform3f(u.up,0,0,1);
+        gl.Uniform3f(u.forward,0,-1,0);gl.Uniform2f(u.projection,1,1);
         std::array<unsigned char,64*64*4> flat{},medium{},high{};
         bool pass=true;
         for(const auto material:{Surface::WovenCloth,Surface::ForgedSteel,Surface::TannedLeather}){
@@ -1713,7 +1759,7 @@ public:
                 d{-2,0,2,0,1,0,.55f,.54f,.48f,1,0,1,m,r};
             upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
             const auto read=[&](int tier,auto& out){
-                gl.Uniform1i(detail,tier);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+                gl.Uniform1i(u.detail,tier);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
                 gl.DrawArrays(GL_TRIANGLES,0,6);gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,out.data());
             };
             read(0,flat);read(1,medium);read(2,high);
@@ -1726,8 +1772,68 @@ public:
             std::cout<<"Player material "<<int(material)<<" readback changed="<<changed<<"; center range="<<hi-lo<<"\n";
             pass=pass&&changed>300&&hi-lo>5&&medium==high;
         }
-        gl.Uniform1i(detail,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        gl.Uniform1i(u.detail,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
         return pass&&check();
+    }
+    bool materialSpecializationSmoke(){
+        if(!actorProgram)return true; // intentional unified path
+        GLuint reference{};
+        bool valid=true;unsigned large=0,changed=0,maxDiff=0;
+        std::size_t compared=0;
+        try{
+            reference=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling));
+            const auto ref=actorLocations(reference);
+            const auto loc=[&](const char* n){return gl.GetUniformLocation(reference,n);};
+            gl.Uniform1i(loc("uGroundRelief"),3);gl.Uniform1i(loc("uWallRelief"),4);
+            gl.Uniform1i(loc("uCanopy"),5);gl.Uniform1i(loc("uPhotoDiffuse"),7);
+            gl.Uniform1i(loc("uPhotoDetail"),0);gl.Uniform1i(loc("uMeadowDiffuse"),6);
+            gl.Uniform1i(loc("uPhotoGround"),0);gl.Uniform1i(loc("uPhotoMeadow"),0);
+            const ActorUniforms worldU{eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphereEnabled};
+            begin(64,64);cacheValid=false;
+            if(!shadowTarget(512))throw std::runtime_error("No comparison shadow target");
+            const Vertex qa{-1.2f,2,-1.2f,0,1,0,.7f,.7f,.7f,1},qb{1.2f,2,-1.2f,0,1,0,.7f,.7f,.7f,1},
+                qc{1.2f,2,1.2f,0,1,0,.7f,.7f,.7f,1},qd{-1.2f,2,1.2f,0,1,0,.7f,.7f,.7f,1};
+            upload(stream,{qa,qb,qc,qa,qc,qd},GL_STREAM_DRAW);
+            beginShadow();bindPosition(stream,3,sizeof(Vertex));gl.DrawArrays(GL_TRIANGLES,0,6);endShadow();
+            if(!scaledTarget(64,64))throw std::runtime_error("No comparison framebuffer");
+            gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+            gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+            gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
+            gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);
+            gl.ActiveTexture(GL_TEXTURE4);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[1]);
+            gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,canopyTexture);gl.ActiveTexture(GL_TEXTURE0);
+            struct TestCamera{CullPoint eye{0,8,0},right{1,0,0},up{0,0,1},forward{0,-1,0};};
+            const TestCamera cam;
+            for(const auto surface:{Surface::Flat,Surface::Grass,Surface::Earth,Surface::Masonry,Surface::Bark,
+                Surface::Foliage,Surface::Cloth,Surface::Leather,Surface::Steel,Surface::Skin,Surface::Canopy,
+                Surface::GrassBlade,Surface::Rock,Surface::Fur,Surface::CutStone,Surface::WovenCloth,Surface::ForgedSteel,Surface::TannedLeather}){
+                const auto m=float(surface),r=mapping(surface).roughness;
+                const bool actor=(surface>=Surface::Cloth&&surface<=Surface::Skin)||surface==Surface::Fur||surface>=Surface::WovenCloth;
+                const Vertex a{-7,0,-7,0,1,0,.62f,.57f,.51f,1,0,0,m,r},b{7,0,-7,0,1,0,.62f,.57f,.51f,1,2,0,m,r},
+                    c{7,0,7,0,1,0,.62f,.57f,.51f,1,2,2,m,r},d{-7,0,7,0,1,0,.62f,.57f,.51f,1,0,2,m,r};
+                upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
+                std::array<unsigned char,64*64*4> baseline{},specialized{};
+                for(int tier=0;tier<3;tier++)for(int shadow:{0,2})for(bool haze:{false,true}){
+                    const auto read=[&](GLuint p,const ActorUniforms& u,auto& out){
+                        gl.UseProgram(p);setActorView(u,cam,tier,shadow,haze,1.72f);
+                        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);gl.DrawArrays(GL_TRIANGLES,0,6);
+                        gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,out.data());
+                    };
+                    read(reference,ref,baseline);read(actor?actorProgram:program,actor?actorU:worldU,specialized);
+                    for(std::size_t i=0;i<baseline.size();i++){
+                        const unsigned diff=unsigned(std::abs(int(baseline[i])-int(specialized[i])));
+                        maxDiff=std::max(maxDiff,diff);changed+=diff>0;large+=diff>2;
+                    }
+                    compared+=baseline.size();
+                }
+            }
+        }catch(const std::exception& e){std::cerr<<"Material specialization comparison failed: "<<e.what()<<"\n";valid=false;}
+        gl.UseProgram(program);if(reference)gl.DeleteProgram(reference);
+        gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);gl.Uniform1i(atmosphereEnabled,0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);cacheValid=false;
+        std::cout<<"Specialized material comparison max/changed/>2="<<maxDiff<<"/"<<changed<<"/"<<large
+                 <<" of "<<compared<<" channels\n";
+        return valid&&compared>0&&large==0&&check();
     }
     bool photoGroundSmoke(){
         if(!photoReady)return false;

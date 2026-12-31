@@ -143,6 +143,13 @@ with a raised breastplate ridge, layered pose-following pauldrons and
 curved hip lames with local UVs, plus an open bronze buckle at high detail. Lower presets retain the simpler
 silhouettes and material grain where texturing is enabled. `--legacy-player`
 restores the previous geometry and material assignments for comparison.
+The environment and dynamic actors now use material-specialized variants
+of the same native fragment source. The environment skips crafted actor
+surfaces; actors skip world terrain/photo/relief dispatch and keep the
+same normal lighting, shadow sampling, and haze. This needs no extra
+world sampler, geometry upload or draw calls. `--unified-material-shader`
+selects the full reference shader; if specialization cannot link, the
+client automatically falls back to that unified path.
 The GPU path
 is a foundation for richer materials and lighting, not final art;
 claims require profiling target devices. 120 FPS is a target

@@ -76,8 +76,19 @@ float shadowVisibility(vec3 n,vec3 L,float slope){
     return mix(visibility,1.0,smoothstep(.45,.50,edge));
 }
 )GLSL";
-inline std::string worldFragment(bool fullMeadowSampling=false){return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap,uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail,uMeadowDiffuse;
-uniform mediump int uDetail,uShadowQuality,uAtmosphere,uPhotoGround,uPhotoMeadow;
+enum class MaterialPass {Unified,Environment,Actors};
+// Both variants come from the same lighting and material math, avoiding
+// copy/pasted equations. Ordinary landscape pixels do not dispatch any
+// crafted actor materials; actors never evaluate meadow/rock/terrain paths.
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified){
+    const char* specialization=pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
+        pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
+    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
+uniform mediump int uDetail,uShadowQuality,uAtmosphere;
+#ifndef AINCRAD_ACTORS_ONLY
+uniform sampler2D uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail,uMeadowDiffuse;
+uniform mediump int uPhotoGround,uPhotoMeadow;
+#endif
 uniform mediump vec2 uShadowTexel;
 uniform mediump vec3 uEye;
 varying mediump vec4 vColor;
@@ -89,7 +100,8 @@ varying highp vec3 vShadow;
 #else
 varying mediump vec3 vShadow;
 #endif
-)GLSL"+shadowSampling+R"GLSL(// World-planar UVs are authored from the dominant geometric normal axis.
+)GLSL"+shadowSampling+R"GLSL(#ifndef AINCRAD_ACTORS_ONLY
+// World-planar UVs are authored from the dominant geometric normal axis.
 // Project the sampled height gradient onto the actual surface plane.
 // No derivative extension, extra vertex attributes or tangent seams required.
 vec3 reliefNormal(vec3 n,float material){
@@ -105,6 +117,7 @@ vec3 reliefNormal(vec3 n,float material){
     gradient-=n*dot(n,gradient);
     return normalize(n-gradient);
 }
+#endif
 void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-0.42,0.82,-0.27));
     vec3 viewDir=normalize(uEye-vPosition);
@@ -112,6 +125,13 @@ void main(){
     float visibility=shadowVisibility(n,L,sun);
     float direct=sun*visibility;
     float material=vMaterial.z;
+    float roughness=clamp(vMaterial.w,0.18,1.0),occlusion=1.0;
+#ifndef AINCRAD_ENVIRONMENT_ONLY
+    bool woven=material>14.5&&material<15.5;
+    bool forged=material>15.5&&material<16.5;
+    bool tanned=material>16.5&&material<17.5;
+#endif
+#ifndef AINCRAD_ACTORS_ONLY
     // Only world-planar ground, masonry and bark use this path. Spherical
     // actor UVs and foliage need their own tangent/normal authoring later.
     bool rich=uDetail>=2&&material>.5&&material<4.5;
@@ -122,14 +142,10 @@ void main(){
     bool grassSurface=material>.5&&material<1.5;
     bool rock=material>11.5&&material<12.5;
     bool cutStone=material>13.5&&material<14.5;
-    bool woven=material>14.5&&material<15.5;
-    bool forged=material>15.5&&material<16.5;
-    bool tanned=material>16.5&&material<17.5;
     bool meadow=uPhotoMeadow>0&&grassSurface&&n.y>.15;
     vec2 meadowUv=vPosition.xz/2.1;
     float meadowWeight=1.0-smoothstep(14.0,36.0,max(vDepth,0.0));
     vec2 photoUv=vPosition.xz/3.0;
-    float roughness=clamp(vMaterial.w,0.18,1.0),occlusion=1.0;
     if(photo&&uPhotoGround==2){
         vec4 d=texture2D(uPhotoDetail,photoUv);
         // Stored normal XY uses explicit neutral 128. Reconstruct the
@@ -170,8 +186,10 @@ void main(){
         n=reliefNormal(n,material);
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
     }
+    #endif
     float hemi=0.5+0.5*n.y;
     vec3 surface=vColor.rgb;
+#ifndef AINCRAD_ACTORS_ONLY
     if(photo)surface=texture2D(uPhotoDiffuse,photoUv).rgb;
     else if(meadow){
         // Always retain the original broad-scale variation. A full
@@ -195,7 +213,12 @@ void main(){
         float lichen=smoothstep(.66,.84,noise.r)*smoothstep(.16,.75,n.y);
         surface*=clamp(.77+.30*noise.g+.27*grain,.72,1.12);
         surface=mix(surface,surface*vec3(.78,.98,.76),lichen*.45);
-    }else if(woven&&uDetail!=0){
+    }
+#else
+    if(false){}
+#endif
+#ifndef AINCRAD_ENVIRONMENT_ONLY
+    else if(woven&&uDetail!=0){
         // Orthogonal short yarns sampled from the existing mipmapped
         // directional channel. Integer profile repeats avoid a hard seam.
         vec4 warp=texture2D(uMaterials,vMaterial.xy*vec2(2.0,1.0));
@@ -216,14 +239,20 @@ void main(){
         float crease=smoothstep(.44,.85,.64*grain.g+.36*grain.a);
         surface*=mix(vec3(.65,.68,.71),vec3(1.22,1.17,1.10),crease);
         roughness=mix(.71,.88,1.0-crease);
-    }else if(cutStone&&uDetail!=0){
+    }
+#endif
+#ifndef AINCRAD_ACTORS_ONLY
+    else if(cutStone&&uDetail!=0){
         // Individual dressed blocks already have real joints and bevels.
         // Granular packed noise adds color without another brick course.
         vec4 grain=texture2D(uMaterials,vMaterial.xy);
         float mottling=smoothstep(.57,.86,grain.g);
         surface*=mix(vec3(.79,.80,.81),vec3(1.16,1.13,1.09),mottling);
         if(uDetail==2)surface*=.86+.18*texture2D(uMaterials,vMaterial.xy*3.1).g;
-    }else if(material>12.5&&material<13.5){
+    }
+#endif
+#ifndef AINCRAD_ENVIRONMENT_ONLY
+    else if(material>12.5&&material<13.5){
         // Directional hair grain: the shared periodic texture contains
         // long narrow bark ridges and separate blade noise. Stretch these
         // along the local profile axis, with fine variation in one lookup.
@@ -239,14 +268,19 @@ void main(){
         }
         // Soft, broad glancing response rather than a polished leather spot.
         occlusion=.95;
-    }else if(uPhotoMeadow>0&&material>10.5&&material<11.5){
+    }
+#endif
+#ifndef AINCRAD_ACTORS_ONLY
+    else if(uPhotoMeadow>0&&material>10.5&&material<11.5){
         // Match the original geometry blades to the earthy mossy base.
         surface*=vec3(.83,.87,.80);
     }
     else if(uDetail!=0&&material>9.5&&material<10.5){
         float leaf=texture2D(uCanopy,vMaterial.xy).r;
         surface*=mix(vec3(.59,.64,.63),vec3(1.24,1.18,1.04),leaf);
-    }else if(uDetail!=0&&material>0.5&&material<9.5){
+    }
+#endif
+    else if(uDetail!=0&&material>0.5&&material<9.5){
         vec4 tiles=texture2D(uMaterials,vMaterial.xy);
         float value=tiles.r;float strength=1.15;
         if(material<1.5){value=tiles.r;strength=1.50;}
@@ -259,6 +293,7 @@ void main(){
         else if(material<8.5){value=tiles.g;strength=.25;}
         else{value=tiles.r;strength=.12;}
         surface*=clamp(1.0+(value-.68)*strength,.45,1.30);
+        #ifndef AINCRAD_ACTORS_ONLY
         if(rich){
             // Warm gravel, cool deep masonry joints and less saturated grass
             // in dry patches. Vary modestly rather than baking in lighting.
@@ -267,6 +302,7 @@ void main(){
             else if(material<3.5)surface*=mix(vec3(.82,.85,.89),vec3(1.05,1.02,.96),smoothstep(.38,.83,value));
             else surface*=mix(vec3(.84,.90,.94),vec3(1.10,1.02,.88),smoothstep(.43,.81,value));
         }
+        #endif
     }
     vec3 base=surface*surface; // approximate linear conversion
     vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);
@@ -275,6 +311,7 @@ void main(){
     spec*=spec;spec*=spec;
     float wide=spec;spec*=spec;spec*=spec;
     spec=mix(spec,wide,roughness)*direct*mix(.23,.025,roughness);
+    #ifndef AINCRAD_ENVIRONMENT_ONLY
     if(forged){
         // Restrained broad sky reflection on the worn metal; no chrome-like
         // white blobs. Keep the ordinary light/shadow visibility intact.
@@ -287,6 +324,7 @@ void main(){
         spec*=.18;
         lit+=base*vec3(.17,.13,.09)*(grazing*grazing)*direct;
     }
+    #endif
     lit+=spec*vec3(1.0,0.92,0.78);
     vec3 srgb=sqrt(max(lit,vec3(0.0)));
     float haze=clamp(max(vDepth,0.0)*0.012,0.0,0.85);
