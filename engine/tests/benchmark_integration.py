@@ -32,6 +32,10 @@ for bad in [
     ("--benchmark", "60", "--smoke"),
     ("--benchmark", "60", "--screenshot", "unused.bmp"),
     ("--benchmark-size", "640x420"),
+    ("--benchmark-high-quality",),
+    ("--gpu", "--benchmark", "60", "--benchmark-high-quality", "--scale", "100"),
+    ("--software", "--benchmark", "60", "--benchmark-high-quality", "--scale", "70"),
+    ("--gpu", "--benchmark", "60", "--benchmark-fixed-lod", "--scale", "70"),
 ]:
     run(*bad, status=2)
 
@@ -64,4 +68,19 @@ if args.gpu:
     disabled = run("--gpu", *common, "--benchmark-cap", "0", "--benchmark-no-gpu-timer")
     assert verify(disabled)[1] == state, disabled
     assert "GPU elapsed query unavailable: disabled" in disabled, disabled
+    controlled = ("--gpu", "--benchmark", "60", "--benchmark-warmup", "30",
+                  "--benchmark-size", "640x420", "--benchmark-cap", "0",
+                  "--benchmark-no-vsync", "--benchmark-high-quality")
+    fixed70 = run(*controlled, "--scale", "70", "--benchmark-fixed-lod")
+    fixed85 = run(*controlled, "--scale", "85", "--benchmark-fixed-lod")
+    adaptive70 = run(*controlled, "--scale", "70")
+    for out, dims, lod, fixed in [(fixed70, "448x294", 420, 1),
+                                    (fixed85, "544x357", 420, 1),
+                                    (adaptive70, "448x294", 294, 0)]:
+        assert f"scene={dims}" in out and "scale applied=1" in out, out
+        assert f"Detail tier=high; LOD reference height={lod}; fixed LOD={fixed}" in out, out
+        assert "actual tier=2" in out and "Benchmark complete" in out, out
+        assert re.search(r"Route final state: (.*)", out)[1] == state, out
+    digest = lambda out: re.search(r"Submitted count digest=(\d+)", out)[1]
+    assert digest(fixed70) == digest(fixed85), (fixed70, fixed85)
 print("Benchmark CLI, fixed preset/route, cap cadence and fallback integration passed")

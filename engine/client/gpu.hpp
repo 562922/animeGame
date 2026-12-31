@@ -1203,7 +1203,7 @@ public:
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     }
     template<class Camera>
-    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true,bool denseGrass=true,float windPhase=0,bool grassCache=true,bool leafCards=true){
+    void world(const Camera& cam,const std::vector<Vertex>& dynamic,bool detailed,bool textured,unsigned scale,bool shadows,const std::vector<Index>& indices={},bool culling=true,const std::vector<SpatialRange>& actorRanges={},bool relief=true,bool lod=true,bool atmosphere=true,bool skyLast=true,bool cover=true,bool multi=true,bool photoGround=true,bool photoMeadow=true,bool denseGrass=true,float windPhase=0,bool grassCache=true,bool leafCards=true,bool fixedLod=false){
         const unsigned i=detailed?1:0;
         activeRock=detailed&&rockReady;const unsigned casterKey=i+(activeRock?2u:0u);
         upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);
@@ -1272,10 +1272,11 @@ public:
             staticApiDraws=drawSpans(stoneBase,false,multi);
             staticApiDraws+=drawStone(cam,stoneVisible,activeStone,multi,atmosphere);
         }else staticApiDraws=drawSpans(visible,false,multi);
-        if(activeRock)drawRocks(cam,frustum,scaleApplied?h:screenH,culling,lod,relief,atmosphere);
+        // Fixed reference is available only for controlled benchmark runs.
+        const int sceneHeight=(!fixedLod&&scaleApplied)?h:screenH;
+        if(activeRock)drawRocks(cam,frustum,sceneHeight,culling,lod,relief,atmosphere);
         activeDense=denseGrass&&cover&&lod&&detailed&&grassReady;
         activeAiry=detailed&&leafCards&&airyReady&&leafPhotoReady;
-        const int sceneHeight=scaleApplied?h:screenH;
         vegetationSpans(activeAiry?airyTrees:trees,frustum,cullPoint(cam.eye),sceneHeight,detailed,lod,culling,vegetation,visible,cover&&!activeDense);
         totalStatic+=vegetation.baseline;submittedStatic+=vegetation.submitted;drawsStatic+=visible.size();
         bind(activeAiry?airyTreeMesh:treeMesh);
@@ -1315,7 +1316,7 @@ public:
             drawsActors=visible.size();actorApiDraws=drawSpans(visible,true,multi);
         }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=actorApiDraws=1;}
         if(actorProgram)gl.UseProgram(program);
-        if(activeDense)drawDense(cam,frustum,scaleApplied?h:screenH,culling,windPhase,atmosphere,grassCache);
+        if(activeDense)drawDense(cam,frustum,sceneHeight,culling,windPhase,atmosphere,grassCache);
         if(leafCards&&leafReady&&detailed)drawLeaves(cam,frustum,culling,multi,atmosphere);
         if(activeFern)drawFerns(cam,frustum,sceneHeight,culling,lod,atmosphere);
         if(skyLast){
@@ -1381,6 +1382,8 @@ public:
     bool meadowPhotoAvailable()const{return meadowReady;}
     int meadowPhotoTier()const{return activeMeadow;}
     bool didScale()const{return scaleApplied;}
+    int sceneWidth()const{return scaleApplied?targetW:screenW;}
+    int sceneHeight()const{return scaleApplied?targetH:screenH;}
     bool isSoftware()const{return softwareDriver;}
     void staticShadowCache(bool requested){
         if(staticShadowRequested==requested)return;

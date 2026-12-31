@@ -1766,3 +1766,51 @@ low detail and 22.3% at high detail. The full-frame GPU and driver work
 is not included, and scheduling noise affects the tail and mean.
 This is a measured CPU-mesh optimization, not proof of a 120 FPS
 physical device or a completed AAA renderer.
+
+### Controlled scaled-render comparison
+
+The ordinary title presets still couple geometry/material tier to 70/85/100%
+resolution. The native benchmark can now keep high detail, 1024-square
+shadows and the same HUD while changing only the scaled scene size, with
+an independent reference for screen-space vegetation LOD:
+
+```sh
+project-aincrad --gpu --benchmark 240 --benchmark-warmup 60 \
+  --benchmark-size 960x600 --benchmark-cap 0 --benchmark-no-vsync \
+  --benchmark-high-quality --benchmark-fixed-lod --scale 70
+```
+
+Repeat with `--scale 85`. Both scales use the existing scaled target and
+blit path. The high-quality override is benchmark-only and requires
+explicit GLES and one of these two scales; a failed scaled allocation
+invalidates the run. Actual allocated scene dimensions and the LOD
+reference height are reported. Fixed LOD uses the drawable height for all
+screen-space rock, fern, grass, tree, and distant woodland selections.
+Omit `--benchmark-fixed-lod` to measure normal scene-height-dependent
+selection at the same high detail. Per-frame submitted-count digests help
+identify changed geometry workloads, but are not geometry/content hashes.
+
+Linux offscreen GLES3/Mesa software driver, uncapped, VSync off, 60 warm-up
+and 240 measured frames per run; two ABBA series (70/85/85/70), same
+synthetic route endpoint and 239/240 elapsed GPU query samples per trial:
+
+| Reference | Scale | Scene pixels | Loop mean (ms), trials | GPU mean (ms), trials |
+|---|---:|---:|---:|---:|
+| Fixed 600 | 70% | 672 × 420 | 161.074 / 171.328 | 152.841 / 162.678 |
+| Fixed 600 | 85% | 816 × 510 | 194.413 / 177.072 | 185.315 / 168.823 |
+| Scene height | 70% | 672 × 420 | 157.189 / 147.160 | 148.959 / 138.755 |
+| Scene height | 85% | 816 × 510 | 190.424 / 200.623 | 181.431 / 192.264 |
+
+With fixed LOD, the submitted-count digest is identical in all four
+runs (10174699211597706291), including peak grass 2,460 instances /
+22,777 triangles and forest 5,112 triangles. The 70% scene has about
+32.2% fewer scene pixels and the mean of the trial loop means decreased
+by 10.5% (GPU query means 10.9%). With adaptive scene-height LOD, the
+digest differs between scales (1266367070923431301 vs
+15260011603289533434), grass peaks 1,246/9,267 vs 1,816/17,702, and
+forest peaks 1,888 vs 3,582 triangles; loop means differ by about 22.2%.
+This separates resolution sensitivity from combined geometry/LOD
+sensitivity but does not isolate all pipeline costs or guarantee that
+differences between the separate series exceed host scheduling noise.
+Renderer settings are unchanged outside the diagnostic mode. No
+physical GPU or 120 FPS device qualification has been established.

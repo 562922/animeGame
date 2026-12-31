@@ -15,7 +15,7 @@ constexpr double frameBudget120=1000.0/120.0;
 constexpr unsigned benchmarkRouteLength=240;
 struct BenchSettings {
     unsigned frames{},warmup{60},cap{120},width{960},height{600};
-    bool vsync{true},touch{},gpuTimer{true};
+    bool vsync{true},touch{},gpuTimer{true},highQuality{},fixedLod{};
 };
 inline std::optional<unsigned> boundedUnsigned(std::string_view s,unsigned min,unsigned max){
     if(s.empty())return std::nullopt;

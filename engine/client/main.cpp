@@ -1302,6 +1302,7 @@ struct App{
     std::array<bool,SDL_CONTROLLER_BUTTON_MAX> buttons{};
     SDL_Texture* sceneTarget=nullptr;
     int targetW=0,targetH=0;
+    bool benchmarkFixedLod=false;
     bool sceneScaled{},organicTrees{true},fullTreeShadows{},fullRockShadows{},sceneryEnabled{true},modernLandscape{true},naturalRoots{true};
     explicit App(bool organic=true,bool scenic=true,bool modern=true,bool refinedGate=true,bool naturalMeadow=true,bool roots=true):renderScratch(organic,scenic,modern,refinedGate,naturalMeadow,roots),organicTrees(organic),sceneryEnabled(scenic),modernLandscape(modern),naturalRoots(roots){}
     void clearInput(){keys.fill(false);touch.clear();axes.fill(0);buttons.fill(false);mouseAttack=false;mouseOrbit=false;mouseTurn=0;}
@@ -1485,7 +1486,7 @@ struct App{
                 const bool rich=detailed();
                 makeDynamicWorld(displayed,renderScratch.gpuDynamic,rich,renderScratch.actorRanges,naturalBoars,craftedPlayer,sculptedHead,profileCache);
                 meshMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-                gpu->world(Camera(displayed.position,displayed.yaw,w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround,photoMeadow,denseGrass,displayed.windPhase,grassCache,leafCards);
+                gpu->world(Camera(displayed.position,displayed.yaw,w,h),renderScratch.gpuDynamic.vertices,rich,settings.quality!=Quality::Low,settings.renderScale,shadows,renderScratch.gpuDynamic.indices,culling,renderScratch.actorRanges,relief,lod,atmosphere,skyLast,cover,multi,photoGround,photoMeadow,denseGrass,displayed.windPhase,grassCache,leafCards,benchmarkFixedLod);
             }else drawScene(r,w,h,displayed);
             ui.blend(true);
             panel(ui,{14,14,330,109},{9,20,34,225});
@@ -1532,6 +1533,8 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     using namespace aincrad_render;
     app.settings.frameLimit=static_cast<std::uint16_t>(options.cap);
     app.settings.vsync=options.vsync;app.touchVisible=options.touch;
+    if(options.highQuality)app.settings.quality=Quality::High;
+    app.benchmarkFixedLod=options.fixedLod;
     auto* timer=gpu?&gpu->benchmarkTimer():nullptr;
     if(timer&&options.gpuTimer)timer->initialize(options.frames);
     std::vector<double> cadence,submit,mesh,present,simulation;
@@ -1544,7 +1547,7 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     std::size_t maxStoneVertices=0,maxStoneDraws=0;
     std::size_t maxGrassInstances=0,maxGrassTriangles=0,maxGrassBytes=0,maxGrassDraws=0,sumGrassBytes=0,sumGrassUploads=0,sumGrassReuses=0;
     unsigned startStaticBakes=0,startStaticCopies=0,startStaticFullDraws=0,startShadowUpdates=0,startShadowReuses=0;
-    std::uint64_t startStaticVertices=0;
+    std::uint64_t startStaticVertices=0,workloadDigest=14695981039346656037ull;
     BenchClock::time_point previousStart{};
     const auto size=[&](int& w,int& h){if(gpu)SDL_GL_GetDrawableSize(window,&w,&h);else SDL_GetRendererOutputSize(renderer,&w,&h);};
     size(expectedW,expectedH);
@@ -1597,14 +1600,27 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
         if(measured&&timer&&options.gpuTimer)timer->end();
         const bool scaled=gpu?gpu->didScale():app.sceneScaled,dense=gpu&&gpu->denseGrassActive();
         const int shadow=gpu?gpu->activeShadowQuality():0,photo=gpu?gpu->groundPhotoTier():0,meadow=gpu?gpu->meadowPhotoTier():0;
+        const int actualW=gpu?gpu->sceneWidth():scaled?app.targetW:width;
+        const int actualH=gpu?gpu->sceneHeight():scaled?app.targetH:height;
+        if(options.highQuality&&(!gpu||!scaled||actualW!=std::max(1,width*int(app.settings.renderScale)/100)||
+           actualH!=std::max(1,height*int(app.settings.renderScale)/100))){
+            std::cerr<<"Controlled high-quality benchmark requires the scaled GLES target; no completed result\n";return 1;
+        }
         if(measured){
             if(route==0){
                 measuredScale=scaled;measuredDense=dense;activeShadow=shadow;activePhoto=photo;activeMeadow=meadow;
-                sceneW=scaled?std::max(1,width*int(app.settings.renderScale)/100):width;
-                sceneH=scaled?std::max(1,height*int(app.settings.renderScale)/100):height;
-            }else if(measuredScale!=scaled||measuredDense!=dense||activeShadow!=shadow||activePhoto!=photo||activeMeadow!=meadow){std::cerr<<"Benchmark scene tier changed; no completed result\n";return 1;}
+                sceneW=actualW;sceneH=actualH;
+            }else if(sceneW!=actualW||sceneH!=actualH||measuredScale!=scaled||measuredDense!=dense||activeShadow!=shadow||activePhoto!=photo||activeMeadow!=meadow){std::cerr<<"Benchmark scene tier changed; no completed result\n";return 1;}
         }
         if(measured&&gpu){
+            // Hash per-frame submitted counts (not individual vertex positions).
+            for(const auto count:{gpu->staticSubmitted(),gpu->actorSubmitted(),gpu->vegetationSubmitted(),
+                                  gpu->denseGrassInstances(),gpu->denseGrassTriangles(),gpu->scannedRockInstances(),
+                                  gpu->scannedRockTriangles(),gpu->photoFernInstances(),gpu->photoFernTriangles(),
+                                  gpu->distantForestInstances(),gpu->distantForestTriangles(),gpu->distantForestImpostors(),
+                                  gpu->leafCardVertices(),gpu->stoneFacingVertices()}){
+                workloadDigest^=std::uint64_t(count);workloadDigest*=1099511628211ull;
+            }
             maxGrassInstances=std::max(maxGrassInstances,gpu->denseGrassInstances());
             maxGrassTriangles=std::max(maxGrassTriangles,gpu->denseGrassTriangles());
             maxGrassBytes=std::max(maxGrassBytes,gpu->denseGrassBytes());
@@ -1649,6 +1665,10 @@ int runBenchmark(App& app,SDL_Window* window,SDL_Renderer* renderer,aincrad_rend
     std::cout<<"Backend="<<(gpu?(gpu->isSoftware()?"GLES software driver":"GLES hardware/unknown driver"):"SDL renderer")
         <<"; video="<<(video?video:"unknown")<<"; requested window="<<options.width<<"x"<<options.height<<"; output="<<expectedW<<"x"<<expectedH<<" scene="<<sceneW<<"x"<<sceneH
         <<"; preset="<<app.settings.renderScale<<"%; scale applied="<<measuredScale<<"; touch UI="<<app.touchVisible<<"\n";
+    std::cout<<"Detail tier="<<(app.detailed()?"high":app.settings.quality==Quality::Low?"low":"medium")
+        <<"; LOD reference height="<<(options.fixedLod?expectedH:sceneH)
+        <<"; fixed LOD="<<options.fixedLod<<"\n";
+    if(gpu)std::cout<<"Submitted count digest="<<workloadDigest<<"\n";
     std::cout<<"Shadows requested="<<app.shadows<<" actual tier="<<activeShadow<<"; culling="<<app.culling
         <<"; relief="<<app.relief<<"; vegetation LOD="<<app.lod<<"; atmosphere="<<app.atmosphere
         <<"; sky last="<<app.skyLast<<"; ground cover="<<app.cover<<"; multi-draw="<<app.multi<<"; landscape="<<(app.modernLandscape?"stitched":"legacy")<<"; scenery="<<app.sceneryEnabled<<"; organic trees="<<app.organicTrees<<"; compact tree shadow proxy="<<(app.organicTrees&&!app.fullTreeShadows)<<"; compact rock shadow proxy="<<(app.sceneryEnabled&&!app.fullRockShadows)
@@ -1723,6 +1743,8 @@ int main(int argc,char** argv){
     }else if(a=="--benchmark-no-vsync"){bench.vsync=false;benchOption=true;}
     else if(a=="--benchmark-touch"){bench.touch=true;benchOption=true;}
     else if(a=="--benchmark-no-gpu-timer"){bench.gpuTimer=false;benchOption=true;}
+    else if(a=="--benchmark-high-quality"){bench.highQuality=true;benchOption=true;}
+    else if(a=="--benchmark-fixed-lod"){bench.fixedLod=true;benchOption=true;}
     else if(a=="--scale"&&i+1<argc){
         const std::string scale=argv[++i];
         if(scale=="70")startupScale=70;else if(scale=="85")startupScale=85;else if(scale=="100")startupScale=100;
@@ -1736,6 +1758,9 @@ int main(int argc,char** argv){
     }
     if((bench.frames&&(smoke||profile||!shot.empty()))||(!bench.frames&&benchOption)){
         std::cerr<<"Benchmark options require --benchmark and cannot be mixed with smoke/profile/screenshot\n";return 2;
+    }
+    if((bench.fixedLod&&!bench.highQuality)||(bench.highQuality&&(!requireGpu||forceSoftware||(startupScale!=70&&startupScale!=85)))){
+        std::cerr<<"Controlled high-quality benchmark requires --gpu, --benchmark and --scale 70 or 85; fixed LOD also requires --benchmark-high-quality\n";return 2;
     }
     if(motionSmoke&&(touchSmoke||orbitSmoke||noInterpolation)){std::cerr<<"--motion-smoke requires interpolated keyboard smoke\n";return 2;}
     if(profile&&!smoke){std::cerr<<"--profile requires --smoke\n";return 2;}
