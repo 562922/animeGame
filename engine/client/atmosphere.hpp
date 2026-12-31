@@ -45,4 +45,62 @@ inline std::vector<std::uint8_t> makeCloudTexture(){
     }
     return bytes;
 }
+// A second original cloud volume approximation, entirely baked on the CPU.
+// R: optical coverage, G: along-sun transmittance, B: independent cirrus,
+// A: local column thickness. The old texture remains an exact reference.
+inline float cloudSmooth(float edge0,float edge1,float x) noexcept{
+    const float t=std::clamp((x-edge0)/(edge1-edge0),0.f,1.f);
+    return t*t*(3.f-2.f*t);
+}
+inline std::array<float,2> cloudColumn(float u,float v) noexcept{
+    // Seamless domain-warped billows, with a broad synoptic mask and
+    // progressively finer breakup. Keep low-density open blue regions.
+    const float wx=(periodicNoise(u,v,4,4,81273)-.5f)*.095f;
+    const float wy=(periodicNoise(u,v,5,5,19443)-.5f)*.095f;
+    const float x=u+wx,y=v+wy;
+    const float weather=periodicNoise(u,v,3,3,25111);
+    const float body=.46f*periodicNoise(x,y,6,6,8921)+.27f*periodicNoise(x,y,12,12,14123)+
+        .15f*periodicNoise(x,y,24,24,9833)+.08f*periodicNoise(x,y,48,48,22191)+.04f*periodicNoise(x,y,96,96,7231);
+    const float field=.84f*body+.16f*weather;
+    const float thickness=cloudSmooth(.435f,.715f,field);
+    const float cirrus=.50f*periodicNoise(u+wx*.3f,v+wy*.3f,8,26,7311)+
+        .31f*periodicNoise(u,v,16,52,15391)+.19f*periodicNoise(u,v,32,104,8329);
+    return {thickness,cloudSmooth(.56f,.83f,cirrus)};
+}
+inline constexpr int volumeCloudSize=512;
+inline float cloudOpticalCoverage(float thickness) noexcept{
+    // Bounded slab approximation, not full volumetric ray marching.
+    return 1.f-std::exp(-4.8f*std::clamp(thickness,0.f,1.f));
+}
+inline float cloudSunTransmittance(float optical) noexcept{
+    return std::exp(-2.6f*std::max(0.f,optical));
+}
+inline std::vector<std::uint8_t> makeVolumeCloudTexture(){
+    constexpr int size=volumeCloudSize;
+    const std::size_t count=std::size_t(size)*size;
+    std::vector<std::array<float,2>> columns(count);
+    for(int y=0;y<size;++y)for(int x=0;x<size;++x)
+        columns[std::size_t(y)*size+x]=cloudColumn((x+.5f)/size,(y+.5f)/size);
+    const auto periodic=[&](int x,int y){
+        return columns[std::size_t((y%size+size)%size)*size+(x%size+size)%size][0];
+    };
+    // The sun's horizontal direction is (-.42,-.27). Integrate a few
+    // fixed up-sun column taps in the baked periodic field; this directional
+    // optical depth creates light rims and shaded cores without runtime taps.
+    constexpr std::array<int,5> dx{{-2,-5,-10,-18,-28}},dy{{-1,-3,-6,-12,-18}};
+    constexpr std::array<float,5> weights{{.29f,.25f,.20f,.16f,.10f}};
+    const auto byte=[](float f){return std::uint8_t(std::lround(std::clamp(f,0.f,1.f)*255.f));};
+    std::vector<std::uint8_t> bytes(count*4);
+    for(int y=0;y<size;++y)for(int x=0;x<size;++x){
+        const auto i=std::size_t(y)*size+x;
+        const float thickness=columns[i][0];
+        float optical=.18f*thickness;
+        for(unsigned k=0;k<dx.size();++k)optical+=weights[k]*periodic(x+dx[k],y+dy[k])*.82f;
+        bytes[i*4]=byte(cloudOpticalCoverage(thickness));
+        bytes[i*4+1]=byte(cloudSunTransmittance(optical));
+        bytes[i*4+2]=byte(columns[i][1]);
+        bytes[i*4+3]=byte(thickness);
+    }
+    return bytes;
+}
 } // namespace aincrad_render

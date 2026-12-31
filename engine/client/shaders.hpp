@@ -821,7 +821,28 @@ void main(){
     // Keep distinct smoothstep thresholds on mediump-only GLES2 devices.
     float sunDisk=smoothstep(.997,.999,mu);
 #endif
-    if(uSkyQuality>=2&&ray.y>.015){
+    if(uSkyQuality>=4&&ray.y>.015){
+        // Two layers, two texture fetches, all billow and directional
+        // optical-depth work baked into the periodic cloud field.
+        vec2 uv=ray.xz*(.155/(alt+.065))+vec2(.37,.19);
+        vec4 cloud=texture2D(uClouds,uv);
+        float fade=smoothstep(.015,.16,alt);
+        float cover=cloud.r*fade;
+        vec2 highUv=ray.xz*(.057/(alt+.10))+vec2(.13,.57);
+        float wisps=texture2D(uClouds,highUv).b*.40*fade;
+        // Approximate linear radiance compositing. Shaded cloud columns
+        // retain cool skylight, sun-exposed boundaries are warmer and a
+        // mild forward-scattering lobe illuminates thin edges.
+        vec3 cirrus=vec3(.86,.90,.95);
+        sky=sqrt(mix(sky*sky,cirrus*cirrus,wisps));
+        float exposed=cloud.g;
+        float rim=(1.0-cloud.a)*glow;
+        vec3 cloudColor=mix(vec3(.51,.58,.68),vec3(1.0,.975,.925),exposed);
+        cloudColor+=rim*vec3(.055,.038,.016);
+        cloudColor=mix(vec3(.65,.765,.82),cloudColor,smoothstep(.025,.32,alt));
+        sky=sqrt(mix(sky*sky,cloudColor*cloudColor,cover));
+        sunDisk*=1.0-cover;
+    }else if(uSkyQuality>=2&&ray.y>.015){
         // World-direction projected cloud sheet, with horizon fade to avoid
         // grazing-angle sampling artifacts. No per-pixel noise loops.
         vec2 uv=ray.xz*(.13/(alt+.065))+vec2(.37,.19);

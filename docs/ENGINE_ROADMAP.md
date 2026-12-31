@@ -2127,3 +2127,73 @@ Two additional 60-frame/30-warm-up checks (ordinary High with shadows,
 and experimental High with shadows disabled) each reported zero
 alternate refreshes, vertex bytes and packed topology work; the normal
 shadow tier was 2, the explicitly disabled shadow tier 0.
+
+### Original directional-lit cloud layers
+
+The High diffuse sky now optionally uses a second procedural 512×512
+periodic RGBA weather texture instead of the older 256×256 field.
+Broad weather regions and domain-warped multi-scale cloud billows leave
+open blue areas. The CPU bakes optical coverage (R), fixed along-sun
+column transmittance (G), independent high cirrus (B) and local thickness
+(A); five weighted periodic up-sun taps follow the existing scene light
+direction. This is a bounded column approximation, not a physical
+volumetric ray marcher or weather simulation. Cool underside illumination,
+warmer exposed rims, a restrained forward-scattering lobe and
+approximately linear layer compositing improve cloud depth cues. The
+original horizon/aerial response, direct sunlight, camera and sky depth
+order are preserved; the higher layer is behind the main cloud sheet.
+
+The shader uses two texture fetches for the high sky, as before, and no
+additional fragment sampler, world draw, marching loop, varying, or
+scene framebuffer. The new POT texture has linear mipmaps and standard
+repeat; this adds approximately 1.33 MiB of RGBA8 GPU texture storage
+with its mip chain, generated once locally. The lower quality/SDL tiers
+are unchanged; allocation/upload failure keeps the old sky. Use
+`--legacy-clouds` for the prior high weather field, `--no-atmosphere`
+for the previous low-sky diagnostic.
+
+CPU regression tests verify deterministic bytes, periodic column
+fields, optical coverage and the baked directional response including
+wrapped taps. Of 262,144 texels, 95,752 have coverage below 10/255 and
+63,597 above 235/255; 71,037 have transmittance below 75/255;
+20,284 have cirrus above 127/255. In 1,104 sampled columns the stored
+light transmittance differs from the reversed-direction estimate by more
+than eight byte values. The actual GLES sky regression now checks
+opacity/depth order equivalence in both tiers, clear lower-horizon
+continuity, and visible changes in the upper sky.
+
+Integration: strict C++17 native build, isolated UBSan atmosphere test,
+eight Node tests and isolated legacy smoke pass. GLES3 and forced GLES2
+both report 852 changed upper-sky pixels in the 64×64 test, zero
+changed lower-sky channels, and exact sky-first/sky-last depth order
+parity. The normal new High screenshot is byte-identical on both APIs
+and sky-first/sky-last (SHA256
+bbdb807ca5c3b4e7edf70baf6959bfd9ec8fdcda668409fd8619723efd27cb7f).
+The legacy high straight/orbit screenshots, GLES2 85→70 touch and
+SDL touch fallback match the preceding main byte-for-byte. Comparing
+new/legacy 960×600 captures on High, the straight/orbit view changes
+31,807/40,422 pixels by more than five channel values (mean absolute
+RGB channel difference 0.9695/1.7702 of 255). Differences are confined
+to sky-visible portions in the top 79/90 scanlines; scene materials,
+geometry, shadows and HUD retain their original rendering.
+
+Same-system ABBA check (Mesa/llvmpipe, 960×600 High, 60 warm-up plus 240
+frames, uncapped/VSync off):
+
+| Mode | Loop mean (ms) | GPU query mean (ms) |
+|---|---:|---:|
+| Legacy 1 | 285.537 | 273.642 |
+| Directional cloud 1 | 283.107 | 272.110 |
+| Directional cloud 2 | 288.252 | 277.715 |
+| Legacy 2 | 290.195 | 278.513 |
+
+Each run reports 239 valid GPU samples, identical submitted count digest
+10174699211597706291, and identical route endpoint x=2.318, z=2.613,
+yaw=1.467, defeated=1. New versus legacy means differ by under 1%;
+comparable on this software host, no proven physical-device speedup
+or 120-FPS result. The new cloud field is default High with the exact
+legacy mode retained.
+
+Reproduce with `project-aincrad --gpu --smoke --scale 100` and append
+`--legacy-clouds` for the reference. Use `--orbit-smoke` to inspect
+another orientation.
