@@ -1861,3 +1861,54 @@ respectively, in these noisy host runs. It remains explicit opt-in
 for controlled physical tiler tests. A supported physical mobile GPU,
 bandwidth counters where available, and independent frame/image
 comparisons are required before selecting it automatically.
+
+### Continuous upper wood rings
+
+Near high-detail original field trees now use one connected three-ring
+tube instead of two independently oriented cylinders at the upper trunk
+bend and each of five major branch elbows. The middle ring's axis is the
+bisector of the two segment directions, with the radial frame parallel
+transported along the bend. Positions and normals are shared exactly
+at the middle ring; the first ring retains the previous frame and taper
+normal, including the join to the earlier root-flare geometry. A
+degenerate segment or near-180-degree reversal uses the original
+independent tube fallback. The actual authored paths were tested.
+
+This removes open wedges/overlapping collars at these elbows without
+additional triangles: 40 trunk faces and 24 per branch pair (160 total),
+same total high solid/tree scaffold budgets (1,614/882), unchanged
+crown/leaf cards, low/far geometry, compact caster proxy, collision
+and draw calls. The branch-to-main-trunk attachment is still
+intersecting geometry, not a unified watertight tree. In the normal
+camera the changed wood is mostly occluded by foliage.
+
+Use `--legacy-branches` for the previous geometry. Unit tests cover
+134 tree seeds / 804 connected tubes (including 5 main branches per
+tree), exact shared vertex normals, two open ends, edge multiplicity,
+outward winding, root-facing ring parity, deterministic colors,
+planar bark UVs and unmodified leaf cards/low/far tiers. Strict native
+flora, airy canopy, leaf card, LOD and visibility tests pass. Both
+GLES3 and forced GLES2 orbit captures match, the legacy main and lower
+tier and SDL captures match the preceding commit. Default high capture
+is unchanged; orbit difference is 18 pixels with a channel difference
+over five, and a separate real-render close-camera diagnostic (looking
+into the branches of the first original field tree) shows 677 such
+pixels, mean absolute channel difference 0.0398/255. This is a small
+topological and shading refinement, not a new realistic canopy.
+
+960×600 High, Mesa offscreen software driver, 60 warm-up and 240
+measured frames, no cap/VSync, legacy/new/new/legacy:
+
+| Run | Loop mean (ms) | GPU query mean (ms) |
+| --- | ---: | ---: |
+| Legacy 1 | 358.455 | 347.051 |
+| Connected 1 | 345.379 | 333.380 |
+| Connected 2 | 337.792 | 326.378 |
+| Legacy 2 | 345.784 | 333.727 |
+
+All runs have identical route state, submitted-count digest
+10174699211597706291 and 239/240 GPU timing samples. Matching
+opaque tree peak 18,618 vertices and leaf peak 7,236 vertices; the
+change has no extra geometry or measured performance regression in
+this comparison. Software-host variability prevents a hardware or
+throughput claim; physical mobile/desktop profiling is still needed.

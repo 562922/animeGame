@@ -50,6 +50,64 @@ inline void smoothTube(std::vector<Face>& out,Point a,Point b,float ra,float rb,
     }
 }
 
+// One three-ring tapered tube replaces two independently oriented
+// cylinders at an elbow. Parallel transport keeps the radial frame stable
+// even when a segment crosses the legacy helper's vertical threshold.
+// Endpoint A uses the original tube frame and slope so the root flare
+// joins the upper trunk exactly. The bisector ring and its normals are
+// shared by both segments: no overlapping collars or open wedge.
+inline void connectedTube(std::vector<Face>& out,Point a,Point b,Point c,
+                          float ra,float rb,float rc,unsigned sides,Rgb color,
+                          std::uint32_t seedA,std::uint32_t seedB){
+    const auto d0=b-a,d1=c-b;
+    const float l0=std::sqrt(dot(d0,d0)),l1=std::sqrt(dot(d1,d1));
+    if(l0<.001f||l1<.001f||sides<3||sides>10){
+        smoothTube(out,a,b,ra,rb,int(sides),color,seedA);
+        smoothTube(out,b,c,rb,rc,int(sides),color,seedB);return;
+    }
+    const Point n0=d0*(1.f/l0),n1=d1*(1.f/l1);
+    // A pathological reversal has no well-defined bisector or transport.
+    // The authored trunk/branch paths do not use it.
+    if(dot(n0,n1)<-.95f){
+        smoothTube(out,a,b,ra,rb,int(sides),color,seedA);
+        smoothTube(out,b,c,rb,rc,int(sides),color,seedB);return;
+    }
+    const Point nm=unit(n0+n1);
+    const Point helper=std::abs(n0.y)<.93f?Point{0,1,0}:Point{0,0,1};
+    const Point x0=unit(cross(n0,helper));
+    const auto transport=[](Point x,Point from,Point to){
+        const auto v=cross(from,to);
+        return unit(x+cross(v,x)+cross(v,cross(v,x))*(1.f/(1.f+dot(from,to))));
+    };
+    const Point xm=transport(x0,n0,nm),x1=transport(xm,nm,n1);
+    const std::array<Point,3> center{a,b,c},axis{n0,nm,n1},x{x0,xm,x1};
+    const std::array<float,3> radius{ra,rb,rc},slope{(rb-ra)/l0,(rc-ra)/(l0+l1),(rc-rb)/l1};
+    std::array<std::array<Point,10>,3> points{},normals{};
+    for(unsigned ring=0;ring<3;ring++){
+        const auto z=cross(x[ring],axis[ring]);
+        for(unsigned i=0;i<sides;i++){
+            const float angle=2*pi*float(i)/sides;
+            const Point r=x[ring]*std::cos(angle)+z*std::sin(angle);
+            points[ring][i]=center[ring]+r*radius[ring];
+            normals[ring][i]=unit(r-axis[ring]*slope[ring]);
+        }
+    }
+    for(unsigned ring=0;ring<2;ring++)for(unsigned i=0;i<sides;i++){
+        const unsigned j=(i+1)%sides;
+        const auto p=points[ring][i],q=points[ring][j],r=points[ring+1][i],t=points[ring+1][j];
+        const auto np=normals[ring][i],nq=normals[ring][j],nr=normals[ring+1][i],nt=normals[ring+1][j];
+        const auto n=unit(np+nq+nr+nt);
+        const auto uv=[&](Point k){
+            if(std::abs(n.y)>=std::max(std::abs(n.x),std::abs(n.z)))return std::array<float,2>{k.x,k.z};
+            if(std::abs(n.x)>=std::abs(n.z))return std::array<float,2>{k.z,k.y};
+            return std::array<float,2>{k.x,k.y};
+        };
+        const Rgb tint0=tint(color,.94f+.10f*random((ring?seedB:seedA)+i));
+        out.push_back({{p,q,t},tint0,Surface::Bark,true,true,{np,nq,nt},{uv(p),uv(q),uv(t)}});
+        out.push_back({{p,t,r},tint0,Surface::Bark,true,true,{np,nt,nr},{uv(p),uv(t),uv(r)}});
+    }
+}
+
 // A single connected root flare replaces the first trunk cylinder and
 // five overlapping tubes. Twenty base/mid samples taper to the exact
 // ten-sided next trunk ring, using 70 faces instead of 80. Only near,
@@ -146,7 +204,7 @@ inline void organicLobe(std::vector<Face>& out,Point center,Point radius,Rgb bas
         else{face(a,b,c,color);face(a,c,d,color);}
     }
 }
-inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::vector<Face>* cards=nullptr,bool airy=false,bool naturalRoots=true){
+inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::vector<Face>* cards=nullptr,bool airy=false,bool naturalRoots=true,bool connectedBranches=true){
     const bool high=detail==Detail::High,far=detail==Detail::Distant;
     const bool porous=airy&&cards&&!far;
     std::vector<Face> out;out.reserve(high?organicHighBudget:far?organicFarBudget:organicLowBudget);
@@ -161,8 +219,9 @@ inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::
     const int trunkSides=high?10:far?5:6,branchSides=high?6:far?3:4;
     if(high&&naturalRoots)rootFlare(out,bend,fork,bark,seed+20);
     else smoothTube(out,{0,0,0},bend,.33f,.23f,trunkSides,bark,seed+20);
-    smoothTube(out,bend,fork,.23f,.145f,trunkSides,bark,seed+21);
-    smoothTube(out,fork,tip,.145f,.046f,trunkSides,bark,seed+22);
+    if(high&&connectedBranches)connectedTube(out,bend,fork,tip,.23f,.145f,.046f,trunkSides,bark,seed+21,seed+22);
+    else{smoothTube(out,bend,fork,.23f,.145f,trunkSides,bark,seed+21);
+        smoothTube(out,fork,tip,.145f,.046f,trunkSides,bark,seed+22);}
     if(high&&!naturalRoots)for(unsigned i=0;i<5;i++){
         const float a=turn+2*pi*i/5.f+.20f*(random(seed+i+36)-.5f);
         const Point root{.50f*std::cos(a),.012f,.50f*std::sin(a)};
@@ -200,8 +259,9 @@ inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::
         const Point begin=bend+Point{0,(.22f+.18f*i)*height,0};
         const Point elbow=begin+dir*(reach*.56f)+Point{0,.88f*height,0};
         const Point end=fork+dir*reach+Point{0,(.11f+.82f*random(h+3))*height,0};
-        smoothTube(out,begin,elbow,.115f,.079f,branchSides,bark,h+11);
-        smoothTube(out,elbow,end,.079f,.032f,branchSides,bark,h+12);
+        if(high&&connectedBranches)connectedTube(out,begin,elbow,end,.115f,.079f,.032f,branchSides,bark,h+11,h+12);
+        else{smoothTube(out,begin,elbow,.115f,.079f,branchSides,bark,h+11);
+            smoothTube(out,elbow,end,.079f,.032f,branchSides,bark,h+12);}
         const Rgb c=tint(leaf,.86f+.27f*random(h+4));
         const Point center=end+dir*.10f+Point{0,.30f*height,0};
         const Point radius{(.91f+.22f*random(h+5))*spread,(.78f+.17f*random(h+6))*height,(.92f+.15f*random(h+7))*spread};
