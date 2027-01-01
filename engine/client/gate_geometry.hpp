@@ -108,6 +108,45 @@ inline constexpr std::size_t trimBlockFaces=14,merlonFaces=30,parapetFaces=10;
 // Retain closed authoring geometry for topology checks, but skip these
 // proven interior-only quads in the static scene and caster meshes.
 inline bool trimVisibleFace(const Face& f) noexcept{return f.outward.y>-.99f||f.outward.x!=0.f||f.outward.z!=0.f;}
+// Five visible quads per component, identical to the old open-bottom
+// boxes. The single slope uses the existing triangle budget to model
+// dressed stone instead of spending it on flat vertical faces. Bottom
+// caps remain in the authoring mesh (buried in solid stone or ground).
+inline std::vector<Face> economyBlock(float x,float z,Profile bottom,Profile top,float tone){
+    std::vector<Face> out;out.reserve(6);
+    const auto a=horizontalRect(x,z,bottom),b=horizontalRect(x,z,top);
+    constexpr std::array<float,4> tint{.87f,.94f,.98f,.89f};
+    for(unsigned j=0;j<4;++j){
+        const unsigned k=(j+1)%4;
+        face(out,{a[j],a[k],b[k],b[j]},trimDirections[j],tone*tint[j],Surface::CutStone);
+    }
+    face(out,b,{0,1,0},tone,Surface::CutStone);
+    face(out,a,{0,-1,0},tone*.86f,Surface::CutStone);
+    return out;
+}
+inline std::vector<Face> economyPlinth(float x){
+    return economyBlock(x,gateZ,{0,1.45f,1.55f,0},{.55f,1.2f,1.2f,0},.91f);
+}
+inline std::vector<Face> economyCornice(float x){
+    return economyBlock(x,gateZ,{8.45f,1.2f,1.2f,0},{9.f,1.5f,1.5f,0},.94f);
+}
+inline std::vector<Face> economyBands(float x){
+    std::vector<Face> out;out.reserve(18);
+    for(float y:{1.15f,3.8f,6.55f}){
+        const auto block=economyBlock(x,gateZ,{y,1.2f,1.2f,0},{y+.14f,1.325f,1.325f,0},.94f);
+        out.insert(out.end(),block.begin(),block.end());
+    }
+    return out;
+}
+inline std::vector<Face> economyMerlons(float x){
+    std::vector<Face> out;out.reserve(24);
+    for(float dx:{-.96f,.96f})for(float dz:{-.96f,.96f}){
+        const auto block=economyBlock(x+dx,gateZ+dz,{9.f,.325f,.325f,0},
+            {9.75f,.265f,.265f,0},.99f);
+        out.insert(out.end(),block.begin(),block.end());
+    }
+    return out;
+}
 inline std::vector<Face> plinth(float x){
     std::vector<Face> out;out.reserve(trimBlockFaces);
     constexpr std::array<Profile,4> p{{{0,1.45f,1.55f,0},{.19f,1.45f,1.55f,0},

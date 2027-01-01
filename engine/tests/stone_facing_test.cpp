@@ -153,6 +153,30 @@ int main(){
                 assert(p.y>=y[i]&&p.y<=y[i]+.14f);
             }
     }
+    unsigned economyVisible=0,economySloped=0;
+    for(float x:{-6.f,6.f}){
+        for(const auto& group:{gate::economyPlinth(x),gate::economyCornice(x),gate::economyBands(x),gate::economyMerlons(x)}){
+            assert(group.size()%6==0);
+            for(std::size_t i=0;i<group.size();i+=6){
+                closed(group,i,6);unsigned visible=0,sloped=0;
+                for(std::size_t j=i;j<i+6;++j){
+                    const auto& f=group[j];
+                    assert(!f.photo&&f.material==Surface::CutStone);
+                    for(auto p:f.p){
+                        assert(std::abs(p.x-x)<=1.55f+.00001f&&std::abs(p.z-gate::gateZ)<=1.55f+.00001f);
+                        assert(p.y>=0.f&&p.y<=9.75f);
+                    }
+                    if(gate::trimVisibleFace(f))++visible;
+                    const auto n=gate::cross(f.p[2]-f.p[0],f.p[1]-f.p[0]);
+                    const float vertical=std::abs(n.y)/std::sqrt(gate::dot(n,n));
+                    if(vertical>.001f&&vertical<.999f)++sloped;
+                }
+                assert(visible==5&&sloped==4);economyVisible+=2*visible;economySloped+=2*sloped;
+            }
+        }
+    }
+    assert(economyVisible==180&&economySloped==144);
+    std::cout<<"Economy tower mouldings: "<<economyVisible<<" visible triangles, "<<economySloped<<" sloped; closed shells and original bounds PASS\n";
     // Actual closed five-corner cross sections, left/right mirrored
     // placement, bounded irregular ends, exactly two buried bottom
     // triangles. All 32 original stones stay inside their old plan.
