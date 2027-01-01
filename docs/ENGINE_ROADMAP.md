@@ -7024,3 +7024,92 @@ actual GPU and presentation. Keep the demonstrably better
 contact motion without claiming a rate increase or
 proven hardware regression; all measured full-loop
 frames exceed the 8.33 ms budget.
+
+### Scenic hillside mineral material
+
+An additional high-tier scenic Grass lobe reuses the existing
+locally bundled CC0 Rock Ground 02 diffuse/normal/AO/roughness
+textures on exposed sloped upland. Coverage fades from the
+24 m playable boundary to 34 m, depends on geometric slope
+and altitude, and fades out between 75 and 140 m of camera
+depth. Rotated five-metre world coordinates break the ordinary
+grass/road pattern; normal XY is transformed back to world
+X/Z and into the geometric normal's stable tangent frame.
+Existing near-meadow detail is blended rather than discarded.
+Weathered vertex pigment retains its regional color and
+strata; roughness and occlusion use the same packed detail
+map. No new texture allocation, render pass, mesh geometry,
+gameplay collision, decorations or lore. The normal
+correction and color fetch run only where coverage is
+nonzero. Actor and bark shaders never need this feature.
+`--scenic-mineral` selects the new shader;
+`--legacy-scenic-mineral` compiles it out.
+
+The actual GPU readback uses the existing photos on three
+sloped scenic samples: 23,529 changed pixels compared with
+the old program, 27,041 respond to alternate albedo and 951
+to alternate normal/ARM. Seven independent controls (flat
+playable and far patches, ordinary road, lower tiers and
+missing photo maps) have zero differing color channels;
+terrain specialization versus environment also matches
+exactly, no newly clipped channels. A preliminary actual
+fixed-camera QA on a steep original scenic hill at
+x=-6/z=-72 (temporary probe, not shipped) changes 358,199
+pixels and shows a more granular, mineral-colored slope
+instead of the broad green surface. Final geometry-tangent
+correction preserves the actual effect while avoiding
+compounding prior meadow normal relief. Actual normal
+High GLES3 screenshot changes 64,363 pixels, 2,627 by more
+than four channel values, not scenery or actor geometry.
+This is a modest surface-fidelity step; the surrounding
+scene is still stylized, not final target realism.
+
+Strict C++17 build; 37 unchanged UBSan direct native
+unit/asset checks, two asset copies, and JS8 plus JS smoke
+passed. Final actual High GLES3 screenshot SHA
+`c43ddaef6f0e50b9a8e7d57b549f7c3c9a8a2a2a2b0c44aa99ab033d856ec12a`.
+
+Final forced GLES2 High matches GLES3 exactly. The orbit
+probe changed 63,712 pixels compared to prior; final
+Medium touch and explicitly disabled High match their
+previous images exactly (`1388b28032e3559448c2fe9c637528e7eb690da4681a36d04e6f14f0e438f4f7`
+and `133da982162cf53ba579b3fc86985654656c05e805bbd87d8941c0b20fef026e`).
+Missing-road-photo on/off control is exact
+(`c05ab2cf39daa8aaff817a70cda7dceeb79c3553e1b704e6a126059e95b67d3b`);
+unified vs specialized High changes one channel by one.
+SDL software touch and three direct CPU client checks
+also passed on the preliminary material-only build;
+the final geometric-normal correction affects GPU code only.
+
+Measured 960×600 uncapped offscreen llvmpipe route, A=old
+scenic shader and B=mineral shader, 30 warm-up + 120
+measured frames in ABBA and reverse order:
+
+| Run | Loop mean / p50 / p95 ms | Render query mean ms |
+|---|---:|---:|
+| A | 40.900 / 37.305 / 65.154 | 40.256 |
+| B | 47.328 / 43.223 / 68.599 | 46.811 |
+| B | 53.800 / 50.261 / 84.752 | 52.799 |
+| A | 54.177 / 47.815 / 92.858 | 53.342 |
+| B | 50.241 / 44.780 / 80.933 | 49.387 |
+| A | 52.988 / 51.026 / 76.158 | 52.147 |
+| A | 37.694 / 35.528 / 55.758 | 37.311 |
+| B | 63.703 / 52.299 / 111.455 | 62.806 |
+
+Both retain exact workload digest 7208347505245228131 and
+camera/light index totals 2,607,720; final state x=0
+z=4.300 yaw=.733 defeated=1. All have 119/120 GPU queries.
+Average loop mean 46.440 vs 53.768 ms, GPU query
+45.764 vs 52.951 ms and mesh CPU 2.813 vs
+2.998 ms. Separate 120-frame static opaque + rock pass
+ABBA/reverse selected intervals: A 41.153, 30.785, 35.370, 40.925 ms,
+B 50.226, 47.146, 37.323, 41.881 ms; averages
+37.058 vs 44.144 ms.
+These do not measure isolated shader execution and are
+affected by host scheduling. Given the higher average
+full-loop and selected-stage time, the modest visual
+gain is retained as **opt-in** `--scenic-mineral`, not
+enabled by default; the default compiles out the extra
+material sampling and preserves previous images exactly.
+No physical FPS claim and all full-route frames exceed
+the target 8.33 ms.

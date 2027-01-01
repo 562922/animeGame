@@ -203,11 +203,11 @@ enum class MaterialPass {Unified,Environment,Actors,Terrain};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false,bool terrainReject=false,bool fastMeadowFrame=false){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false,bool terrainReject=false,bool fastMeadowFrame=false,bool scenicMineral=false){
     const char* specialization=pass==MaterialPass::Terrain?"#define AINCRAD_ENVIRONMENT_ONLY 1\n#define AINCRAD_TERRAIN_ONLY 1\n":
         pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
-    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(fastMeadowFrame&&pass==MaterialPass::Terrain?"#define AINCRAD_FAST_MEADOW_FRAME 1\n":"")+(terrainReject&&pass==MaterialPass::Terrain?"#define AINCRAD_TERRAIN_REJECT 1\n":"")+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
+    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(fastMeadowFrame&&pass==MaterialPass::Terrain?"#define AINCRAD_FAST_MEADOW_FRAME 1\n":"")+(terrainReject&&pass==MaterialPass::Terrain?"#define AINCRAD_TERRAIN_REJECT 1\n":"")+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+(scenicMineral&&pass!=MaterialPass::Actors?"#define AINCRAD_SCENIC_MINERAL 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
 uniform mediump int uDetail,uShadowQuality,uAtmosphere;
 #if defined(AINCRAD_TERRAIN_REJECT) && defined(GL_FRAGMENT_PRECISION_HIGH)
 uniform sampler2D uTerrainCoverage;
@@ -310,6 +310,22 @@ vec3 reliefNormal(vec3 n,float material){
     vec2 meadowUv=vPosition.xz/2.1;
     float meadowWeight=1.0-smoothstep(14.0,36.0,max(vDepth,0.0));
     vec2 photoUv=vPosition.xz/3.0;
+#ifdef AINCRAD_SCENIC_MINERAL
+    // Reuse the already loaded CC0 gravel/stone maps only on exposed
+    // scenic hills. High-detail playable meadow, ordinary roads, lower
+    // tiers and missing-photo paths keep their original material.
+    float mineralWeight=0.0;
+    vec3 mineralGeometry=n;
+    vec2 mineralUv=vec2(.80*vPosition.x-.60*vPosition.z,.60*vPosition.x+.80*vPosition.z)/5.0;
+    if(uDetail==2&&uPhotoGround==2&&uPhotoMeadow==2&&meadow){
+        float fringe=smoothstep(24.0,34.0,max(abs(vPosition.x),abs(vPosition.z)));
+        float grade=smoothstep(.006,.14,1.0-n.y);
+        float upland=smoothstep(1.5,12.0,vPosition.y);
+        float exposed=clamp(grade*(.58+.42*upland)+.18*upland,0.0,.88);
+        mineralWeight=fringe*exposed*mix(.45,1.0,1.0-meadowWeight)*(1.0-smoothstep(75.0,140.0,max(vDepth,0.0)));
+    }
+#endif
+
 #ifdef AINCRAD_NATURAL_MEADOW
     // Only the playable, flat high-detail verge samples road gravel.
     // Existing texture units and mipmaps are reused. Fade the shoulder
@@ -418,6 +434,21 @@ vec3 reliefNormal(vec3 n,float material){
         n=reliefNormal(n,material);
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
     }
+#ifdef AINCRAD_SCENIC_MINERAL
+    if(mineralWeight>0.0){
+        vec4 map=texture2D(uPhotoDetail,mineralUv);
+        vec2 r=(map.rg*255.0-128.0)/127.0*.84;
+        // The rotated world-planar material frame is converted back to
+        // the X/Z tangent axes before projection to the sloped surface.
+        vec2 xy=vec2(.80*r.x+.60*r.y,-.60*r.x+.80*r.y);
+        vec3 T=normalize(vec3(1.0,0.0,0.0)-mineralGeometry*mineralGeometry.x),B=normalize(cross(T,mineralGeometry));
+        vec3 photoNormal=normalize(T*xy.x+B*xy.y+mineralGeometry*sqrt(max(.02,1.0-dot(xy,xy))));
+        n=normalize(mix(n,photoNormal,mineralWeight));
+        roughness=mix(roughness,clamp(map.b,.18,1.0),mineralWeight);
+        occlusion=mix(occlusion,mix(.60,1.0,map.a),mineralWeight);
+        direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
+    }
+#endif
     #endif
     float hemi=0.5+0.5*n.y;
     vec3 surface=vColor.rgb;
@@ -471,8 +502,23 @@ vec3 reliefNormal(vec3 n,float material){
             }
 #endif
             surface=mix(broadColor,closeColor,meadowWeight);
-            if(uPhotoMeadow==2)occlusion=mix(1.0,mix(.66,1.0,ground.a),meadowWeight);
+            if(uPhotoMeadow==2){
+#ifdef AINCRAD_SCENIC_MINERAL
+                occlusion*=mix(1.0,mix(.66,1.0,ground.a),meadowWeight);
+#else
+                occlusion=mix(1.0,mix(.66,1.0,ground.a),meadowWeight);
+#endif
+            }
         }
+#ifdef AINCRAD_SCENIC_MINERAL
+        if(mineralWeight>0.0){
+            vec3 rock=texture2D(uPhotoDiffuse,mineralUv).rgb;
+            // Let the weathered vertex palette retain its regional hue
+            // and large-scale strata while introducing real mineral detail.
+            rock*=clamp(vColor.rgb/vec3(.45,.46,.38),vec3(.72),vec3(1.28));
+            surface=mix(surface,rock,mineralWeight);
+        }
+#endif
 #ifdef AINCRAD_NATURAL_MEADOW
         if(verge>0.0){
             surface=mix(surface,texture2D(uPhotoDiffuse,photoUv).rgb,verge);
