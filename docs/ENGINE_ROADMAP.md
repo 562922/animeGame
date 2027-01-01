@@ -7296,3 +7296,91 @@ compact High path. Use `--flat-conifers` for the old branch
 lighting and `--rounded-conifers` to select the new version;
 `--layered-conifers` and `--legacy-conifers` remain independent.
 No physical device or 120 FPS claim is made.
+
+### Jan 1: spread High meadow micro-patches
+
+The placed High grass tufts previously concentrated most leaves
+near a single root. Their bases left the ground looking like a
+set of isolated tall spikes even when the anchor grid was dense.
+The new spread template retains the four original curved core
+strips exactly (36 vertices), but reallocates the remaining nine
+triangles from three two-face ribbons and three fine wisps into
+nine independently rooted peripheral leaves. Medium-height
+outward leaves, lower oblique leaves between the fans and shorter
+replanted wisps make a more varied base beneath the taller,
+unchanged core. The blade normals are computed from each actual
+triangle. Every new X/Z coordinate is a convex combination of
+prior curved/fine points, and every new tip remains within the
+original height envelope; the existing instance positions, sizes,
+colors, patches, bounds, LOD policies and source layouts therefore
+need no changes. There are still exactly 21 triangles and 63
+vertices per High tuft, four triangles in Low, and identical
+instance records, shader operations, texture bindings and draws.
+
+Native UBSan tests verify 13 distinct leaves rather than ten.
+The mean local radius of root vertices increases from .08725 to
+.14870, with unchanged core, lower, legacy and opt-out geometry.
+Across twelve orthographic views at varying elevations/yaws,
+union coverage is 28,855 vs 27,883 sampled pixels (96.63% of
+previous), while the lower band rises from 10,105 to 13,355
+(+32.16%). All spread vertices in all 11,035 tested instances
+stay inside the existing conservative wind-expanded nominal and
+seamless patch bounds and the original field margins. The 45
+camera/preset selection test maintains the original anchors,
+prefixes and conservative culling.
+
+The actual High instanced readback uses the same camera, yaw,
+wind states, instances, lighting and 21-triangle buffers for
+both Fine and Spread. Across eight views, coverage increases
+from 6,179 to 6,295 pixels, basal region coverage from 1,959 to
+2,987 (+52.48%), 3,082 mask differences and 593 changes at
+commonly covered pixels. Existing lit/unlit comparison still
+has no silhouette differences and cached wind redraws pass.
+Ordinary High gameplay capture changes 13,596 pixels by more
+than three channel values (14,256 any difference; mean absolute
+.77913/255). The visible grass feet are fuller and more varied
+without changing the number of plants or gameplay.
+A temporary near-ground preview camera (not shipped) magnifies
+the more varied, lower, independently planted leaves; its A/B
+capture changes 79,007 pixels above the same threshold
+(84,242 any, mean 4.49586/255). The fixed gameplay camera and
+simulation logic remain unchanged.
+
+Actual High spread captures are byte-identical on GLES3,
+forced GLES2 and no-culling; Medium/touch and software fallback
+remain byte-identical to main. Disabling dense instancing or
+selecting legacy tufts preserves the corresponding exact
+images regardless of this option. The strict C++17 build,
+37 native UBSan invocations (including the conservative
+spread bounds), two copied-asset checks, three direct
+actor/input/mesh checks, eight JS tests and legacy smoke pass.
+
+Twenty-four sequential 960x600 uncapped offscreen llvmpipe
+route runs (three groups of eight, ABBA/BAAB and reverse order,
+30 warmup/120 recorded frames) all retain submitted-count
+digest 7208347505245228131, camera/light actor indices
+2,607,720 each, grass peak 2,477 instances / 24,800 triangles /
+79,264 instance upload bytes / two draws, 4,295,680 total
+uploaded bytes with 93 upload/147 cache-reuse draws, 119/120
+completed queries and identical final gameplay state.
+
+| Four-run mean per path, ms | Fine | Spread |
+| --- | ---: | ---: |
+| Initial whole loop | 51.331 | 56.916 |
+| Initial GPU whole-render | 50.410 | 56.095 |
+| Initial mesh CPU | 2.453 | 2.502 |
+| Reverse-order retest whole loop | 63.089 | 66.605 |
+| Retest GPU whole-render | 61.959 | 65.483 |
+| Retest mesh CPU | 2.170 | 2.646 |
+| Selected dense-grass GPU interval | 3.797 | 3.996 |
+| Whole loop during selected diagnostics | 54.651 | 55.339 |
+
+The driver/host measurements vary substantially; they do not
+isolate shader cost or establish a physical-device regression.
+Even so, despite the fixed triangle/instance budget, the two
+whole-render sets and the selected interval were slower on
+average. Adding visibly more basal coverage can increase
+fragment work, so retain this as an **opt-in High visual option**
+(`--spread-meadow`) and keep the prior Fine default
+(`--legacy-meadow-spread`). No claim of 120 FPS or physical
+GPU performance.

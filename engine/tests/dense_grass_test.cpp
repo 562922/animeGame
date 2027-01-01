@@ -104,6 +104,57 @@ int main(){
         const auto area=flora::cross(fine[i+1].p-fine[i].p,fine[i+2].p-fine[i].p);
         assert(flora::dot(area,area)>1e-10f);
     }
+    const auto spread=spreadLitTuft(true,true,true,true),spreadRepeat=spreadLitTuft(true,true,true,true);
+    const auto spreadOff=spreadLitTuft(true,true,true,false),spreadLow=spreadLitTuft(false,true,true,true);
+    const auto spreadLegacy=spreadLitTuft(true,false,true,true),spreadCurved=spreadLitTuft(true,true,false,true);
+    assert(spreadLeaves==13&&spread.size()==fine.size()&&spread.size()==63);
+    for(unsigned i=0;i<spread.size();i++){
+        assert(exact(spread[i],spreadRepeat[i])&&exact(spreadOff[i],fine[i])&&exact(spreadLegacy[i],highLit[i])&&exact(spreadCurved[i],curvedLit[i]));
+        if(i<lowBlades*9u)assert(exact(spread[i],fine[i]));
+        const auto& v=spread[i];assert(v.p.y>=0.f&&v.p.y<=1.f&&std::hypot(v.p.x,v.p.z)<=localRadius);
+        assert(std::abs(flora::dot(v.n,v.n)-1.f)<1e-5f&&v.tint>=.85f&&v.tint<=1.12f);
+    }
+    for(unsigned i=0;i<spreadLow.size();i++)assert(exact(spreadLow[i],fineLow[i]));
+    for(unsigned i=lowBlades*9u;i<spread.size();i+=3u){
+        const auto a=spread[i],b=spread[i+1],c=spread[i+2];
+        const auto n=flora::cross(b.p-a.p,c.p-a.p);
+        assert(a.p.y==0.f&&b.p.y==0.f&&c.p.y>.22f&&flora::dot(n,n)>1e-10f);
+        assert(flora::dot(flora::unit(n),a.n)>.999f&&equal(a.n,b.n)&&equal(b.n,c.n));
+    }
+    const auto rootMean=[](const auto& mesh){
+        double sum=0;unsigned roots=0;
+        for(const auto& v:mesh)if(v.p.y==0.f){sum+=std::hypot(v.p.x,v.p.z);++roots;}
+        return sum/roots;
+    };
+    assert(rootMean(spread)>rootMean(fine)*1.55);
+    // Rasterize the union of projected triangles (not their sum) in
+    // twelve oblique views. The spread design should fill the lower
+    // canopy while preserving comparable whole-tuft coverage.
+    const auto coverage=[](const auto& mesh,float az,float el){
+        const float s=std::sin(az),c=std::cos(az),ce=std::cos(el),se=std::sin(el);
+        struct P{float x,y;};const auto project=[&](Point p){return P{p.x*c-p.z*s,p.y*ce-(p.x*s+p.z*c)*se};};
+        std::vector<P> vertices;for(const auto& v:mesh)vertices.push_back(project(v.p));
+        const auto side=[](P a,P b,P c){return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);};
+        unsigned covered=0,basal=0;constexpr unsigned N=192;
+        for(unsigned y=0;y<N;y++)for(unsigned x=0;x<N;x++){
+            const P p{(float(x)+.5f)/N*1.5f-.75f,(float(y)+.5f)/N*1.5f-.75f};
+            for(unsigned j=0;j<vertices.size();j+=3){
+                const auto a=side(vertices[j],vertices[j+1],p),b=side(vertices[j+1],vertices[j+2],p),d=side(vertices[j+2],vertices[j],p);
+                if((a>=0&&b>=0&&d>=0)||(a<=0&&b<=0&&d<=0)){++covered;basal+=p.y<.25f;break;}
+            }
+        }
+        return std::pair<unsigned,unsigned>{covered,basal};
+    };
+    unsigned oldOccupied=0,oldNearGround=0,newOccupied=0,newNearGround=0;
+    for(float el:{.2f,.65f,1.1f})for(float az:{0.f,.75f,1.5f,2.3f}){
+        const auto a=coverage(fine,az,el),b=coverage(spread,az,el);
+        assert(b.first*100>a.first*80&&b.first*100<a.first*125);
+        oldOccupied+=a.first;oldNearGround+=a.second;newOccupied+=b.first;newNearGround+=b.second;
+    }
+    assert(newOccupied*100>oldOccupied*93&&newNearGround*100>oldNearGround*125);
+    std::cout<<"Spread High meadow: 13 leaves/21 triangles, root radius "<<rootMean(fine)<<" -> "<<rootMean(spread)
+        <<"; projected union "<<oldOccupied<<"/"<<newOccupied<<"; basal "<<oldNearGround<<"/"<<newNearGround
+        <<"; core, low and opt-out exact PASS\n";
     std::cout<<"Fine meadow High: ten distinct leaves, 21 triangles, exact core and low, narrow outer ribbon/tip and wisp bounds PASS\n";
     std::cout<<"Curved high blades: exact 21/4 triangle budget, low mesh/lighting parity, narrow roots, shared anchor/tips and conservative bounds PASS\n";
     // Shader uses the same inverse-transpose as a scaled/rotated/sheared
@@ -244,12 +295,13 @@ int main(){
     assert(std::abs(area-(48.f-7.2f)*48.f)<.001f);
 
     assert(field.instances.size()==again.instances.size()&&field.instances.size()>patchCount*maxLow*2);
-    std::vector<Point> finePositions;finePositions.reserve(fine.size());for(const auto& v:fine)finePositions.push_back(v.p);
+    std::vector<Point> finePositions,spreadPositions;finePositions.reserve(fine.size());for(const auto& v:fine)finePositions.push_back(v.p);
+    spreadPositions.reserve(spread.size());for(const auto& v:spread)spreadPositions.push_back(v.p);
     for(const auto& patch:field.patches){
         for(std::size_t i=patch.first;i<patch.first+patch.high;i++){
             const auto& a=field.instances[i],&b=again.instances[i];
             assert(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.cs==b.cs&&a.sn==b.sn&&a.width==b.width&&a.height==b.height&&a.r==b.r&&a.g==b.g&&a.b==b.b);
-            for(const auto& geometry:{high,curved,finePositions})for(const auto v:geometry){
+            for(const auto& geometry:{high,curved,finePositions,spreadPositions})for(const auto v:geometry){
                 const auto p=transformed(a,v);
                 assert(p.x-windRadius>=patch.bounds.lo.x-.0001f&&p.x+windRadius<=patch.bounds.hi.x+.0001f);
                 assert(p.z-windRadius>=patch.bounds.lo.z-.0001f&&p.z+windRadius<=patch.bounds.hi.z+.0001f);
@@ -290,7 +342,7 @@ int main(){
             assert(a.cs==c.cs&&a.sn==c.sn&&a.y==c.y&&a.a==interpolatedSky(a.x,a.z));
             legacySeamRoots+=onSeam(c);newSeamRoots+=onSeam(a);
             shifted+=a.x!=c.x||a.z!=c.z;
-            for(const auto& geometry:{high,curved,finePositions})for(const auto v:geometry){
+            for(const auto& geometry:{high,curved,finePositions,spreadPositions})for(const auto v:geometry){
                 const auto q=transformed(a,v);
                 assert(q.x-windRadius>=p.bounds.lo.x-.0001f&&q.x+windRadius<=p.bounds.hi.x+.0001f);
                 assert(q.z-windRadius>=p.bounds.lo.z-.0001f&&q.z+windRadius<=p.bounds.hi.z+.0001f);

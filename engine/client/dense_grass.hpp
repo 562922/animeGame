@@ -117,6 +117,55 @@ inline std::vector<BladeVertex> fineLitTuft(bool detailed,bool curved=true,bool 
     }
     return out;
 }
+// Ground-cover micro-patch: keep the four curved core blades, but
+// allocate the remaining nine triangles to nine separate, shorter
+// leaves growing between them. The peripheral roots spread outward
+// instead of all emerging from a tight central point. Every new X/Z
+// coordinate is a convex combination of existing template points:
+// no larger culling envelope, instance width or extra anchor is needed.
+inline constexpr unsigned spreadLeaves=lowBlades+9;
+inline std::vector<BladeVertex> spreadLitTuft(bool detailed,bool curved=true,bool fine=true,bool spread=true){
+    const auto reference=fineLitTuft(detailed,curved,fine);
+    if(!detailed||!curved||!fine||!spread)return reference;
+    const auto full=litTuft(true,true);
+    std::vector<BladeVertex> out;out.reserve(reference.size());
+    out.insert(out.end(),reference.begin(),reference.begin()+lowBlades*9u);
+    const auto mixPoint=[](Point a,Point b,float t){return a*(1.f-t)+b*t;};
+    const auto append=[&](Point a,Point b,Point tip,float tint){
+        a.y=b.y=0.f;
+        const auto n=flora::unit(flora::cross(b-a,tip-a));
+        out.insert(out.end(),{{a,n,tint*.96f},{b,n,tint*.96f},{tip,n,tint}});
+    };
+    for(unsigned i=0;i<3;i++){
+        const unsigned j=(lowBlades+i)*9u,next=(lowBlades+(i+1)%3u)*9u;
+        const auto a=full[j].p,b=full[j+1].p,left=full[j+5].p,right=full[j+2].p;
+        const Point root=(a+b)*.5f,mid=(left+right)*.5f,tip=full[j+8].p;
+        const Point neighbor=(full[next+5].p+full[next+2].p)*.5f;
+        const auto seed=9127u+i*197u;
+        // A medium peripheral leaf, rooted partway toward the old
+        // shoulder. Unlike the old pointed sheath it has a real base.
+        Point outer=tip;outer.y*=.68f+.12f*random(seed+1u);
+        append(mixPoint(a,left,.48f),mixPoint(b,right,.48f),outer,
+            .94f+.12f*random(seed+9u));
+        // A low leaf pointing obliquely into the gap between two fans.
+        // Convex combinations use only prior coordinates, including
+        // the neighboring shoulder/tip; the two base endpoints straddle
+        // a radial line rather than the preceding leaf's tangent line.
+        Point diagonal=mixPoint(mid,full[next+8].p,.48f);
+        diagonal.y=.35f+.14f*random(seed+15u);
+        const auto inner=mixPoint(mixPoint(root,mid,.66f),neighbor,.25f);
+        const auto outside=mixPoint(mixPoint(mid,tip,.12f),neighbor,.25f);
+        append(inner,outside,diagonal,.90f+.10f*random(seed+21u));
+        // Replant the fine blade farther out in the same old footprint.
+        const auto k=lowBlades*9u+fineRibbons*6u+i*3u;
+        auto wisp=reference[k+2].p;
+        wisp.y*=.58f+.16f*random(seed+31u);
+        append(mixPoint(reference[k].p,reference[k+2].p,.37f),
+            mixPoint(reference[k+1].p,reference[k+2].p,.37f),wisp,
+            .97f+.10f*random(seed+37u));
+    }
+    return out;
+}
 struct Instance {
     float x{},y{},z{},cs{},sn{},width{},height{};
     std::uint8_t r{},g{},b{},a{255};
