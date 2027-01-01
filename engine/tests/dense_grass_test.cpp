@@ -1,9 +1,10 @@
 #include "../client/dense_grass.hpp"
+#include "../client/grass_pigment.hpp"
 #include <cassert>
 #include <iostream>
 using namespace aincrad_render;
 using namespace dense_grass;
-int main(){
+int main(int argc,char** argv){
     const auto high=tuft(true,false),low=tuft(false,false);
     assert(high.size()==highBlades*9&&low.size()==lowBlades*3);
     for(const auto& list:{high,low})for(std::size_t i=0;i<list.size();i+=3){
@@ -157,6 +158,66 @@ int main(){
         <<"; core, low and opt-out exact PASS\n";
     std::cout<<"Fine meadow High: ten distinct leaves, 21 triangles, exact core and low, narrow outer ribbon/tip and wisp bounds PASS\n";
     std::cout<<"Curved high blades: exact 21/4 triangle budget, low mesh/lighting parity, narrow roots, shared anchor/tips and conservative bounds PASS\n";
+    // Pigment UV stream is independent from the old static geometry.
+    // Validate every supported shape path and every shared corner in
+    // each individual blade (not across independent blades).
+    unsigned uvVertices=0,sharedUVs=0;
+    for(bool detail:{false,true})for(bool curve:{false,true})for(bool fineMode:{false,true})for(bool spreadMode:{false,true}){
+        const auto mesh=spreadLitTuft(detail,curve,fineMode,spreadMode);
+        const auto uv=bladeUVs(detail,curve,fineMode,spreadMode);
+        assert(uv.size()==mesh.size());
+        std::vector<unsigned> strides;
+        if(!detail)strides.assign(lowBlades,3);
+        else if(!curve||!fineMode)strides.assign(highBlades,9);
+        else {
+            strides.assign(lowBlades,9);
+            if(spreadMode)strides.insert(strides.end(),9,3);
+            else {strides.insert(strides.end(),fineRibbons,6);strides.insert(strides.end(),fineWisps,3);}
+        }
+        unsigned offset=0;
+        for(const auto stride:strides){
+            bool root=false,tip=false;
+            for(unsigned i=offset;i<offset+stride;i++){
+                const auto q=uv[i];assert(std::isfinite(q[0])&&std::isfinite(q[1])&&q[0]>=0&&q[0]<=1&&q[1]>=0&&q[1]<=1);
+                root|=q[1]==0.f;tip|=q[1]==1.f;
+                if(mesh[i].p.y==0.f)assert(q[1]==0.f);
+                for(unsigned j=offset;j<i;j++)if(equal(mesh[i].p,mesh[j].p)){assert(q==uv[j]);++sharedUVs;}
+                ++uvVertices;
+            }
+            for(unsigned i=offset;i<offset+stride;i+=3){
+                const auto a=uv[i],b=uv[i+1],c=uv[i+2];
+                assert(std::abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))>1e-5f);
+            }
+            assert(root&&tip);offset+=stride;
+        }
+        assert(offset==mesh.size());
+    }
+    assert(uvVertices>500&&sharedUVs>100);
+    std::vector<std::uint8_t> pigmentRaw(grass_pigment::rgbBytes+12,128);
+    std::copy(grass_pigment::magic.begin(),grass_pigment::magic.end(),pigmentRaw.begin());
+    const auto rehash=[&](){
+        const auto checksum=groundChecksum(pigmentRaw.data()+12,grass_pigment::rgbBytes);
+        for(unsigned i=0;i<4;i++)pigmentRaw[8+i]=std::uint8_t(checksum>>(8*i));
+    };
+    rehash();assert(grass_pigment::decode(pigmentRaw));
+    pigmentRaw.back()=0;assert(!grass_pigment::decode(pigmentRaw));rehash();assert(!grass_pigment::decode(pigmentRaw));
+    pigmentRaw.back()=128;rehash();pigmentRaw[0]^=1;assert(!grass_pigment::decode(pigmentRaw));
+    pigmentRaw[0]^=1;pigmentRaw.pop_back();assert(!grass_pigment::decode(pigmentRaw));
+    assert(!grass_pigment::load("nonexistent-grass-pigment.pigment"));
+    if(argc>1){
+        const auto real=grass_pigment::load(argv[1]);assert(real&&real->rgb.size()==grass_pigment::rgbBytes);
+        const auto range=std::minmax_element(real->rgb.begin(),real->rgb.end());
+        assert(*range.second-*range.first>60);
+        unsigned longitudinal=0,across=0;
+        for(unsigned y=1;y<grass_pigment::height;y++)for(unsigned x=0;x<grass_pigment::width;x++){
+            const auto j=(y*grass_pigment::width+x)*3u;
+            longitudinal+=std::abs(int(real->rgb[j])-int(real->rgb[j-grass_pigment::width*3u]))>3;
+            if(x>0)across+=std::abs(int(real->rgb[j])-int(real->rgb[j-3]))>3;
+        }
+        assert(longitudinal>100&&across>100);
+        std::cout<<"Grass pigment asset: "<<longitudinal<<" longitudinal and "<<across<<" transverse red variations; bounded RGB, no alpha PASS\n";
+    }
+    std::cout<<"Grass independent pigment UV: "<<uvVertices<<" vertices, "<<sharedUVs<<" identical shared corners, all 16 shape paths PASS\n";
     // Shader uses the same inverse-transpose as a scaled/rotated/sheared
     // surface, multiplied by width*height to avoid reciprocals.
     for(const auto& v:highLit)for(float w:{.2f,.48f})for(float h:{.12f,.5f})for(float a:{0.f,.9f,2.1f}){

@@ -147,7 +147,7 @@ if(BUILD_TESTING AND TARGET SDL2::SDL2)
 endif()
 # The small CC0 native payload is a build-time asset, not an online dependency.
 if(TARGET project-aincrad)
-  set_property(TARGET project-aincrad APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/rock_ground_02.ground" "${CMAKE_CURRENT_SOURCE_DIR}/assets/ground037.ground" "${CMAKE_CURRENT_SOURCE_DIR}/assets/meadow_turf.ground")
+  set_property(TARGET project-aincrad APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/rock_ground_02.ground" "${CMAKE_CURRENT_SOURCE_DIR}/assets/ground037.ground" "${CMAKE_CURRENT_SOURCE_DIR}/assets/meadow_turf.ground" "${CMAKE_CURRENT_SOURCE_DIR}/assets/grass_blade.pigment")
   add_custom_command(TARGET project-aincrad POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:project-aincrad>/assets"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -159,6 +159,9 @@ if(TARGET project-aincrad)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/meadow_turf.ground"
       "$<TARGET_FILE_DIR:project-aincrad>/assets/meadow_turf.ground"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/grass_blade.pigment"
+      "$<TARGET_FILE_DIR:project-aincrad>/assets/grass_blade.pigment"
     VERBATIM)
 endif()
 if(BUILD_TESTING)
@@ -183,7 +186,8 @@ if(BUILD_TESTING)
   else()
     target_compile_options(cardinal-dense-grass-tests PRIVATE -UNDEBUG)
   endif()
-  add_test(NAME cardinal-dense-grass COMMAND cardinal-dense-grass-tests)
+  add_test(NAME cardinal-dense-grass COMMAND cardinal-dense-grass-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/grass_blade.pigment")
 endif()
 if(BUILD_TESTING)
   add_executable(cardinal-organic-flora-tests tests/organic_flora_test.cpp)

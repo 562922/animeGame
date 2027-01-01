@@ -7505,3 +7505,111 @@ operations, geometry and draw workload, the composite is
 the **default meadow material**, with
 `--legacy-meadow-material` retaining the exact prior
 visuals. No physical 120 FPS claim.
+
+### Jan 1: original High grass with CC0 blade pigment
+
+Actual close views showed the authored grass blades as uniform
+green polygons even after the ground material and branch shapes
+improved. The optional High pigment path applies the relative
+longitudinal color of one verified source leaf interior from
+Poly Haven's CC0 Grass Medium 02 image maps. The exact files,
+source crop, deterministic offline rectification and license are
+recorded in [the asset README](../engine/assets/README.md).
+The original local mesh, blade frame lighting, instance RGB and
+wind still determine all geometry, illumination and silhouette.
+There is no alpha test, no added instance record, no added
+triangle and no extra grass batch. The source is a small
+32 × 128 RGB8 tile with a checked twelve-byte header
+(12,300 bytes on disk); a single selected High UV stream adds
+63 × 8 = 504 bytes of immutable vertex input. The optional
+separate High program adds one mip-filtered pigment lookup
+faded smoothly with depth 12–24 m. Low uses the prior program
+and geometry and does not sample or bind the new UV stream.
+
+The deterministic rectification encodes neutral pigment as 128
+and preserves the leaf's local hue, translucent-looking vein
+variation and tip weathering without replacing the original
+world ecological palette. Its RGB values remain inside the
+bounded decoder range; the file contains no coverage/alpha
+data. Two independent preparations produced identical bytes.
+The native test verifies 600 UV vertices across all sixteen
+detailed/curved/fine/spread combinations, 256 exact shared
+corners, nondegenerate UV triangles, exact root/tip parameter
+anchors and unchanged geometry/normal/instance layouts.
+The actual pigment map has 1,434 longitudinal and 974
+transverse red-channel variations above three encoded values;
+the loader rejects wrong magic, size, checksum and out-of-range
+pigment values.
+
+The actual High instancing diagnostic at four rotations and
+two wind states covers 8,877 pixels, changing at least one RGB
+channel by more than three in 4,866. The two programs have
+exactly identical silhouette masks in all eight views and
+every cached repeat matches; eight additional far-distance
+fade controls are byte-identical. Existing untextured lighting
+and geometry readbacks still run against their exact previous
+program. An ordinary High gameplay capture changes 13,478
+pixels by more than three channel levels (23,014 any, mean
+.17891/255), and a temporary close scenic camera (not shipped)
+changes 89,401 above three (161,711 any, mean 1.36034/255).
+The latter shows naturally varying color across and along
+the blade rather than a uniformly painted face.
+
+Actual High photo blade captures are identical on GLES3 and
+forced GLES2
+(`9056682cf80a48fbca238d87a1d144db550a9dc25f17aa8d2e9732b45fd97918`).
+The original material is reproduced exactly when the asset is
+missing or corrupt; High without the optional pigment matches
+the previous turf/material capture, and the no-dense-grass A/B,
+Medium/touch and software fallback have exact original bytes.
+The spread, legacy-tuft and legacy blade-light combinations
+also pass all actual pigment mask, repeat and fade tests.
+The strict C++17 build, 38 native UBSan invocations, two
+copied-asset checks, three direct actor/input/mesh checks and
+eight JS tests plus legacy smoke pass.
+
+Sixteen sequential 960x600 uncapped offscreen llvmpipe route
+runs (eight whole-render and eight selected grass query runs,
+four per path per group in ABBA/BAAB order, 30 warmup/120
+recorded frames) retain exact submitted digest
+7208347505245228131, camera/light actor indices 2,607,720
+each, grass peak 2,477 instances / 24,800 triangles / two
+draws / 79,264 bytes peak instance upload, 4,295,680 total
+upload bytes and 93 upload/147 reuse draws, 119/120 completed
+queries and identical final gameplay state.
+
+| Four-run mean per path, ms | Original blade | Photo pigment |
+| --- | ---: | ---: |
+| Whole loop | 57.770 | 53.135 |
+| Whole GPU query | 56.603 | 52.394 |
+| Mesh CPU | 2.431 | 2.541 |
+| Selected dense-grass interval | 3.732 | 2.582 |
+| Whole loop during selected interval | 46.304 | 38.224 |
+
+Those route measurements vary greatly with software host
+scheduling, and do not establish that the additional
+fragment sample is free. A more tightly paired, temporary
+same-process test (not shipped) alternated the two actual
+grass programs with the same full 960x600 framebuffer,
+actual near/ordinary selected instanced High and Low
+geometry, wind phase, palette and cache. For each camera and
+each of three independent runs it used 16 ABBA/BAAB blocks,
+32 completed draws per path (after warmup), explicit
+completion synchronization for this diagnostic only.
+Ordinary view coverage is 43,299 pixels, 16,297 relit,
+2,257 instances/21,234 triangles/two draws; close view
+coverage 183,331, 101,342 relit, 2,354 instances/29,697
+triangles/two draws. Both masks were exactly unchanged.
+The old/new mean synchronized draw times across the three
+runs are 6.861 vs 8.979 ms at the ordinary view and 12.018
+vs 16.568 ms close. Individual paired block median deltas
+are +.654 to +1.782 ms and +3.802 to +5.717 ms respectively.
+This indicates a consistent cost in this controlled
+software-renderer diagnostic, not a physical GPU rate.
+
+The photo blade material is therefore **opt-in**
+(`--photo-grass-blades`), retaining the fully untextured
+default (`--legacy-grass-pigment`). Future work should bake
+representative per-vertex pigment from the validated source
+into the existing blade tint channel as a cheaper partial
+approximation. No physical device or 120 FPS claim.

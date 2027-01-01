@@ -166,6 +166,34 @@ inline std::vector<BladeVertex> spreadLitTuft(bool detailed,bool curved=true,boo
     }
     return out;
 }
+// Independent static UV stream for the optional High pigment program.
+// Keep every position/normal/tint byte and the instance layout exact.
+// Each blade's V runs from its own root to tip, and the transverse
+// U follows the authored left/right points; shared triangle corners
+// agree exactly. No new attribute is used by the untextured program.
+using BladeUV=std::array<float,2>;
+static_assert(sizeof(BladeUV)==8,"Grass pigment UV layout");
+inline std::vector<BladeUV> bladeUVs(bool detailed,bool curved=true,bool fine=true,bool spread=false){
+    const auto mesh=spreadLitTuft(detailed,curved,fine,spread);
+    std::vector<BladeUV> uv;uv.reserve(mesh.size());
+    const auto tri=[&]{uv.insert(uv.end(),{{0,0},{1,0},{.5f,1}});};
+    const auto full=[&]{
+        const auto k=uv.size();
+        const float v=std::clamp(mesh[k+2].p.y/std::max(mesh[k+8].p.y,.001f),0.f,1.f);
+        uv.insert(uv.end(),{{0,0},{1,0},{1,v},{0,0},{1,v},{0,v},{0,v},{1,v},{.5f,1}});
+    };
+    if(!detailed){for(unsigned i=0;i<lowBlades;i++)tri();return uv;}
+    if(!curved||!fine){for(unsigned i=0;i<highBlades;i++)full();return uv;}
+    for(unsigned i=0;i<lowBlades;i++)full();
+    if(spread){for(unsigned i=0;i<9;i++)tri();return uv;}
+    for(unsigned i=0;i<fineRibbons;i++){
+        const auto k=uv.size();
+        const float v=std::clamp(mesh[k+1].p.y/std::max(mesh[k+5].p.y,.001f),0.f,1.f);
+        uv.insert(uv.end(),{{.5f,0},{1,v},{0,v},{0,v},{1,v},{.5f,1}});
+    }
+    for(unsigned i=0;i<fineWisps;i++)tri();
+    return uv;
+}
 struct Instance {
     float x{},y{},z{},cs{},sn{},width{},height{};
     std::uint8_t r{},g{},b{},a{255};

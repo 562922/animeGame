@@ -868,10 +868,14 @@ varying mediump float vDepth;
 // Compact instanced opaque foliage. Only the shared tuft geometry is
 // per-vertex; the four standard attributes carry local position, origin,
 // rotation/size and normalized per-instance color. No material sampling.
-inline std::string grassVertex(bool lighting=false,bool sky=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+(sky?"#define AINCRAD_GRASS_SKY 1\n":"")+R"GLSL(attribute vec3 aPosition;
+inline std::string grassVertex(bool lighting=false,bool sky=false,bool pigment=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+(sky?"#define AINCRAD_GRASS_SKY 1\n":"")+(pigment?"#define AINCRAD_BLADE_PIGMENT 1\n":"")+R"GLSL(attribute vec3 aPosition;
 attribute vec3 aNormal;
 attribute vec4 aColor;
 attribute vec4 aMaterial;
+#ifdef AINCRAD_BLADE_PIGMENT
+attribute vec2 aRotation; // blade-local pigment UV
+varying mediump vec2 vBladeUv;
+#endif
 #ifdef AINCRAD_BLADE_LIGHT
 attribute vec4 aInstance; // authored local normal + stable blade tint
 varying mediump vec3 vBladeSun;
@@ -897,6 +901,9 @@ varying mediump float vDepth;
     vec2 wind=vec2(.042*sin(wave),.022*cos(wave))*bend;
     vec3 p=aNormal+vec3(rotated.x+wind.x,aPosition.y*aColor.w,rotated.y+wind.y);
     vShadow=lightCoordinates(p);
+#ifdef AINCRAD_BLADE_PIGMENT
+    vBladeUv=aRotation;
+#endif
 #ifdef AINCRAD_GRASS_SKY
     vGrass.a=uGrassSky!=0?aMaterial.a:1.0;
 #endif
@@ -926,7 +933,11 @@ varying mediump float vDepth;
         (f+n)/(f-n)*z-2.0*f*n/(f-n),z);
     vDepth=z;
 })GLSL";}
-inline std::string grassFragment(bool lighting=false,bool sky=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+(sky?"#define AINCRAD_GRASS_SKY 1\n":"")+precision+R"GLSL(uniform sampler2D uShadowMap;
+inline std::string grassFragment(bool lighting=false,bool sky=false,bool pigment=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+(sky?"#define AINCRAD_GRASS_SKY 1\n":"")+(pigment?"#define AINCRAD_BLADE_PIGMENT 1\n":"")+precision+R"GLSL(uniform sampler2D uShadowMap;
+#ifdef AINCRAD_BLADE_PIGMENT
+uniform sampler2D uBladePigment;
+varying mediump vec2 vBladeUv;
+#endif
 uniform mediump int uShadowQuality,uAtmosphere;
 uniform mediump vec2 uShadowTexel;
 #ifdef AINCRAD_GRASS_SKY
@@ -976,6 +987,15 @@ float visibility(vec3 L){
     // Leaf roots and tips have original tonal variation; a softly
     // upward diffuse normal avoids metallic specular and extra samplers.
     vec3 srgb=sqrt(max(base*(GRASS_AMBIENT+direct*vec3(.94,.85,.64)),vec3(0.0)));
+#endif
+#ifdef AINCRAD_BLADE_PIGMENT
+    // Relative source pigment: 128 is neutral, no alpha test, normal
+    // or geometry change. Preserve instance palette and lighting.
+    float weight=1.0-smoothstep(12.0,24.0,max(vDepth,0.0));
+    if(weight>0.0){
+        vec3 pigment=texture2D(uBladePigment,vBladeUv).rgb*(255.0/128.0);
+        srgb*=mix(vec3(1.0),pigment,.82*weight);
+    }
 #endif
     gl_FragColor=vec4(applyAerial(srgb,vDepth,uAtmosphere),1.0);
 })GLSL";}

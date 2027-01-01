@@ -151,6 +151,49 @@ and does not reproduce the checked-in composite. Use `--turf-meadow` or
 composite files choose the checked Ground037 payload; if both assets
 are unavailable, the original procedural fallback remains.
 
+## Grass blade relative-pigment tile
+
+- Source: [Grass Medium 02](https://polyhaven.com/a/grass_medium_02),
+  Rico Cilliers, Poly Haven. The provider lists
+  [CC0 1.0](https://polyhaven.com/license). Only the two 1K PNG image maps
+  below were downloaded January 1, 2027 from the official
+  [file manifest](https://api.polyhaven.com/files/grass_medium_02);
+  both provider sizes and MD5 values matched:
+  - `grass_medium_02_diff_1k.png` (RGBA, 1024 × 1024), SHA-256
+    `5895add2d440b2aabe02cc8b0971b1f64956cf61d89e9a595944a64a38b5521d`.
+  - `grass_medium_02_alpha_1k.png` (16-bit grayscale, 1024 × 1024),
+    SHA-256
+    `15976877b3dbd22cd496a9549f1eb7d86710846a3631fb87eedbf046519e339f`.
+
+No source model, geometry nodes, material program or other files were
+downloaded or executed. The preparation script isolates the contiguous
+opaque interior of one green blade (source x=345..429, y=295..735),
+maps the varying-width blade to a rectangular base-to-tip pigment field,
+and normalizes relative sRGB pigment against the median interior color.
+It uses both verified masks solely for safe source extraction, then
+removes coverage information: the output RGB field has no alpha.
+The engine retains its own original local geometry, palette, blade
+lighting and instance placement; the normalized color multiplier
+adds the licensed blade's longitudinal hue and vein variation.
+
+`grass_blade.pigment`: 12,300 bytes, 32 × 128 RGB8 texels and
+12-byte checked AINCBLD1 header, SHA-256
+`8e68990301a6acf26692c21171737d1e4ccfb2f9f7ffe03c45051e67cddfa331`.
+Relative color 128 is neutral; every decoded value is bounded.
+Reproduce from the two exact source files with Pillow and NumPy:
+
+```sh
+python3 engine/asset_tools/prepare_grass_blade.py /path/to/source-maps engine/assets/grass_blade.pigment
+```
+
+Use `--photo-grass-blades` to select the High blade pigment path,
+`--legacy-grass-pigment` for the original uniform blade surface.
+The independent optional program uses the same High geometry and
+instance stream plus a small static UV stream and a 32 × 128 RGB
+texture, with distance-faded pigment and no alpha discard.
+Low geometry, missing/corrupt asset and shader fallback retain the
+previous grass program. No runtime network retrieval.
+
 ## Boulder 01 (Poly Haven, CC0)
 
 - Source: [Boulder 01](https://polyhaven.com/a/boulder_01), by Rico Cilliers.
