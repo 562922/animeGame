@@ -1,4 +1,5 @@
 #include "../client/organic_flora.hpp"
+#include "../client/static_index.hpp"
 #include <cassert>
 #include <iostream>
 int main(){
@@ -39,6 +40,25 @@ int main(){
     assert(spans.size()==1&&spans[0].first==6&&spans[0].count==12);
     leaf_cards::spans(objects,state,view,false,spans);
     assert(spans.size()==2&&spans[1].first==24&&spans[1].count==12);
+    // The static foliage EBO must preserve every expanded alpha/UV
+    // sample at the exact selected object/tier offset. Reuse vertices
+    // within each card, but not across a distinct tint/UV seam.
+    std::vector<Vertex> expanded;
+    for(unsigned i=0;i<6;++i){
+        Vertex a{float(i/2),0,3,0,0,1,.2f,.5f,.3f,i%2?.7f:1.f,0,0,1,.7f};
+        Vertex b=a,c=a,d=a;
+        b.x+=.5f;b.u=1;c.x+=.5f;c.y=1;c.u=1;c.v=1;d.y=1;d.v=1;
+        if(i%2){a.u=1;b.u=0;c.u=0;d.u=1;}
+        expanded.insert(expanded.end(),{a,b,c,a,c,d});
+    }
+    const auto packed=static_index::pack(expanded);
+    assert(packed&&packed->vertices.size()==24&&packed->indices.size()==36&&static_index::exact(expanded,*packed));
+    assert(expanded[0].x==expanded[6].x&&expanded[0].a!=expanded[6].a&&packed->indices[0]!=packed->indices[6]);
+    for(const auto span:spans){
+        assert(span.first+span.count<=packed->indices.size());
+        for(std::size_t i=span.first;i<span.first+span.count;++i)
+            assert(static_index::key(expanded[i])==static_index::key(packed->vertices[packed->indices[i]]));
+    }
     state.tiers[0]=VegetationTier::Distant;leaf_cards::spans(objects,state,view,true,spans);assert(spans.empty());
     std::cout<<"Leaf spray alpha coverage "<<base<<"; deterministic 8-level mip chain and bounded noncasting geometry PASS\n";
 }

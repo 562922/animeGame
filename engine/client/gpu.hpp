@@ -184,9 +184,10 @@ class Gpu {
     bool photoReady{},meadowReady{},fullMeadowSampling{},naturalMeadow{},stoneWeathering{},metalLighting{},forgeGrain{},hammeredForge{},pebbledLeather{},hillDetail{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
-    std::array<GLuint,4> staticElements{};
-    std::array<std::size_t,4> staticPackedVertices{},staticExpandedBytes{},staticStoredBytes{};
-    bool staticIndexRequested{};unsigned activeStaticVariant{};
+    enum ImmutableSlot : unsigned { treeSlot=4, airyTreeSlot, leafSlot, airyLeafSlot, immutableSlots };
+    std::array<GLuint,immutableSlots> staticElements{};
+    std::array<std::size_t,immutableSlots> staticPackedVertices{},staticExpandedBytes{},staticStoredBytes{};
+    bool staticIndexRequested{},foliageIndexRequested{};unsigned activeStaticVariant{};
     std::vector<SpatialRange> spatialRanges[2];std::vector<DrawSpan> visible;
     std::vector<VegetationObject> trees;VegetationSelection vegetation;
     std::size_t submittedStatic{},totalStatic{},drawsStatic{},submittedActors{},drawsActors{};
@@ -394,7 +395,7 @@ class Gpu {
         // Do not lose array multi-draw batching on a driver without its
         // indexed equivalent. On non-multi drivers both paths use one
         // command per span; range ordering remains identical.
-        if(staticIndexRequested&&(!gl.MultiDrawArrays||gl.MultiDrawElements)){
+        if((variant<treeSlot?staticIndexRequested:foliageIndexRequested)&&(!gl.MultiDrawArrays||gl.MultiDrawElements)){
             try{
                 const auto packed=static_index::pack(expanded);
                 if(packed&&static_index::exact(expanded,*packed)){
@@ -407,7 +408,7 @@ class Gpu {
                         if(gl.GetError()==GL_NO_ERROR){
                             staticPackedVertices[variant]=packed->vertices.size();
                             staticStoredBytes[variant]=packed->vertices.size()*sizeof(Vertex)+packed->indices.size()*sizeof(Index);
-                            std::cout<<"Static scene "<<variant<<" indexed "<<expanded.size()<<" -> "<<packed->vertices.size()
+                            std::cout<<(variant<treeSlot?"Static scene ":"Foliage ")<<(variant<treeSlot?variant:variant-treeSlot)<<" indexed "<<expanded.size()<<" -> "<<packed->vertices.size()
                                 <<" unique; "<<staticExpandedBytes[variant]<<" -> "<<staticStoredBytes[variant]<<" bytes\n";
                             return;
                         }
@@ -821,13 +822,14 @@ class Gpu {
         gl.UseProgram(program);
     }
     void releaseAiry(){
+        releaseStaticElements(airyTreeSlot);releaseStaticElements(airyLeafSlot);
         if(airyTreeMesh&&gl.DeleteBuffers)gl.DeleteBuffers(1,&airyTreeMesh);
         if(airyLeafMesh&&gl.DeleteBuffers)gl.DeleteBuffers(1,&airyLeafMesh);
         airyTreeMesh=airyLeafMesh=0;airyReady=activeAiry=false;
         airyTrees.clear();airyLeafRanges.clear();coverOnlySelection.reset();
     }
     void releaseLeaves(){
-        releaseAiry();
+        releaseAiry();releaseStaticElements(leafSlot);
         if(leafMesh&&gl.DeleteBuffers)gl.DeleteBuffers(1,&leafMesh);
         if(leafTexture&&gl.DeleteTextures)gl.DeleteTextures(1,&leafTexture);
         if(leafProgram&&gl.DeleteProgram)gl.DeleteProgram(leafProgram);
@@ -867,7 +869,7 @@ class Gpu {
             leafPhotoReady=fineLeafReady||(photo&&uploadMips(leaf_cards::mipChain(*photo,true)));
             if(!leafPhotoReady&&!uploadMips(leaf_cards::mipChain()))throw std::runtime_error("Leaf texture initialization failed");
             gl.Uniform1i(loc("uPhotoLeaf"),leafPhotoReady?1:0);
-            gl.GenBuffers(1,&leafMesh);upload(leafMesh,mesh,GL_STATIC_DRAW);
+            gl.GenBuffers(1,&leafMesh);uploadStaticScene(leafMesh,leafSlot,mesh);
             if(!leafMesh||!leafTexture||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Leaf cutout initialization failed");
             leafReady=true;
         }catch(const std::exception& e){
@@ -889,7 +891,8 @@ class Gpu {
         gl.Uniform1i(leafU.shadow,activeShadow);gl.Uniform1i(leafU.atmosphere,atmosphere);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,leafTexture);
         bind(activeAiry?airyLeafMesh:leafMesh);for(const auto s:visible)leafVertices+=s.count;
-        leafDraws=drawSpans(visible,false,multi);
+        const auto elements=staticElements[activeAiry?airyLeafSlot:leafSlot];
+        leafDraws=drawSpans(visible,elements!=0,multi,elements);
         gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);gl.UseProgram(program);
     }
     void releaseDense(){
@@ -1152,7 +1155,7 @@ public:
     ~Gpu(){release();}
     void release(){
         timer.release();releaseTerrain();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseForest();releaseStone();releaseBark();releaseStaticShadow();releasePackedCaster();
-        releaseStaticElements(0);releaseStaticElements(1);
+        releaseStaticElements(0);releaseStaticElements(1);releaseStaticElements(treeSlot);
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(1,&volumeCloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
@@ -1165,7 +1168,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false,bool staticIndex=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false,bool staticIndex=false,bool foliageIndex=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1177,7 +1180,7 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;rootContact=rootContactRequested;fineGrass=fineGrassRequested&&curvedGrass;seamlessGrass=seamlessGrassRequested&&naturalMeadow;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;bilinearShadowRequested=bilinearShadow;fineLeafRequested=fineLeaf;staticIndexRequested=staticIndex;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;rootContact=rootContactRequested;fineGrass=fineGrassRequested&&curvedGrass;seamlessGrass=seamlessGrassRequested&&naturalMeadow;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;bilinearShadowRequested=bilinearShadow;fineLeafRequested=fineLeaf;staticIndexRequested=staticIndex;foliageIndexRequested=foliageIndex;
         if(splitMaterials){
             try{
                 actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
@@ -1324,7 +1327,7 @@ public:
         gl.GenBuffers(1,&quad);
         constexpr float quadVertices[]{-1,-1,1,-1,1,1,-1,-1,1,1,-1,1};
         gl.BindBuffer(GL_ARRAY_BUFFER,quad);gl.BufferData(GL_ARRAY_BUFFER,sizeof(quadVertices),quadVertices,GL_STATIC_DRAW);
-        upload(treeMesh,treeVertices,GL_STATIC_DRAW);
+        uploadStaticScene(treeMesh,treeSlot,treeVertices);
         uploadStaticScene(staticMeshes[0],0,low);staticCounts[0]=GLsizei(low.size());
         uploadStaticScene(staticMeshes[1],1,high);staticCounts[1]=GLsizei(high.size());
         uploadCasters(shadowMeshes[0],lowCast);shadowCounts[0]=GLsizei(lowCast.size());
@@ -1345,7 +1348,7 @@ public:
                 throw std::runtime_error("Invalid airy canopy ranges");
             airyTrees=objects;airyLeafRanges=cardObjects;
             gl.GenBuffers(1,&airyTreeMesh);gl.GenBuffers(1,&airyLeafMesh);
-            upload(airyTreeMesh,opaque,GL_STATIC_DRAW);upload(airyLeafMesh,cards,GL_STATIC_DRAW);
+            uploadStaticScene(airyTreeMesh,airyTreeSlot,opaque);uploadStaticScene(airyLeafMesh,airyLeafSlot,cards);
             if(!airyTreeMesh||!airyLeafMesh||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Airy canopy upload failed");
             airyReady=true;
         }catch(const std::exception& e){
@@ -1664,6 +1667,7 @@ public:
         vegetationSpans(activeAiry?airyTrees:trees,frustum,cullPoint(cam.eye),sceneHeight,detailed,lod,culling,vegetation,visible,cover&&!activeDense);
         totalStatic+=vegetation.baseline;submittedStatic+=vegetation.submitted;drawsStatic+=visible.size();
         bind(activeAiry?airyTreeMesh:treeMesh);
+        const auto treeElements=staticElements[activeAiry?airyTreeSlot:treeSlot];
         // The existing tree batch contains no Earth or Grass terrain.
         // Only the optional tree shader owns units 7/0 during this draw;
         // the unified/environment/actor shaders remain unchanged.
@@ -1673,9 +1677,9 @@ public:
             gl.Uniform1i(barkTier,activeBark);gl.Uniform1i(barkMeadow,activeMeadow);
             gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,barkTextures[0]);
             gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,barkTextures[1]);
-            staticApiDraws+=drawSpans(visible,false,multi);
+            staticApiDraws+=drawSpans(visible,treeElements!=0,multi,treeElements);
             restoreBarkBindings();
-        }else staticApiDraws+=drawSpans(visible,false,multi);
+        }else staticApiDraws+=drawSpans(visible,treeElements!=0,multi,treeElements);
         // The alternate buffer contains trees and optional flower clusters. Preserve the separately
         // stored original ground cover on devices with no dense instancing.
         if(activeAiry&&cover&&!activeDense){
@@ -1683,7 +1687,8 @@ public:
             totalStatic+=coverOnlySelection.baseline;submittedStatic+=coverOnlySelection.submitted;drawsStatic+=visible.size();
             vegetation.baseline+=coverOnlySelection.baseline;vegetation.submitted+=coverOnlySelection.submitted;
             vegetation.coverSubmitted=coverOnlySelection.coverSubmitted;vegetation.coverByTier=coverOnlySelection.coverByTier;
-            bind(treeMesh);staticApiDraws+=drawSpans(visible,false,multi);
+            bind(treeMesh);const auto coverElements=staticElements[treeSlot];
+            staticApiDraws+=drawSpans(visible,coverElements!=0,multi,coverElements);
         }
         if(detailed&&forestReady)drawForest(cam,frustum,sceneHeight,culling,lod,detailed,aerialMode);
         timer.stage(GpuPass::Actors);
@@ -1842,6 +1847,9 @@ public:
     std::size_t staticUniqueStored()const{return staticPackedVertices[activeStaticVariant];}
     std::size_t staticStorageBefore()const{return staticExpandedBytes[activeStaticVariant];}
     std::size_t staticStorageAfter()const{return staticStoredBytes[activeStaticVariant];}
+    std::size_t foliageStorageBefore()const{std::size_t sum=0;for(unsigned i=treeSlot;i<immutableSlots;++i)sum+=staticExpandedBytes[i];return sum;}
+    std::size_t foliageStorageAfter()const{std::size_t sum=0;for(unsigned i=treeSlot;i<immutableSlots;++i)sum+=staticStoredBytes[i];return sum;}
+    unsigned foliageIndexedCount()const{unsigned sum=0;for(unsigned i=treeSlot;i<immutableSlots;++i)sum+=staticElements[i]!=0;return sum;}
     std::size_t staticDraws()const{return drawsStatic;}
     std::size_t actorSubmitted()const{return submittedActors;}
     std::size_t actorDraws()const{return drawsActors;}

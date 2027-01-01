@@ -6534,3 +6534,76 @@ or physical device guarantee. Retain indexing by default
 for its exact images and measured immutable storage reduction,
 with the explicit array fallback, until device-specific
 performance is established. No run achieves the 8.33 ms target.
+
+### Exact immutable near-foliage indexing
+
+The same complete-attribute-bit packer now covers the four original
+camera-side tree/ground-cover and leaf-card streams. Each normal/airy
+opaque or leaf VBO has its own optional EBO and its own original
+primitive order. Vegetation LOD tiers, conservative culling,
+cover-only selection, bark material passes and alpha-tested leaf
+coverage use their original span offsets into the corresponding
+expanded or indexed stream. Indexing never affects shadow geometry,
+actor indices, instanced grass, ferns or distant forest. Buffers
+that exceed the uint16 unique-vertex bound, are invalid, are not
+smaller when packed or cannot be allocated stay in the original
+array representation; batch capability fallback is retained.
+`--legacy-foliage-arrays` disables this independently of static
+scene indexing; `--indexed-foliage` enables the lossless option.
+
+Measured normal High startup immutable payloads (VBO plus EBO):
+
+| Foliage stream | Expanded references | Stored vertices | Prior bytes | Selected bytes |
+|---|---:|---:|---:|---:|
+| Normal tree and cover (array fallback) | 241,068 | 241,068 | 13,499,808 | 13,499,808 |
+| Airy opaque trees | 78,348 | 58,803 | 4,387,488 | 3,449,664 |
+| Normal leaf cards | 10,908 | 7,272 | 610,848 | 429,048 |
+| Airy leaf cards | 24,948 | 16,632 | 1,397,088 | 981,288 |
+| Total | | | 19,895,232 | 18,359,808 |
+
+The active airy opaque + airy card representation uses 4,430,952
+rather than 5,784,576 bytes (-23.40%). Across all retained
+variants the reduction is 1,535,424 bytes (-7.72%). This is GPU
+buffer payload, not total device VRAM or measured FPS.
+
+The foliage span regression validates two adjacent object/LOD
+spans, distinct coincident alpha/UV seams, identical reconstruction
+and the same selected offsets. Strict C++17 client, 36 native
+unit/asset tests with UBSan, two copied-head checks, three direct
+client checks, eight JavaScript regressions and the smoke suite
+passed. Actual GLES3 and forced GLES2 normal High, arrays,
+indexed, no-multi, no-culling each produced the prior exact
+`86e638451ee0d8b036e57c369265941e8219b56facba2714d3ba118d5bd16ea5`
+BMP; orbit was `cf4f6ebf7bd1834b7a2352a0f0503e8433dd3e5f2f9cbefd8d9e3fea22ea8fdf`;
+Medium touch `1388b28032e3559448c2fe9c637528e7eb690da4681a36d04e6f14f0e438f4f7`.
+The no-dense-grass cover-only and no-photo-leaves paths both
+matched their corresponding array fallback byte-for-byte.
+SDL software touch also passed.
+
+Uncapped 960×600 llvmpipe A/B (30 warm-up, 120 measured route
+frames each, A=arrays, B=indexed), sequential ABBA and reverse:
+
+| Path | Loop mean ms | p50 ms | p95 ms | Render query mean ms |
+|---|---:|---:|---:|---:|
+| A | 94.923 | 85.792 | 172.839 | 93.194 |
+| B | 66.660 | 64.137 | 96.494 | 65.669 |
+| B | 61.849 | 59.541 | 87.756 | 60.177 |
+| A | 45.799 | 43.759 | 61.469 | 45.246 |
+| B | 62.350 | 54.309 | 114.593 | 61.667 |
+| A | 55.668 | 53.398 | 83.476 | 54.783 |
+| A | 56.965 | 53.063 | 82.349 | 56.116 |
+| B | 52.211 | 47.618 | 88.518 | 51.803 |
+
+All 16 runs retained digest 726002799754149487 and 119/120 GPU
+query coverage; the whole route ended x=0.000 z=4.300 yaw=0.733
+defeated=1. Full-loop means 63.339 arrays vs 60.767 indexed are
+mixed with pronounced host variation. Selected opaque vegetation
++ woodland ABBA query means 4.421/4.850/3.579/3.439 ms (A mean
+3.930, B mean 4.215); leaves + ferns 2.871/2.427/2.893/3.412 ms
+(A mean 3.1415, B mean 2.660). The selected pass runs have
+different whole-loop times; these intervals include scheduling
+and are not additive. Retain the exact indexed default for the
+measured immutable payload reduction and mixed timing evidence;
+do not claim a stable rate increase. Every full route remains
+well above the 8.33 ms target. No hardware FPS or final graphics
+quality claim.
