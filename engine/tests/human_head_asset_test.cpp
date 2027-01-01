@@ -1,4 +1,4 @@
-#include "../client/human_head_asset.hpp"
+#include "../client/human_hair.hpp"
 #include <cassert>
 #include <iostream>
 #include <string_view>
@@ -17,6 +17,45 @@ int main(int argc,char** argv){
     assert(a->parts[0].vertices.size()==(compact?412u:913u)&&a->parts[0].indices.size()/3==(compact?800u:1799u));
     assert(a->parts[1].vertices.size()==(compact?132u:224u)&&a->parts[1].indices.size()/3==(compact?200u:359u));
     assert(a->parts[2].vertices.size()==(compact?150u:370u)&&a->parts[2].indices.size()/3==(compact?200u:576u));
+    {
+        using namespace hh::hair_detail;
+        const auto& original=a->parts[1];
+        const auto changed=hh::layeredHair(original),again=hh::layeredHair(original);
+        assert(changed&&again&&changed->indices==original.indices&&changed->vertices.size()==original.vertices.size());
+        const auto distance=edgeDistance(original);
+        unsigned boundary=0,moved=0,pigment=0,normals=0,radialSamples=0;
+        float maxLift=0.f;
+        for(unsigned i=0;i<original.vertices.size();++i){
+            const auto& o=original.vertices[i];const auto& v=changed->vertices[i];const auto& repeat=again->vertices[i];
+            assert(v.p==repeat.p&&v.n==repeat.n&&v.uv==repeat.uv&&v.rgba==repeat.rgba);
+            assert(v.uv==o.uv&&v.rgba[3]==o.rgba[3]&&hh::validVertex(v));
+            if(distance[i]==0){
+                ++boundary;assert(v.p==o.p&&v.n==o.n&&v.rgba==o.rgba);
+            }
+            moved+=v.p!=o.p;pigment+=v.rgba!=o.rgba;normals+=v.n!=o.n;
+            const float lift=std::sqrt(dot(sub(v.p,o.p),sub(v.p,o.p)));maxLift=std::max(maxLift,lift);
+            assert(lift<=.01801f&&dot(sub(v.p,o.p),sub(o.p,crownCenter))>=-1e-7f);
+            for(unsigned k=0;k<3;++k)assert(v.rgba[k]>=std::lround(.84f*o.rgba[k])&&v.rgba[k]<=std::lround(1.47f*o.rgba[k]));
+        }
+        // Sample every actual triangle, not only the vertices, to verify
+        // that the continuous surface does not move inward toward skin.
+        for(std::size_t i=0;i<original.indices.size();i+=3){
+            const auto a0=original.indices[i],b0=original.indices[i+1],c0=original.indices[i+2];
+            assert(hh::validTriangle(changed->vertices[a0],changed->vertices[b0],changed->vertices[c0]));
+            for(unsigned u=0;u<=4;++u)for(unsigned v=0;v<=4-u;++v){
+                const float s=float(u)/4.f,t=float(v)/4.f,q=1.f-s-t;
+                const auto sample=[&](const hh::Part& p){return add(add(mul(p.vertices[a0].p,s),mul(p.vertices[b0].p,t)),mul(p.vertices[c0].p,q));};
+                const auto p=sample(original),r=sample(*changed);
+                assert(dot(sub(r,p),sub(p,crownCenter))>=-1e-7f);
+                ++radialSamples;
+            }
+        }
+        assert(boundary>10&&moved>40&&pigment>40&&normals>=moved&&maxLift>.012f);
+        auto bad=original;bad.indices[0]=65535;assert(!hh::layeredHair(bad));
+        bad=original;bad.vertices[0].p[0]=std::numeric_limits<float>::quiet_NaN();assert(!hh::layeredHair(bad));
+        std::cout<<"Layered scalp: "<<moved<<" outward vertices, "<<pigment<<" pigments, "<<normals<<" normals, "
+            <<boundary<<" exact boundary vertices, "<<radialSamples<<" radial samples; max lift "<<maxLift<<" m PASS\n";
+    }
     // Project the actual local skin and eye triangles into a fine
     // frontal orthographic depth grid. The aperture test checks both
     // visible eyeballs rather than guessing from helper bounds; a

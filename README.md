@@ -190,6 +190,11 @@ with a raised breastplate ridge, layered pose-following pauldrons and
 curved hip lames with local UVs, plus an open bronze buckle at high detail. Lower presets retain the simpler
 silhouettes and material grain where texturing is enabled. `--legacy-player`
 restores the previous geometry and material assignments for comparison.
+The imported original head uses an optional load-time swept scalp treatment:
+existing hair vertices are gently raised into coherent locks, with baked
+warm crest pigments and geometry-following normals. The open hairline
+remains exact, with no extra faces, UVs, textures, shaders, or frame work.
+`--legacy-imported-hair` restores the original validated CC0-derived scalp.
 The high-detail original player uses a cached sculpted face with a
 continuous jaw, cheek, nose bridge and eye sockets, skin-toned eyelids,
 irises and a continuous cropped hair shell. These remain in the same
