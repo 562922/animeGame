@@ -168,6 +168,58 @@ inline void botanicalFace(std::vector<Face>& out,Point a,Point b,Point c,
     n=unit(n);
     out.push_back({{a,b,c},col,surface,false,true,{n,n,n},{{{0,0},{1,0},{.5f,1}}}});
 }
+// Twenty-face original flowers replace the old pointed, disconnected
+// discs with one attached pollen crown, coherent tilted petals, and
+// tapered stems. Exactly the old material split and face budget.
+inline constexpr std::size_t economyFlowerFaces=20;
+inline void botanicalQuad(std::vector<Face>& out,Point a,Point b,Point c,Point d,Rgb col,Point preferred,Surface material){
+    auto n=cross(c-a,b-a);
+    if(dot(n,preferred)<0.f){std::swap(b,d);n=cross(c-a,b-a);}
+    n=unit(n);
+    // One normal and one atlas chart per planar quad. The two diagonal
+    // corners are bit-identical in the existing indexed static stream.
+    out.push_back({{a,b,c},col,material,false,true,{n,n,n},{{{0,0},{1,0},{1,1}}}});
+    out.push_back({{a,c,d},col,material,false,true,{n,n,n},{{{0,0},{1,1},{0,1}}}});
+}
+inline void economyFlower(std::vector<Face>& out,Point root,float size,std::uint32_t seed){
+    const float height=(.33f+.18f*random(seed+1))*size;
+    const float az=2*flora::pi*random(seed+2);
+    const Point lean{std::cos(az),0,std::sin(az)};
+    const Point lateral{-lean.z,0,lean.x};
+    const Point top=root+Point{0,height,0}+lean*((.034f+.034f*random(seed+4))*size);
+    const Rgb green=tint({70,110,43},.94f+.14f*random(seed+6));
+    const float baseWidth=.010f*size,tipWidth=.005f*size;
+    for(const Point crossbar:{lean,lateral}){
+        botanicalQuad(out,root-crossbar*baseWidth,root+crossbar*baseWidth,
+            top+crossbar*tipWidth,top-crossbar*tipWidth,green,
+            Point{-crossbar.z,0,crossbar.x},Surface::Foliage);
+    }
+    const Point joint=root+(top-root)*.32f;
+    const Point leafDir=unit(lean*-1.f+lateral*.45f);
+    const auto leafTip=joint+leafDir*(.17f*size)+Point{0,.07f*size,0};
+    botanicalFace(out,joint,leafTip,joint+(top-root)*.27f,tint(green,1.09f),{0,1,0},Surface::Foliage);
+    const Point n=unit(Point{lean.x*.36f,1.f,lean.z*.36f});
+    const Point u=unit(cross(n,{0,0,1})),v=cross(u,n);
+    const float family=random(seed%91u+971u);
+    const Rgb petal=family<.46f?Rgb{235,225,194}:family<.72f?Rgb{223,181,73}:Rgb{153,129,198};
+    const Rgb pollen=family<.72f?Rgb{194,132,44}:Rgb{224,178,67};
+    const float radius=(.065f+.043f*random(seed+11))*size;
+    const float twist=2*flora::pi*random(seed+12),step=2*flora::pi/5.f;
+    const auto radial=[&](float a){return u*std::cos(a)+v*std::sin(a);};
+    const auto rim=[&](unsigned i){return top+radial(twist+step*float(i%5))*(.23f*radius)+n*(.035f*radius);};
+    // Every petal joins an identical edge of the raised pollen pentagon.
+    // Flat outer chords suggest softly flared, not pointed ribbons.
+    for(unsigned i=0;i<5;++i){
+        const float a=twist+step*(float(i)+.5f),r=radius*(.94f+.12f*random(seed+i*119u+17u));
+        const float width=family<.72f?.38f:.32f;
+        const auto outerL=top+radial(a-width)*r+n*(.18f*r);
+        const auto outerR=top+radial(a+width)*r+n*(.18f*r);
+        botanicalQuad(out,rim(i),outerL,outerR,rim(i+1),tint(petal,.94f+.10f*random(seed+i*37u+63u)),n,Surface::Flat);
+    }
+    const Point center=top+n*(.16f*radius);
+    for(unsigned i=0;i<5;++i)
+        botanicalFace(out,center,rim(i),rim(i+1),tint(pollen,.92f+.12f*random(seed+i*23u+417u)),n,Surface::Flat);
+}
 inline void refinedFlower(std::vector<Face>& out,Point root,float size,std::uint32_t seed){
     const float height=(.34f+.20f*random(seed+1))*size;
     const float az=2*flora::pi*random(seed+2);
@@ -239,14 +291,14 @@ inline void refinedFlower(std::vector<Face>& out,Point root,float size,std::uint
         botanicalFace(out,center,rim(i),rim(i+1),tint(pollen,.88f+.15f*random(seed+i*23u+417u)),n,Surface::Flat);
 }
 inline constexpr std::size_t refinedFlowerFaces=60;
-inline std::vector<Face> mesh(const Placement& p,float ground,bool high,bool refined=true){
+inline std::vector<Face> mesh(const Placement& p,float ground,bool high,bool refined=true,bool economy=false){
     std::vector<Face> out;out.reserve(128);
     const Point center{p.x,ground,p.z};
     switch(p.kind){
     case Kind::Boulder:rock(out,center,p.scale,p.seed,high,true);break;
     case Kind::Pebble:rock(out,center,p.scale,p.seed,high,false);break;
     case Kind::Fern:fern(out,center,p.scale,p.seed,high);break;
-    case Kind::Flower:if(high&&refined)refinedFlower(out,center,p.scale,p.seed);else legacyFlower(out,center,p.scale,p.seed,high);break;
+    case Kind::Flower:if(high&&refined)refinedFlower(out,center,p.scale,p.seed);else if(high&&economy)economyFlower(out,center,p.scale,p.seed);else legacyFlower(out,center,p.scale,p.seed,high);break;
     }
     return out;
 }

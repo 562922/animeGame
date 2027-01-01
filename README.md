@@ -161,6 +161,14 @@ at the tree center and quantize viewing angle; near and medium woodland
 remain real geometry. `--no-forest-impostors` restores the ultra geometry,
 `--full-forest-lod` restores the earlier full distant meshes, and unsupported
 or failed atlas initialization retains the original mesh path.
+High detail uses original twenty-face verge wildflowers with tapered
+stems, a connected raised pollen cap, tilted flared petals and coherent
+cream, gold and violet families across the existing clusters. The old
+triangle budget and material counts are retained, with shared planar
+diagonals and no new shader, collision or shadow casters.
+`--legacy-flowers` restores the earlier flower meshes; `--economy-flowers`
+selects this version, while `--refined-flowers` and `--adaptive-flowers`
+retain their separate higher-cost paths.
 High-detail stitched scenic hills use angle-weighted normals of their
 actual triangles, blended with a small amount of the analytic slope normal.
 The shared grid samples keep illumination continuous across coarse/fine

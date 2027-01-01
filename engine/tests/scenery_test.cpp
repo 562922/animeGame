@@ -1,6 +1,8 @@
 #include "../client/scenery.hpp"
 #include <cassert>
 #include <iostream>
+#include <map>
+#include <set>
 int main(){
     using namespace aincrad_render;
     using namespace scenery;
@@ -24,6 +26,43 @@ int main(){
                 const auto family=random(p.seed%91u+971u);
                 ++families[family<.46f?0:family<.72f?1:2];
                 assert(faces.size()==refinedFlowerFaces&&old.size()==20);
+                const auto economical=mesh(p,2.f,true,false,true),repeatEconomy=mesh(p,2.f,true,false,true);
+                assert(economical.size()==economyFlowerFaces&&economical.size()==old.size());
+                using Key=std::array<float,3>;
+                using E=std::pair<Key,Key>;
+                const auto key=[](Point q){return Key{q.x,q.y,q.z};};
+                const auto edge=[](Key x,Key y){if(x>y)std::swap(x,y);return E{x,y};};
+                std::map<E,unsigned> petalEdges,centerEdges;
+                std::array<unsigned,2> economyMaterials{};
+                for(unsigned j=0;j<economical.size();++j){
+                    const auto& f=economical[j];const auto& r=repeatEconomy[j];
+                    const auto n=unit(cross(f.points[2]-f.points[0],f.points[1]-f.points[0]));
+                    assert(!f.castsShadow&&f.smooth&&f.color==r.color&&f.surface==r.surface&&f.uv==r.uv);
+                    for(unsigned k=0;k<3;++k){
+                        const auto q=f.points[k];assert(key(q)==key(r.points[k]));
+                        assert(dot(n,f.normals[k])>.999f);
+                        assert(q.y>=2.f-.0001f&&q.y<=2.f+.60f*p.scale);
+                        assert(std::hypot(q.x-p.x,q.z-p.z)<=.27f*p.scale);
+                        if(j>=5&&j<15)++petalEdges[edge(key(q),key(f.points[(k+1)%3]))];
+                        if(j>=15)++centerEdges[edge(key(q),key(f.points[(k+1)%3]))];
+                    }
+                    economyMaterials[0]+=f.surface==Surface::Foliage;
+                    economyMaterials[1]+=f.surface==Surface::Flat;
+                }
+                assert((economyMaterials==std::array<unsigned,2>{5,15}));
+                unsigned connected=0,spokes=0;
+                for(const auto& e:centerEdges){if(e.second==1){assert(petalEdges[e.first]==1);++connected;}
+                    else{assert(e.second==2);++spokes;}}
+                assert(connected==5&&spokes==5);
+                // Seven authored quads use identical normals and UVs on
+                // the shared diagonal; no arbitrary per-triangle seam.
+                for(unsigned j:{0u,2u,5u,7u,9u,11u,13u}){
+                    const auto& x=economical[j];const auto& y=economical[j+1];
+                    assert(x.color==y.color&&key(x.normals[0])==key(y.normals[0]));
+                    assert(key(x.points[0])==key(y.points[0])&&key(x.points[2])==key(y.points[1]));
+                    assert(x.uv[0]==y.uv[0]&&x.uv[2]==y.uv[1]);
+                }
+
                 std::array<unsigned,3> materials{};
                 for(const auto& f:faces){
                     const auto n=unit(cross(f.points[2]-f.points[0],f.points[1]-f.points[0]));
@@ -69,6 +108,7 @@ int main(){
     }
     for(unsigned n:kinds)assert(n>0);
     assert(total[0]<=maxLowFaces&&total[1]<=maxHighFaces);
+    std::cout<<"Economy flowers: 72 x 20 faces, connected five-sector pollen caps, exact material split and seven shared planar diagonals PASS\n";
     assert(flowers==72&&total[1]==legacyTotal+flowers*(refinedFlowerFaces-20));
     const auto groups=flowerClusters();
     assert(groups.size()==24);
