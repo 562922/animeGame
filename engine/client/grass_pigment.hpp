@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cmath>
 #include <fstream>
 #include <optional>
 #include <string>
@@ -30,5 +31,24 @@ inline std::optional<Asset> load(const std::string& path){
     if(!file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()))||
         file.peek()!=std::char_traits<char>::eof()||file.bad())return std::nullopt;
     return decode(bytes);
+}
+// Match the clamped, texel-centered linear sampler at the original
+// UV when baking a cheaper scalar pigment into existing static data.
+// This is a CPU preparation step, not vertex/fragment shader sampling.
+inline float scalarAt(const Asset& asset,float u,float v)noexcept{
+    if(asset.rgb.size()!=rgbBytes||!std::isfinite(u)||!std::isfinite(v))return 1.f;
+    const float x=std::clamp(u*width-.5f,0.f,float(width-1));
+    const float y=std::clamp(v*height-.5f,0.f,float(height-1));
+    const int x0=int(x),y0=int(y),x1=std::min(x0+1,width-1),y1=std::min(y0+1,height-1);
+    const float a=x-x0,b=y-y0;
+    const auto texel=[&](int s,int t){
+        const auto j=(std::size_t(t)*width+std::size_t(s))*3u;
+        // Weighted display-space pigment preserves the original field
+        // hue and uses the existing scalar aInstance.w multiplication.
+        return float(25u*asset.rgb[j]+65u*asset.rgb[j+1]+10u*asset.rgb[j+2])/12800.f;
+    };
+    const float lo=texel(x0,y0)*(1.f-a)+texel(x1,y0)*a;
+    const float hi=texel(x0,y1)*(1.f-a)+texel(x1,y1)*a;
+    return std::clamp(lo*(1.f-b)+hi*b,.88f,1.30f);
 }
 } // namespace aincrad_render::grass_pigment

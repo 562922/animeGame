@@ -173,7 +173,7 @@ class Gpu {
     struct GrassUniforms{GLint eye,right,up,forward,projection,wind,shadowQuality,shadowTexel,atmosphere,meadow,sky;} grassU{},grassPigmentU{};
     dense_grass::Field grassField;
     dense_grass::Selection grassSelection;
-    bool grassReady{},activeDense{},grassLighting{},curvedGrass{true},woodlandSky{},rootContact{true},fineGrass{},seamlessGrass{},spreadGrass{},grassPigmentReady{};
+    bool grassReady{},activeDense{},grassLighting{},curvedGrass{true},woodlandSky{},rootContact{true},fineGrass{},seamlessGrass{},spreadGrass{},grassPigmentReady{},grassBakedReady{};
     std::size_t grassDraws{},grassInstances{},grassTriangles{},grassBytes{},grassUploads{},grassReuses{};
     GLuint stoneProgram{},stoneTextures[2]{};
     struct StoneUniforms{GLint eye,right,up,forward,projection,tier,shadow,shadowTexel,atmosphere;} stoneU{};
@@ -921,10 +921,10 @@ class Gpu {
         releaseGrassPigment();
         if(gl.DeleteBuffers){gl.DeleteBuffers(2,grassTufts);gl.DeleteBuffers(2,grassStream);}
         if(grassProgram&&gl.DeleteProgram)gl.DeleteProgram(grassProgram);
-        grassTufts[0]=grassTufts[1]=grassStream[0]=grassStream[1]=grassProgram=0;grassReady=activeDense=false;
+        grassTufts[0]=grassTufts[1]=grassStream[0]=grassStream[1]=grassProgram=0;grassReady=activeDense=grassBakedReady=false;
         grassField={};grassSelection={};uploadedGrassRevision={UINT64_MAX,UINT64_MAX};
     }
-    void initDense(){
+    void initDense(const grass_pigment::Asset* baked=nullptr){
         if(!gl.DrawInstanced||!gl.Divisor)return;
         try{
             grassField=dense_grass::makeField(naturalMeadow,woodlandSky,seamlessGrass,rootContact);
@@ -958,14 +958,14 @@ class Gpu {
             gl.Uniform1i(location("uShadowMap"),2);
             gl.GenBuffers(2,grassTufts);gl.GenBuffers(2,grassStream);
             for(unsigned i=0;i<2;i++){
-                const auto mesh=dense_grass::spreadLitTuft(i==1,curvedGrass,fineGrass,spreadGrass);
+                const auto mesh=dense_grass::bakedPigmentTuft(i==1,curvedGrass,fineGrass,spreadGrass,grassLighting?baked:nullptr);
                 grassVertices[i]=GLsizei(mesh.size());
                 gl.BindBuffer(GL_ARRAY_BUFFER,grassTufts[i]);
                 gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh.size()*sizeof(mesh[0])),mesh.data(),GL_STATIC_DRAW);
             }
             if(!grassTufts[0]||!grassTufts[1]||!grassStream[0]||!grassStream[1]||gl.GetError()!=GL_NO_ERROR)
                 throw std::runtime_error("Dense grass buffer initialization failed");
-            grassReady=true;
+            grassReady=true;grassBakedReady=grassLighting&&baked&&baked->rgb.size()==grass_pigment::rgbBytes;
         }catch(const std::exception& e){
             std::cerr<<"Dense grass optional fallback: "<<e.what()<<"\n";releaseDense();
             for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
@@ -1240,7 +1240,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false,bool staticIndex=false,bool foliageIndex=false,bool scenicMineralRequested=false,bool wideFoliageIndex=false,bool spreadGrassRequested=false,const grass_pigment::Asset* grassPigment=nullptr){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false,bool staticIndex=false,bool foliageIndex=false,bool scenicMineralRequested=false,bool wideFoliageIndex=false,bool spreadGrassRequested=false,const grass_pigment::Asset* grassPigment=nullptr,bool bakedGrassPigment=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1406,7 +1406,7 @@ public:
         uploadCasters(shadowMeshes[1],highCast);shadowCounts[1]=GLsizei(highCast.size());
         overlay.reserve(16000);
         if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("GL buffer initialization failed");
-        initDense();if(grassPigment)initGrassPigment(*grassPigment);initLeaves(leafMeshVertices,leafObjects,photoLeaves);
+        initDense(bakedGrassPigment?grassPigment:nullptr);if(grassPigment&&!bakedGrassPigment)initGrassPigment(*grassPigment);initLeaves(leafMeshVertices,leafObjects,photoLeaves);
         if(terrainSpecialization)initTerrain(high,highCast);
         std::cout<<"Depth renderer: "<<gl.GetString(GL_VERSION)<<" / "<<gl.GetString(GL_RENDERER)<<"\n";
         std::cout<<"Dense grass instancing: "<<(grassReady?gl.instancePath:"legacy geometry fallback")<<"\n";
@@ -1839,6 +1839,7 @@ public:
     bool fineGrassAvailable()const{return grassReady&&fineGrass;}
     bool spreadGrassAvailable()const{return grassReady&&spreadGrass;}
     bool grassPigmentAvailable()const{return grassReady&&grassPigmentReady;}
+    bool grassBakedAvailable()const{return grassReady&&grassBakedReady;}
     bool seamlessGrassAvailable()const{return grassReady&&seamlessGrass;}
     bool denseGrassActive()const{return activeDense;}
     const char* denseGrassPath()const{return grassReady?gl.instancePath:"legacy";}
@@ -1969,6 +1970,20 @@ public:
         if(!grassReady||!grassLighting)return false;
         begin(96,96);if(!scaledTarget(96,96))return false;
         const GLuint reference=link(shaders::grassVertex(false,woodlandSky),shaders::grassFragment(false,woodlandSky));
+        // Keep the original lighting/geometry tests independent of
+        // the baked-pigment A/B. Restore the selected live template after.
+        const GLuint liveHigh=grassTufts[1];
+        GLuint unbaked{};
+        if(grassBakedReady){
+            const auto original=dense_grass::spreadLitTuft(true,curvedGrass,fineGrass,spreadGrass);
+            gl.GenBuffers(1,&unbaked);gl.BindBuffer(GL_ARRAY_BUFFER,unbaked);
+            gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(original.size()*sizeof(original[0])),original.data(),GL_STATIC_DRAW);
+            if(!unbaked||gl.GetError()!=GL_NO_ERROR){
+                if(unbaked)gl.DeleteBuffers(1,&unbaked);
+                gl.DeleteProgram(reference);return false;
+            }
+            grassTufts[1]=unbaked;
+        }
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
         using Image=std::array<unsigned char,96*96*4>;
@@ -2046,6 +2061,7 @@ public:
                 fineCoverage*100<oldCoverage*130&&maskChanged>oldCoverage/10&&fineColorChanged>oldCoverage/30;
             if(spreadGrass)fineValid=fineValid&&newBasal*100>oldBasal*110&&fineCoverage*100>oldCoverage*87;
         }
+        grassTufts[1]=liveHigh;if(unbaked)gl.DeleteBuffers(1,&unbaked);
         gl.UseProgram(program);gl.DeleteProgram(reference);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
         gl.Disable(GL_DEPTH_TEST);attributes(15);
         const bool clean=check();
@@ -2055,6 +2071,60 @@ public:
             <<"; silhouette differences="<<maskDiff<<"; clean="<<clean<<"\n";
         std::cout<<"Grass sky occlusion: changed="<<skyChanged<<"; invalid="<<skyInvalid<<"; exact controls="<<skyControls<<"\n";
         return covered>1000&&changed>covered/5&&maskDiff==0&&(!woodlandSky||(skyChanged>300&&skyInvalid==0&&skyControls==4))&&fineValid&&clean;
+    }
+    // Actual same-shader, same-layout High comparison: swap only the
+    // static scalar tint data. No UV stream or pigment sampler exists
+    // in the baked runtime path. Lower geometry remains exact.
+    bool grassBakedSmoke(){
+        if(!grassBakedReady)return true;
+        begin(128,128);if(!scaledTarget(128,128))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,128,128);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        const auto mesh=dense_grass::spreadLitTuft(true,curvedGrass,fineGrass,spreadGrass);
+        GLuint original{};const auto live=grassTufts[1];gl.GenBuffers(1,&original);
+        gl.BindBuffer(GL_ARRAY_BUFFER,original);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh.size()*sizeof(mesh[0])),mesh.data(),GL_STATIC_DRAW);
+        if(!original||gl.GetError()!=GL_NO_ERROR){
+            if(original)gl.DeleteBuffers(1,&original);
+            gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);return false;
+        }
+        using Image=std::array<unsigned char,128*128*4>;
+        const auto read=[&](bool baked,unsigned tier,float angle,float wind,bool upload){
+            grassTufts[1]=baked?live:original;
+            gl.UseProgram(grassProgram);
+            gl.Uniform3f(grassU.eye,0,.30f,0);gl.Uniform3f(grassU.right,1,0,0);
+            gl.Uniform3f(grassU.up,0,1,0);gl.Uniform3f(grassU.forward,0,0,1);gl.Uniform2f(grassU.projection,1.72f,1.72f);
+            gl.Uniform1f(grassU.wind,wind);gl.Uniform1i(grassU.shadowQuality,0);
+            gl.Uniform1i(grassU.atmosphere,0);gl.Uniform1i(grassU.meadow,1);gl.Uniform1i(grassU.sky,woodlandSky);
+            const std::vector<dense_grass::Instance> sample{
+                {-.48f,0,1.50f,std::cos(angle),std::sin(angle),.70f,.85f,106,145,62,255},
+                {.48f,0,1.65f,std::cos(angle+.72f),std::sin(angle+.72f),.66f,.92f,91,125,56,255}
+            };
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            grassBatch(tier,sample,upload,grassLighting);
+            Image image{};gl.ReadPixels(0,0,128,128,GL_RGBA,GL_UNSIGNED_BYTE,image.data());return image;
+        };
+        unsigned cover=0,changed=0,maskDiff=0,repeats=0,lowControls=0;
+        bool valid=true;
+        for(float angle:{0.f,.73f,1.56f,2.61f})for(float wind:{0.f,3.14159265f}){
+            const auto a=read(false,1,angle,wind,true),b=read(true,1,angle,wind,true);
+            valid=valid&&b==read(true,1,angle,wind,false);++repeats;
+            unsigned count=0,diff=0;
+            for(std::size_t j=0;j<a.size();j+=4){
+                const bool x=a[j]+a[j+1]+a[j+2]>0,y=b[j]+b[j+1]+b[j+2]>0;count+=x;maskDiff+=x!=y;
+                diff+=std::abs(int(a[j])-int(b[j]))>3||std::abs(int(a[j+1])-int(b[j+1]))>3||
+                    std::abs(int(a[j+2])-int(b[j+2]))>3;
+            }
+            valid=valid&&count>150&&diff>count/10;cover+=count;changed+=diff;
+            const auto lowA=read(false,0,angle,wind,true),lowB=read(true,0,angle,wind,true);
+            valid=valid&&lowA==lowB;++lowControls;
+        }
+        grassTufts[1]=live;gl.DeleteBuffers(1,&original);
+        gl.UseProgram(program);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
+        gl.Disable(GL_DEPTH_TEST);attributes(15);
+        const bool clean=check();
+        std::cout<<"Grass baked pigment actual coverage="<<cover<<"; relit="<<changed<<"; exact mask differences="<<maskDiff
+            <<"; cached repeats="<<repeats<<"; low controls="<<lowControls<<"; valid="<<valid<<"; clean="<<clean<<"\n";
+        return valid&&maskDiff==0&&changed>cover/5&&repeats==8&&lowControls==8&&clean;
     }
     // Read the two actual high-instanced programs at identical
     // positions, UV-capable geometry, lighting, wind and instance bytes.

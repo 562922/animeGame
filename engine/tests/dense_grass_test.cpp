@@ -215,6 +215,63 @@ int main(int argc,char** argv){
             if(x>0)across+=std::abs(int(real->rgb[j])-int(real->rgb[j-3]))>3;
         }
         assert(longitudinal>100&&across>100);
+        // Baked approximation changes only the existing scalar tint;
+        // area-weighted ratio stays at one within every blade group.
+        grass_pigment::Asset neutral{std::vector<std::uint8_t>(grass_pigment::rgbBytes,128)};
+        assert(grass_pigment::scalarAt(neutral,0,0)==1.f&&grass_pigment::scalarAt(neutral,.51f,.73f)==1.f&&
+            grass_pigment::scalarAt(neutral,1,1)==1.f);
+        assert(grass_pigment::scalarAt(*real,-1.f,2.f)==grass_pigment::scalarAt(*real,0.f,1.f));
+        unsigned tintChanged=0,tintUnchangedLow=0,sharedBaked=0,groups=0;
+        float lowest=1.f,highest=1.f;double maxAverageError=0;
+        for(bool detail:{false,true})for(bool curve:{false,true})for(bool fineMode:{false,true})for(bool spreadMode:{false,true}){
+            const auto mesh=spreadLitTuft(detail,curve,fineMode,spreadMode);
+            const auto baked=bakedPigmentTuft(detail,curve,fineMode,spreadMode,&*real);
+            const auto bakedAgain=bakedPigmentTuft(detail,curve,fineMode,spreadMode,&*real);
+            const auto neutralMesh=bakedPigmentTuft(detail,curve,fineMode,spreadMode,&neutral);
+            const auto missing=bakedPigmentTuft(detail,curve,fineMode,spreadMode,nullptr);
+            assert(mesh.size()==baked.size()&&mesh.size()==neutralMesh.size()&&mesh.size()==missing.size());
+            for(unsigned i=0;i<mesh.size();i++){
+                assert(exact(mesh[i],neutralMesh[i])&&exact(mesh[i],missing[i])&&exact(baked[i],bakedAgain[i]));
+                assert(equal(mesh[i].p,baked[i].p)&&equal(mesh[i].n,baked[i].n));
+                if(!detail){assert(exact(mesh[i],baked[i]));++tintUnchangedLow;}
+                else{
+                    tintChanged+=mesh[i].tint!=baked[i].tint;
+                    const float r=baked[i].tint/mesh[i].tint;
+                    assert(std::isfinite(r)&&r>.74f&&r<1.39f);
+                    lowest=std::min(lowest,r);highest=std::max(highest,r);
+                }
+            }
+            if(!detail)continue;
+            std::vector<unsigned> strides;
+            if(!curve||!fineMode)strides.assign(highBlades,9);
+            else{
+                strides.assign(lowBlades,9);
+                if(spreadMode)strides.insert(strides.end(),9,3);
+                else{strides.insert(strides.end(),fineRibbons,6);strides.insert(strides.end(),fineWisps,3);}
+            }
+            unsigned start=0;
+            for(unsigned stride:strides){
+                double integral=0,areaSum=0;
+                for(unsigned k=start;k<start+stride;k+=3){
+                    const auto n=flora::cross(mesh[k+1].p-mesh[k].p,mesh[k+2].p-mesh[k].p);
+                    const double area=std::sqrt(double(flora::dot(n,n)));
+                    integral+=area*(double(baked[k].tint/mesh[k].tint)+baked[k+1].tint/mesh[k+1].tint+
+                        baked[k+2].tint/mesh[k+2].tint)/3.;
+                    areaSum+=area;
+                }
+                const double error=std::abs(integral/areaSum-1.);
+                maxAverageError=std::max(maxAverageError,error);assert(error<1e-6);++groups;
+                for(unsigned i=start;i<start+stride;i++)for(unsigned j=start;j<i;j++)if(equal(mesh[i].p,mesh[j].p)){
+                    assert(baked[i].tint==baked[j].tint);++sharedBaked;
+                }
+                start+=stride;
+            }
+            assert(start==mesh.size());
+        }
+        assert(tintChanged>350&&tintUnchangedLow==96&&groups>60&&sharedBaked==256&&lowest<.96f&&highest>1.06f);
+        std::cout<<"Baked pigment: "<<tintChanged<<" relit vertices, "<<groups<<" normalized blades, "
+            <<sharedBaked<<" shared corners, mean error "<<maxAverageError<<", multipliers "<<lowest<<"/"<<highest
+            <<"; neutral/missing/Low exact PASS\n";
         std::cout<<"Grass pigment asset: "<<longitudinal<<" longitudinal and "<<across<<" transverse red variations; bounded RGB, no alpha PASS\n";
     }
     std::cout<<"Grass independent pigment UV: "<<uvVertices<<" vertices, "<<sharedUVs<<" identical shared corners, all 16 shape paths PASS\n";

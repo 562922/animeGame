@@ -186,13 +186,23 @@ Reproduce from the two exact source files with Pillow and NumPy:
 python3 engine/asset_tools/prepare_grass_blade.py /path/to/source-maps engine/assets/grass_blade.pigment
 ```
 
-Use `--photo-grass-blades` to select the High blade pigment path,
-`--legacy-grass-pigment` for the original uniform blade surface.
-The independent optional program uses the same High geometry and
-instance stream plus a small static UV stream and a 32 × 128 RGB
-texture, with distance-faded pigment and no alpha discard.
-Low geometry, missing/corrupt asset and shader fallback retain the
-previous grass program. No runtime network retrieval.
+Use `--baked-grass-pigment` to choose the low-cost High scalar pigment
+approximation, `--photo-grass-blades` for the full photo pigment,
+or `--legacy-grass-pigment` for the original uniform blade surface.
+These choices are exclusive. The approximation samples the 32 ×
+128 image once during immutable template preparation, using the
+existing blade UV chart, a bounded weighted RGB scalar and
+area-weight normalization per blade. It changes the original
+scalar tint only, without uploading the pigment texture or an
+additional UV stream, and uses the same original grass program.
+
+The full photo program uses the same High geometry and instance
+stream plus a small static UV stream and RGB texture, with
+distance-faded pigment and no alpha discard. The approximation
+does not attempt to reproduce fine color/vein detail between
+vertices. Low geometry, missing/corrupt asset and unlit baked
+fallback retain the previous blade appearance. No runtime
+network retrieval.
 
 ## Boulder 01 (Poly Haven, CC0)
 

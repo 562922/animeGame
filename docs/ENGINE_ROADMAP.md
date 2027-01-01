@@ -7613,3 +7613,128 @@ default (`--legacy-grass-pigment`). Future work should bake
 representative per-vertex pigment from the validated source
 into the existing blade tint channel as a cheaper partial
 approximation. No physical device or 120 FPS claim.
+
+### Jan 1: zero-extra-sample baked grass pigment
+
+The preceding full blade material added an optional texture
+sample, a second grass program and a UV stream. Its paired
+software draw diagnostic showed a consistent increased cost,
+especially in the near-ground view. This cheaper partial
+approximation uses the same verified source tile at static
+template construction time only. Sample each authored blade
+corner with a clamped texel-centered bilinear lookup; turn the
+source RGB into a bounded weighted scalar (25/65/10 red,
+green, blue), then normalize the samples to a mean of one
+over that individual blade, weighted by the triangle area.
+Apply 80% of the normalized variation through the existing
+blade tint scalar. The per-blade area normalization preserves
+its mean palette rather than simply making the whole High
+tier brighter, limiting a brightness discontinuity when
+changing LOD. Texture-level hues and fine veins are not
+reconstructed by this approximation.
+
+This changes *only* the selected High static vertex tint
+values. The 28-byte blade vertex layout, existing vertex
+and fragment shader, all positions, normals, instance
+placement and palette, wind, LOD/culling and draw counts
+remain exact. No extra texture is uploaded, no extra
+attribute, shader or sampler is used for baked grass, and
+there is no runtime per-frame bake. The previous full photo
+and untextured options are independent exclusive choices;
+the latter uses `--legacy-grass-pigment`, full photo
+`--photo-grass-blades`, and baked `--baked-grass-pigment`.
+When legacy unlit grass is selected the scalar cannot alter
+its original program, so the bake is disabled. Missing or
+invalid source data retain the prior material.
+
+Across all supported High geometry variants, native UBSan
+validation observes 504 relit vertices, 65 independently
+normalized blades and 256 identical shared-corner values.
+Maximum measured area-weighted mean multiplier error is
+7.98e-8; observed multipliers are .85029 to 1.175. Neutral
+and absent source, Low and all original geometry bytes stay
+exact. The original separate grass lighting/shape tests
+temporarily use the exact unbaked reference buffer when
+baking is selected, so they continue to isolate their
+previous tests rather than conflating pigment and geometry.
+
+Actual same-shader High instanced reads of the selected
+baked buffer vs the original cover 8,877 pixels in eight
+rotation/wind tests, changing 5,168 by more than three
+channel levels, with exactly unchanged silhouette masks,
+eight identical cached repeats and eight exact Low controls.
+Full photo pigment remains the prior independent image
+(4,866 changed pixels in its corresponding diagnostic).
+The ordinary High input route changes 11,826 pixels above
+three levels (22,442 any; mean absolute .11074/255).
+A temporary close camera (not shipped) changes 88,224 above
+three (157,663 any; mean .90902/255). This recovers a
+visible smoother brightness variation in the blades
+without the full photo program's expensive per-fragment
+detail; it is not a byte-perfect reconstruction of that
+shader's image.
+
+The baked High image
+`c4c0e14eac12fce5e2e590457c04e82d975f2faf343d969e1f2ed1aff8108af1`
+matches on GLES3 and forced GLES2 and for the no-flag candidate.
+The untextured control/missing/corrupt source reproduces
+`5be8e29170765a81c28a3a7d9c3d2a32ff4392261699c481178d98aacbb77624`;
+selecting full photo after baked reproduces prior
+`9056682cf80a48fbca238d87a1d144db550a9dc25f17aa8d2e9732b45fd97918`
+without double pigmentation. The no-dense-grass path is exact
+relative to its previous reference, and the legacy unlit
+baked/unbaked images are byte-identical. Medium/touch and SDL
+fallback retain their prior captures. The actual spread and
+legacy tuft combinations pass pigment masks, repeats and Low
+controls. Strict C++17, 38 native UBSan invocations, two asset
+copies, three direct actor/input/mesh checks, eight JS tests
+and legacy smoke pass.
+
+Sixteen sequential 960x600 uncapped offscreen llvmpipe
+route runs (eight whole-render and eight selected dense-grass
+query runs, four per path per ABBA/BAAB group, 30 warmup and
+120 recorded frames) have identical submitted-count digest
+7208347505245228131, camera/light actor indices 2,607,720
+each, grass peaks 2,477 instances / 24,800 triangles / two
+draws / 79,264 upload bytes, 4,295,680 total instance upload
+bytes and 93 upload/147 cache-reuse draws, 119/120 completed
+queries and identical final route state.
+
+| Four-run mean per path, ms | Original | Baked |
+| --- | ---: | ---: |
+| Whole loop | 46.126 | 48.502 |
+| Whole GPU query | 44.880 | 47.758 |
+| Mesh CPU | 2.739 | 2.780 |
+| Selected dense-grass GPU interval | 2.861 | 2.082 |
+| Whole loop during selected interval | 45.423 | 41.122 |
+
+Whole-route and selected-pass software timings are highly
+variable and disagree. To isolate the actual changed data,
+a temporary same-process diagnostic (not shipped) used the
+same two ordinary/close scene cameras, actual selected High
+and Low geometry, instance cache, framebuffer and uniforms
+as the preceding photo-pigment timing study. Only the High
+VBO was swapped between the original and baked tint data;
+the same program was used in both cases. Three independent
+runs each alternated 16 ABBA/BAAB blocks (32 completed
+synchronized draws per path and camera after warmup). The
+ordinary view covers exactly 43,299 pixels, with 14,511 relit,
+2,257 instances / 21,234 triangles / two draws, while the
+close view covers exactly 183,331 pixels, with 101,902 relit,
+2,354 instances / 29,697 triangles / two draws. Both masks
+are exactly equal.
+
+Old/baked mean synchronized draw times of 5.012/4.910 ms
+(ordinary) and 9.180/9.271 ms (close) yield average paired
+block deltas of -.102 and +.092 ms, respectively. Individual
+paired block medians range +.029 to +.215 ms ordinary and
+-.400 to +.264 ms close. This contrasts with the preceding
+extra-sample photo option's consistent added synchronized
+cost. It does not demonstrate hardware performance or a
+measurable speedup. The source-driven baked approximation
+is now the **default High blade pigment** because the visible
+improvement has exactly the old runtime shader, input layout,
+memory, coverage and draw workload and no consistent large
+isolated cost. The full photo detail is still explicitly
+opt-in, and `--legacy-grass-pigment` reproduces the prior
+untextured material. No physical 120 FPS claim.

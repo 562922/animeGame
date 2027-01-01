@@ -2,6 +2,7 @@
 #include "flora.hpp"
 #include "meadow_palette.hpp"
 #include "vegetation_lod.hpp"
+#include "grass_pigment.hpp"
 #include <cstdint>
 #include <cstddef>
 
@@ -193,6 +194,51 @@ inline std::vector<BladeUV> bladeUVs(bool detailed,bool curved=true,bool fine=tr
     }
     for(unsigned i=0;i<fineWisps;i++)tri();
     return uv;
+}
+// A cheaper partial approximation of the photo pigment. Sample
+// each authored corner once and store only the relative luminance in
+// the already present scalar tint. Area-weight normalization per blade
+// keeps its mean tint multiplier at one, reducing the brightness jump
+// to the unchanged lower tier. Geometry, buffer layout and shader are
+// untouched. Neutral/missing source and lower tiers are byte-exact.
+inline std::vector<BladeVertex> bakedPigmentTuft(bool detailed,bool curved,bool fine,bool spread,const grass_pigment::Asset* asset){
+    auto mesh=spreadLitTuft(detailed,curved,fine,spread);
+    if(!detailed||!asset||asset->rgb.size()!=grass_pigment::rgbBytes)return mesh;
+    const auto uv=bladeUVs(detailed,curved,fine,spread);
+    if(uv.size()!=mesh.size())return mesh; // keep original on any layout mismatch
+    std::vector<unsigned> strides;
+    if(!curved||!fine)strides.assign(highBlades,9);
+    else{
+        strides.assign(lowBlades,9);
+        if(spread)strides.insert(strides.end(),9,3);
+        else{strides.insert(strides.end(),fineRibbons,6);strides.insert(strides.end(),fineWisps,3);}
+    }
+    std::size_t total=0;
+    for(const unsigned stride:strides){
+        if(!stride||stride>9||stride%3)return mesh;
+        total+=stride;
+    }
+    if(total!=mesh.size())return mesh;
+    std::size_t offset=0;
+    for(const unsigned stride:strides){
+        double integral=0,areaSum=0;
+        std::array<float,9> sample{};
+        for(unsigned k=0;k<stride;k++)sample[k]=grass_pigment::scalarAt(*asset,uv[offset+k][0],uv[offset+k][1]);
+        // Twice the area is sufficient for normalization; retaining
+        // double accumulators avoids drift across the triangle strips.
+        for(unsigned k=0;k<stride;k+=3){
+            const auto a=mesh[offset+k].p,b=mesh[offset+k+1].p,c=mesh[offset+k+2].p;
+            const auto n=flora::cross(b-a,c-a);
+            const double area=std::sqrt(double(flora::dot(n,n)));
+            integral+=area*(double(sample[k])+sample[k+1]+sample[k+2])/3.;
+            areaSum+=area;
+        }
+        const float mean=areaSum>0.?float(integral/areaSum):1.f;
+        if(mean>0.f)for(unsigned k=0;k<stride;k++)
+            mesh[offset+k].tint*=1.f+.80f*(sample[k]/mean-1.f);
+        offset+=stride;
+    }
+    return mesh;
 }
 struct Instance {
     float x{},y{},z{},cs{},sn{},width{},height{};
