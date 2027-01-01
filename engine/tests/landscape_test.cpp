@@ -13,6 +13,27 @@ using namespace aincrad_render;
 using namespace landscape;
 int main(int argc,char** argv){
     if(argc>2||(argc==2&&std::string_view(argv[1])!="--benchmark"))return 2;
+    // Independent original Gram-Schmidt vs analytical X/Z frame.
+    // The shader's meadow branch requires n.y>.15, so yz² is bounded.
+    unsigned normalChecks=0;float maxNormalError=0.f;
+    for(float y:{1.f,.999999f,.95f,.8f,.6f,.38f,.16f,.151f})
+        for(unsigned k=0;k<64;k++){
+            const float a=2.f*flora::pi*float(k)/64.f;
+            const float radial=std::sqrt(std::max(0.f,1.f-y*y));
+            const auto n=flora::unit({radial*std::cos(a),y,radial*std::sin(a)});
+            const auto T=flora::unit(flora::Point{1,0,0}-n*n.x),B=flora::unit(flora::cross(T,n));
+            const float yz2=n.y*n.y+n.z*n.z;assert(yz2>.0225f);
+            const flora::Point t{yz2,-n.x*n.y,-n.x*n.z},b{0,-n.z,n.y};
+            for(float x:{-.66f,-.22f,0.f,.21f,.66f})for(float v:{-.66f,-.11f,0.f,.31f,.66f}){
+                const float h=std::sqrt(std::max(.02f,1.f-x*x-v*v));
+                const auto original=flora::unit(T*x+B*v+n*h);
+                const auto fast=flora::unit((t*x+b*v)*(1.f/std::sqrt(yz2))+n*h);
+                const auto d=original-fast;const float error=std::sqrt(flora::dot(d,d));
+                maxNormalError=std::max(maxNormalError,error);++normalChecks;
+                assert(std::isfinite(error)&&error<.00001f&&std::abs(flora::dot(fast,fast)-1.f)<.00001f);
+            }
+        }
+    std::cout<<"Analytical meadow frame: "<<normalChecks<<" normal comparisons; maximum difference "<<maxNormalError<<" PASS\n";
     const auto mesh=topology(),repeat=topology();
     assert(mesh.size()==2088&&repeat.size()==mesh.size());
     using Edge=std::pair<std::pair<int,int>,std::pair<int,int>>;

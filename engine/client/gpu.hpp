@@ -197,7 +197,7 @@ class Gpu {
     std::vector<DrawSpan> terrainBase,terrainVisible;
     GLint terrainPhoto{},terrainMeadow{},terrainCoverageEnabled{-1},terrainDynamicCoverage{-1};
     std::array<GLuint,2> terrainCoverage{};
-    bool terrainRejectRequested{};
+    bool terrainRejectRequested{},fastMeadowFrameRequested{};
     std::size_t terrainVertices{},terrainDraws{};
     struct ActorUniforms{GLint eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphere;} actorU{},barkU{},terrainU{};
     ActorUniforms actorOrUnified()const{
@@ -538,10 +538,10 @@ class Gpu {
             if(terrainMarked[1].empty())return;
             try{
                 terrainProgram=link(shaders::worldVertex(),
-                    shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Terrain,naturalMeadow,false,false,false,false,false,false,hillDetail,terrainRejectRequested));
+                    shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Terrain,naturalMeadow,false,false,false,false,false,false,hillDetail,terrainRejectRequested,fastMeadowFrameRequested));
             }catch(const std::exception& e){
-                if(!terrainRejectRequested)throw;
-                std::cerr<<"Optional terrain shadow rejection fallback: "<<e.what()<<"\n";
+                if(!terrainRejectRequested&&!fastMeadowFrameRequested)throw;
+                std::cerr<<"Optional terrain optimization fallback: "<<e.what()<<"\n";
                 for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
                 terrainProgram=link(shaders::worldVertex(),
                     shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Terrain,naturalMeadow,false,false,false,false,false,false,hillDetail));
@@ -1107,7 +1107,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1119,7 +1119,7 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;fineGrass=fineGrassRequested&&curvedGrass;terrainRejectRequested=terrainShadowReject;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;fineGrass=fineGrassRequested&&curvedGrass;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;
         if(splitMaterials){
             try{
                 actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
@@ -2798,11 +2798,14 @@ public:
         const ActorUniforms worldU{eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphereEnabled};
         struct Camera{CullPoint eye{0,8,0},right{1,0,0},up{0,0,1},forward{0,-1,0};};
         struct Case{int tier,photo,meadow;float height,x;CullPoint normal;};
-        const std::array<Case,10> cases{{
+        const std::array<Case,16> cases{{
             {0,0,0,8,0,{0,1,0}},{1,0,0,8,0,{0,1,0}},{2,0,0,8,0,{0,1,0}},
             {1,1,1,8,4,{0,1,0}},{2,2,2,8,4,{0,1,0}},{2,2,2,25,0,{.16f,.95f,.18f}},
             {2,2,2,42,0,{0,1,0}},{2,2,0,8,0,{0,1,0}},
-            {2,0,2,8,0,{.6f,.8f,0}},{2,2,2,8,0,{.8f,.6f,0}}
+            {2,0,2,8,0,{.6f,.8f,0}},{2,2,2,8,0,{.8f,.6f,0}},
+            {2,2,2,5,8,{.987f,.16f,0}},{2,2,2,5,-8,{-.987f,.16f,0}},
+            {2,2,2,12,9,{0,.151f,.988f}},{2,2,2,12,-9,{0,.151f,-.988f}},
+            {2,2,2,18,4,{-.81f,.38f,.44f}},{2,2,2,7,4,{.00001f,1.f,-.00002f}}
         }};
         std::array<GLuint,2> coverageTest{};
         const bool reject=terrainCoverageEnabled>=0;
@@ -2889,7 +2892,7 @@ public:
                  <<maxDiff<<"/"<<changed<<"/"<<large<<" of "<<compared<<" channels; clean="<<clean<<"\n";
         if(reject)std::cout<<"Terrain shadow rejection: "<<coverageChecks<<" exact static/dynamic comparisons, mismatched channels="
             <<coverageDiff<<"; deliberate empty-negative changed="<<negativeChanged<<"\n";
-        return tests==40&&large==0&&(!reject||(coverageChecks==40&&coverageDiff==0&&negativeChanged>300))&&clean;
+        return tests==64&&large==0&&(!reject||(coverageChecks==64&&coverageDiff==0&&negativeChanged>300))&&clean;
     }
     // Vertex alpha on scenic Grass is a baked ambient sky factor, not
     // transparency. Actual shader readback distinguishes its effect

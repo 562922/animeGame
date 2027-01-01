@@ -5408,3 +5408,85 @@ rebuild and all 40 CTests pass (2.57 s). Both the actual default
 match 30972bc905e696106c4bee7929275dfcc0ef0e73554a25a5086cf0264feb4c1f.
 The enabled path again reports 40 exact comparisons and the
 16,539-channel negative control; strict final compilation passes.
+
+### Analytical meadow tangent frame
+
+The original High meadow relief transformed its photo-normal XY into
+a tangent frame by normalizing two basis vectors for every affected
+fragment. For a unit geometric normal n, the projected world X axis
+is proportional to (ny²+nz², -nx·ny, -nx·nz) and its cross direction
+to (0, -nz, ny); both share length sqrt(ny²+nz²). The meadow branch
+already requires ny>.15, so this is numerically well-conditioned.
+Reuse one reciprocal square root and normalize the final perturbed
+normal as before. The same branchless formula reduces exactly to the
+original world X/Z axes for an upward flat surface. The existing
+normal-map value, relief fade, verge, shadow sample/receiver, direct
+gate, ambient, albedo, roughness and all geometry remain. Only the
+specialized High terrain shader with high fragment precision uses the
+candidate. Low precision and the original general shader retain the
+legacy formula; `--legacy-meadow-frame` selects it explicitly and
+`--analytic-meadow-frame` selects the new branchless formula.
+No new sampler, data, texture, draw or frame upload.
+
+Strict UBSan compares 12,800 independently computed original and
+analytical unit normals on flat/gentle/near-limit slopes and
+representative signed texture values: max vector error 8.28054e-7.
+Extended actual GLSL terrain-specialized/general readback covers 64
+cases, adding five near-axis / near-threshold slopes and an almost-flat
+case: 54 of 1,048,576 channels differ by one level, zero differences
+above one. Ordinary 960×600 actual capture differs from prior main
+by one RGB channel of one pixel, maximum one level. Eight JS tests
+and isolated smoke pass.
+
+The first candidate used a separate exactly-flat conditional. Two
+ABBA/reverse groups on the same uncapped 960×600 Mesa host showed
+mixed but aggregate slower timings: mean selected-static loop /
+interval 36.539/30.433 ms original versus 39.225/32.763 ms with
+the branch (eight 120-frame runs, 40 warm-up); full 240-frame
+loop/query averages 33.688/32.661 versus 34.864/33.674 ms
+(eight runs, 60 warm-up). Reject that branch rather than retaining
+an unproven optimization.
+
+The branchless analytical candidate removes the exact-flat
+conditional, retains the same readback bounds and actual capture,
+and gives the following ABBA observations:
+
+| Mode | Selected-static loop ms | Selected static interval ms |
+|---|---:|---:|
+| Legacy | 34.198 | 27.597 |
+| Analytical | 31.731 | 26.171 |
+| Analytical | 38.268 | 31.282 |
+| Legacy | 44.071 | 37.223 |
+
+| Mode | Full loop ms | GPU query mean ms |
+|---|---:|---:|
+| Legacy | 34.882 | 33.994 |
+| Analytical | 32.210 | 31.398 |
+| Analytical | 32.231 | 31.103 |
+| Legacy | 32.759 | 31.627 |
+
+Both selected and full pairs favor the branchless form, with the
+first full pair ~7.7% and second ~1.6% lower loop means; aggregate
+full loop 33.821→32.221 ms (~4.7%). Selected pass intervals and
+host jitter are not exclusive costs or hardware guarantees.
+Same submitted count digests and route in each series; all
+119/120 and 239/240 query coverage, all measured frames >8.33 ms.
+Retain branchless on High with the legacy switch. This is a
+software-host measurement only, no physical 120 FPS claim.
+
+The final branchless source repeats the strict UBSan checks with the
+same maximum error. Clean Release rebuild: SDL client and all 40
+CTests pass (1.96 s). Actual GLES3/forced GLES2 candidate capture
+d7688a647e86f77027c14aceecb01913feb24425253c94f8b76da86f9236d239
+(max one channel level at one pixel vs prior); orbit differs by
+one RGB level at one pixel. With the prior opt-in terrain shadow
+reject enabled, the same candidate image is retained, now with
+64 actual static/dynamic coverage A/B checks, zero mismatches and
+19,323 deliberate-negative changed channels. Lower touch and SDL
+touch remain unchanged.
+
+The branchless ABBA series uses one strict O2 executable for both
+flags (the rejected conditional series used the Release executable).
+Final Release default capture matches the branchless O2/GLES2
+capture; explicit legacy is byte-identical to prior main
+30972bc905e696106c4bee7929275dfcc0ef0e73554a25a5086cf0264feb4c1f.

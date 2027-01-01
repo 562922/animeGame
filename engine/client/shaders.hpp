@@ -180,11 +180,11 @@ enum class MaterialPass {Unified,Environment,Actors,Terrain};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false,bool terrainReject=false){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false,bool terrainReject=false,bool fastMeadowFrame=false){
     const char* specialization=pass==MaterialPass::Terrain?"#define AINCRAD_ENVIRONMENT_ONLY 1\n#define AINCRAD_TERRAIN_ONLY 1\n":
         pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
-    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(terrainReject&&pass==MaterialPass::Terrain?"#define AINCRAD_TERRAIN_REJECT 1\n":"")+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
+    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(fastMeadowFrame&&pass==MaterialPass::Terrain?"#define AINCRAD_FAST_MEADOW_FRAME 1\n":"")+(terrainReject&&pass==MaterialPass::Terrain?"#define AINCRAD_TERRAIN_REJECT 1\n":"")+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
 uniform mediump int uDetail,uShadowQuality,uAtmosphere;
 #if defined(AINCRAD_TERRAIN_REJECT) && defined(GL_FRAGMENT_PRECISION_HIGH)
 uniform sampler2D uTerrainCoverage;
@@ -353,8 +353,20 @@ vec3 reliefNormal(vec3 n,float material){
         vec2 xy=(texture2D(uGroundRelief,meadowUv).rg*255.0-128.0)/127.0*.66*meadowWeight;
         // The meadow UVs are world X/Z. Construct a stable tangent frame
         // projected onto the geometric normal for gently sloped terrain.
+#if defined(AINCRAD_FAST_MEADOW_FRAME) && defined(GL_FRAGMENT_PRECISION_HIGH)
+        // The meadow branch already guarantees n.y>.15. For unit n,
+        // the projected X axis and X cross n share length sqrt(ny²+nz²).
+        // Reuse one reciprocal square root rather than normalizing two
+        // basis vectors. On a flat surface this already evaluates to the
+        // original X/Z axes without an extra data-dependent branch.
+        float zNormal=sqrt(max(.02,1.0-dot(xy,xy)));
+        float yz2=dot(n.yz,n.yz);
+        vec3 tangent=vec3(yz2,-n.x*n.y,-n.x*n.z),bitangent=vec3(0.0,-n.z,n.y);
+        n=normalize((tangent*xy.x+bitangent*xy.y)*inversesqrt(yz2)+n*zNormal);
+#else
         vec3 T=normalize(vec3(1.0,0.0,0.0)-n*n.x),B=normalize(cross(T,n));
         n=normalize(T*xy.x+B*xy.y+n*sqrt(max(.02,1.0-dot(xy,xy))));
+#endif
 #ifdef AINCRAD_NATURAL_MEADOW
         if(verge>0.0){
             vec4 d=texture2D(uPhotoDetail,photoUv);
