@@ -1,8 +1,22 @@
 #include "../client/ground_asset.hpp"
+#include "../client/terrain_filter.hpp"
+#include <limits>
 #include <cassert>
 #include <iostream>
 using namespace aincrad_render;
 int main(int argc,char** argv){
+    using terrain_filter::select;using terrain_filter::valid;
+    assert(valid(1)&&valid(2)&&valid(4)&&valid(8)&&valid(16));
+    for(unsigned n:{0u,3u,5u,6u,7u,9u,15u,17u,1000u})assert(!valid(n)&&select(n,true,16.f)==1.f);
+    for(unsigned n:{1u,2u,4u,8u,16u}){
+        assert(select(n,false,16.f)==1.f);
+        for(float m:{-1.f,0.f,1.f,std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()})
+            assert(select(n,true,m)==1.f);
+        assert(select(n,true,16.f)==float(n));
+        assert(select(n,true,3.5f)==std::min(float(n),3.5f));
+        assert(select(n,true,2.f)==std::min(float(n),2.f));
+    }
+    std::cout<<"Optional terrain anisotropy: strict discrete request, finite implementation cap, unsupported and invalid fallbacks PASS\n";
     assert(!decodeGroundAsset({}));
     std::vector<std::uint8_t> raw(photoGroundBytes+12);
     std::copy(photoGroundMagic.begin(),photoGroundMagic.end(),raw.begin());

@@ -135,6 +135,16 @@ packages compact CC0 gravel and mossy meadow materials, with
 RGB albedo, normal/occlusion detail and gravel roughness, and
 independent procedural fallbacks when either asset is unavailable.
 See [native asset provenance](engine/assets/README.md).
+Optional ground texture filtering: `--terrain-aniso 2|4|8|16` enables
+bounded anisotropic filtering for the loaded road and meadow color/detail
+textures and their shared procedural ground relief when the active GLES
+context advertises support. Both relief variants use the same filtering so
+the independent Earth channels stay consistent. This preserves
+mip sizes and draw counts, but sampling cost is device-dependent. Omit the
+option (or specify `--terrain-aniso 1`) for trilinear filtering; unsupported
+contexts retain the original material. Startup output reports the cap and
+the applied, read-back-verified texture setting.
+
 For visual or timing comparisons, `--no-photo-ground` disables gravel and
 `--no-photo-meadow` disables mossy meadow. Use both to restore the original
 procedural terrain materials. The high preset uses a denser original

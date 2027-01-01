@@ -2,6 +2,7 @@
 #include <SDL.h>
 #include "material.hpp"
 #include "ground_asset.hpp"
+#include "terrain_filter.hpp"
 #include "flora.hpp"
 #include "atmosphere.hpp"
 #include "mesh.hpp"
@@ -1232,6 +1233,49 @@ class Gpu {
         overlay.push_back(screenVertex(a,colorValue));overlay.push_back(screenVertex(b,colorValue));overlay.push_back(screenVertex(c,colorValue));
     }
 public:
+    // Apply a bounded, opt-in sampler-state improvement only to loaded
+    // repeat ground textures. The packed meadow relief and its original
+    // procedural counterpart must share filtering to keep Earth BA exact.
+    // No asset, mip size, shader, drawing
+    // or texture binding changes persist. A failed setting restores 1x
+    // filtering and retains the already validated material uploads.
+    terrain_filter::Result configureTerrainFilter(unsigned request){
+        terrain_filter::Result result;result.requested=request;
+        if(request==1||!terrain_filter::valid(request))return result;
+        result.supported=SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic")==SDL_TRUE;
+        if(!result.supported)return result;
+        const auto getFloat=reinterpret_cast<PFNGLGETFLOATVPROC>(SDL_GL_GetProcAddress("glGetFloatv"));
+        const auto setFloat=reinterpret_cast<PFNGLTEXPARAMETERFPROC>(SDL_GL_GetProcAddress("glTexParameterf"));
+        const auto getTexture=reinterpret_cast<PFNGLGETTEXPARAMETERFVPROC>(SDL_GL_GetProcAddress("glGetTexParameterfv"));
+        if(!getFloat||!setFloat||!getTexture){result.supported=false;return result;}
+        getFloat(terrain_filter::maxTextureAnisotropy,&result.available);
+        const GLenum error=gl.GetError();
+        if(error!=GL_NO_ERROR){result.supported=false;result.available=1;return result;}
+        const float target=terrain_filter::select(request,true,result.available);
+        if(target<=1.f)return result;
+        GLint active=0,binding=0;
+        gl.GetIntegerv(GL_ACTIVE_TEXTURE,&active);gl.GetIntegerv(GL_TEXTURE_BINDING_2D,&binding);
+        const std::array<GLuint,5> candidates{photoReady?photoTextures[0]:0u,photoReady?photoTextures[1]:0u,
+            meadowReady?meadowTextures[0]:0u,meadowReady?meadowTextures[1]:0u,reliefTextures[0]};
+        bool ok=true;
+        for(GLuint id:candidates)if(id){
+            gl.BindTexture(GL_TEXTURE_2D,id);setFloat(GL_TEXTURE_2D,terrain_filter::textureMaxAnisotropy,target);
+            GLfloat confirmed=0.f;getTexture(GL_TEXTURE_2D,terrain_filter::textureMaxAnisotropy,&confirmed);
+            if(gl.GetError()!=GL_NO_ERROR||!std::isfinite(confirmed)||std::abs(confirmed-target)>.001f){ok=false;break;}
+            ++result.textures;
+        }
+        if(ok&&result.textures)result.applied=target;
+        else{
+            for(GLuint id:candidates)if(id){
+                gl.BindTexture(GL_TEXTURE_2D,id);setFloat(GL_TEXTURE_2D,terrain_filter::textureMaxAnisotropy,1.f);
+                GLfloat restored=0.f;getTexture(GL_TEXTURE_2D,terrain_filter::textureMaxAnisotropy,&restored);
+                if(gl.GetError()!=GL_NO_ERROR||!std::isfinite(restored)||std::abs(restored-1.f)>.001f)result.verified=false;
+            }
+            result.textures=0;
+        }
+        gl.ActiveTexture(GLenum(active));gl.BindTexture(GL_TEXTURE_2D,GLuint(binding));
+        return result;
+    }
     Gpu()=default;
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
