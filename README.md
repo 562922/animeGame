@@ -74,7 +74,12 @@ start and toggle on the title screen. Touch: tap the selected Solo tile to play,
 drag MOVE/ORBIT, hold ATK or SPRINT, use R and MENU. Touch overlay appears on
 touch input (or toggle with T). F1/F2/F3 select 70/85/100% render scale; tap
 the title resolution-scale button to cycle. F4 or the title shadow button
-toggles directional shadows in the GL renderer. Attack and respawn taps are
+toggles directional shadows in the GL renderer. F5, right-stick click or
+the touch NEAR/WIDE button switches between the original wide camera and a
+closer third-person view. The closer camera is optional, keeps simulation
+and camera-relative controls unchanged, and uses the same renderer and LOD
+projection. Use `--close-camera` to start closer, or `--wide-camera` (default).
+Attack and respawn taps are
 retained until the next simulation tick, while holding Attack still repeats
 subject to cooldown. Focus loss clears held and pending controls.
 Defeat three enemies to

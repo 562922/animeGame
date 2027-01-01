@@ -9,7 +9,7 @@ namespace cardinal {
 // A shared pixel-space touch layout mapped from normalized SDL coordinates.
 // Safe insets are injectable and tested; native mobile backends must supply
 // real platform insets when packaged (SDL2 does not expose that API).
-enum class TouchAction { None, Move, Orbit, Attack, Sprint, Respawn, Menu };
+enum class TouchAction { None, Move, Orbit, Attack, Sprint, Respawn, Menu, View };
 struct TouchInsets {int left{},top{},right{},bottom{};};
 struct TouchButton {float x{},y{},radius{},hitRadius{};};
 class TouchLayout {
@@ -37,6 +37,7 @@ public:
         case TouchAction::Sprint:x=.69f;y=.82f;r=.058f;hit=.077f;break;
         case TouchAction::Respawn:x=.51f;y=.91f;r=.045f;hit=.045f;break;
         case TouchAction::Menu:x=.94f;y=.09f;r=.045f;hit=.045f;break;
+        case TouchAction::View:x=.86f;y=.22f;r=.055f;hit=.055f;break;
         default:return {};
         }
         const float edge=std::min(safeWidth_,safeHeight_);
@@ -52,7 +53,7 @@ public:
         if(u<0||u>1||v<0||v>1)return TouchAction::None;
         // Navigation and respawn use the painted circle, no invisible
         // expanded hit area. Other buttons have modest intentional padding.
-        for(auto action:{TouchAction::Menu,TouchAction::Respawn,TouchAction::Attack,TouchAction::Sprint,TouchAction::Move}){
+        for(auto action:{TouchAction::Menu,TouchAction::View,TouchAction::Respawn,TouchAction::Attack,TouchAction::Sprint,TouchAction::Move}){
             const auto b=button(action);const float dx=x-b.x,dy=y-b.y;
             if(dx*dx+dy*dy<=b.hitRadius*b.hitRadius)return action;
         }
@@ -96,6 +97,7 @@ public:
         for(auto& f:fingers_)if(!f.active){
             f={true,id,action,x,y,x,y};
             if(f.action==TouchAction::Menu)menu_=true;
+            if(f.action==TouchAction::View)view_=true;
             if(f.action==TouchAction::Attack)edges_.attack();
             if(f.action==TouchAction::Respawn)edges_.respawn();
             return;
@@ -109,8 +111,9 @@ public:
         }
     }
     void up(std::int64_t id) noexcept {for(auto& f:fingers_)if(f.id==id)f.active=false;}
-    void clear() noexcept {for(auto& f:fingers_)f.active=false;orbit_=0;menu_=false;edges_.clear();}
+    void clear() noexcept {for(auto& f:fingers_)f.active=false;orbit_=0;menu_=view_=false;edges_.clear();}
     bool consumeMenu() noexcept {bool v=menu_;menu_=false;return v;}
+    bool consumeView() noexcept {bool v=view_;view_=false;return v;}
     ControlFrame controls() noexcept {
         ControlFrame out{};out.orbit=orbit_;orbit_=0;
         for(auto& f:fingers_)if(f.active){
@@ -135,7 +138,7 @@ private:
     TouchLayout layout_{};
     std::array<Finger,10> fingers_{};
     float orbit_{};
-    bool menu_{};
+    bool menu_{},view_{};
     ActionEdges edges_{};
 };
 inline float analogAxis(std::int16_t raw) noexcept{
