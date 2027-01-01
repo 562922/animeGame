@@ -5490,3 +5490,80 @@ flags (the rejected conditional series used the Release executable).
 Final Release default capture matches the branchless O2/GLES2
 capture; explicit legacy is byte-identical to prior main
 30972bc905e696106c4bee7929275dfcc0ef0e73554a25a5086cf0264feb4c1f.
+
+### Adaptive contiguous static range refinement
+
+Retain the original 16 m centroid cells and exact vertex byte/order
+stream. When constructing the High GPU static buffer and each
+rock/fern-filtered variant, recompute bounds from kept triangle
+positions, removing stale extents of filtered-out geometry. Within
+each original cell, consider contiguous child ranges using prefix
+and suffix AABB unions and weighted half-surface area. A split is
+accepted only with a 20% proxy-cost reduction, at least 24
+triangles on both sides, a 64-triangle parent and a maximum depth
+of three (at most eight leaves per original cell). No triangle is
+relocated, no centroid-culling shortcut or separate VBO is used.
+Range order is exact, child bounds include every position, and
+existing adjacent-visible coalescing/multi-draw remains. Invalid
+or incomplete units revert to their prior range. Only immutable
+High camera ranges change, not low/medium, SDL, static shadow
+casters, terrain/stone membership, vertex data, collision or
+gameplay. Use `--legacy-static-ranges` for the original coarse
+AABBs or `--refined-static-ranges` for the High candidate.
+
+Strict UBSan checks contiguous split order, complete ranges,
+conservative bounds, overlapping groups/no gratuitous split,
+invalid/empty handling and recursion bound. Actual scene smoke
+compares original/filtered vertex bytes and stone spans and
+independently verifies per-triangle conservative visibility for
+288 synthetic views (12 yaws, three positions, both landscape
+and portrait, four static variants). Range counts original
+324→406, fern-filtered 324→413, rock-filtered 324→361, both-filtered
+324→359. In 278/288 views selected vertices decrease, total
+3,840,762→2,835,891 (~26.2% reduction in this synthetic culling
+workload, not frame-time speed). Every individual visible triangle
+is retained; disabled culling merges to the same full stream.
+Ordinary actual High capture is byte-identical to prior main
+(d7688a647e86f77027c14aceecb01913feb24425253c94f8b76da86f9236d239).
+Clean native Release client and all 40 CTests pass (3.66 s),
+eight JS unit tests and isolated smoke pass.
+
+Actual High GLES3, forced GLES2, clean Release, explicit legacy and
+no-culling screenshots are byte-identical, as is the prior orbit
+capture (00af0c4cf8c966803c0619adb2b886dceb407d1e1c2080384e6820608705ebe9).
+Combined no-scanned-rock and no-photo-fern fallback A/B also
+matches byte-for-byte
+(1a0bf704c09eeea9f8f8335c47ad9be7ec5b0b9de6bbd3db05eae34532596f1d).
+Medium touch capture is exact and SDL touch smoke passes.
+
+The real 240-frame motion/combat route also materially reduces
+submitted geometry: non-vegetation static vertex sum
+2,354,778→1,928,463 (-18.1%); combined static/vegetation draw
+spans 10,267→10,208 and actual API draws 885→860. Identical actor,
+grass, forest, fern, rock and shadow-caster workloads, route and
+game state. Submitted-count digests 1478813884987944404 and
+18324052444151847631 reflect conservative range changes only.
+No VBO or asset bytes are changed. Additional bounded metadata
+is kept in the existing range arrays.
+
+Uncapped same-host 960×600 llvmpipe ABBA/reverse, 60 warm-up
+and 240 measured frames each (host unusually slow/variable):
+
+| Mode | Mean loop ms | GPU query mean ms |
+|---|---:|---:|
+| Coarse | 63.762 | 60.932 |
+| Refined | 62.082 | 59.094 |
+| Refined | 48.245 | 46.042 |
+| Coarse | 60.048 | 57.515 |
+| Refined | 66.765 | 63.826 |
+| Coarse | 46.124 | 44.020 |
+| Coarse | 61.706 | 58.639 |
+| Refined | 57.377 | 55.085 |
+
+The first group favors refinement, the reverse group does not;
+aggregate frame time is effectively tied relative to host
+variation. Keep the conservative High refinement enabled for
+the repeatable 18.1% reduction in static submissions and fewer
+API draws, without claiming full-frame speedup. Every run has
+239/240 GPU queries and all frames exceed 8.33 ms. This is a
+software-host result, not physical 120 FPS qualification.

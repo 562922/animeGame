@@ -67,6 +67,49 @@ inline bool completeRanges(const std::vector<SpatialRange>& ranges,std::size_t s
     }
     return next==size;
 }
+// Refine a coarse range into conservative contiguous subranges without
+// changing mesh ordering. The cost is weighted AABB half-surface area;
+// preserve small or highly overlapping groups rather than creating
+// hundreds of calls. Fixed depth bounds startup work and draw metadata.
+inline Bounds mergedBounds(Bounds a,const Bounds& b){
+    if(b.valid()){a.include(b.lo);a.include(b.hi);}return a;
+}
+inline double rangeArea(const Bounds& b){
+    if(!b.valid())return 0.;
+    const double x=double(b.hi.x)-b.lo.x,y=double(b.hi.y)-b.lo.y,z=double(b.hi.z)-b.lo.z;
+    return x*y+y*z+z*x;
+}
+inline std::vector<SpatialRange> refineContiguous(const std::vector<Bounds>& units){
+    if(units.empty()||std::any_of(units.begin(),units.end(),[](const auto& b){return !b.valid();}))return {};
+    constexpr std::size_t minimum=24,splitMinimum=64;
+    constexpr unsigned maxDepth=3;
+    std::vector<SpatialRange> out;out.reserve(1u<<maxDepth);
+    const auto visit=[&](const auto& self,std::size_t first,std::size_t count,unsigned depth)->void{
+        Bounds parent;for(std::size_t j=0;j<count;j++)parent=mergedBounds(parent,units[first+j]);
+        if(depth==maxDepth||count<splitMinimum||rangeArea(parent)<=0.){
+            out.push_back({first,count,parent});return;
+        }
+        // Prefix/suffix union scans allow candidate boundaries without
+        // resampling every triangle. All actual triangle extents are
+        // retained; centroid relocation and VBO reordering are forbidden.
+        std::vector<Bounds> prefix(count),suffix(count);
+        prefix[0]=units[first];suffix[count-1]=units[first+count-1];
+        for(std::size_t j=1;j<count;j++){
+            prefix[j]=mergedBounds(prefix[j-1],units[first+j]);
+            suffix[count-1-j]=mergedBounds(suffix[count-j],units[first+count-1-j]);
+        }
+        const double original=rangeArea(parent)*double(count);
+        double best=original*.80;std::size_t split=0;
+        for(std::size_t j=minimum;j+minimum<=count;j+=8){
+            const double cost=rangeArea(prefix[j-1])*double(j)+rangeArea(suffix[j])*double(count-j);
+            if(cost<best){best=cost;split=j;}
+        }
+        if(!split){out.push_back({first,count,parent});return;}
+        self(self,first,split,depth+1);self(self,first+split,count-split,depth+1);
+    };
+    visit(visit,0,units.size(),0);
+    return out;
+}
 // Merge contiguous visible ranges into one draw, preserving buffer ordering.
 inline void visibleSpans(const std::vector<SpatialRange>& ranges,const Frustum& frustum,
                          std::vector<DrawSpan>& spans,bool enabled=true){
