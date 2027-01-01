@@ -260,6 +260,11 @@ vec3 reliefNormal(vec3 n,float material){
     bool cutStone=material>13.5&&material<14.5;
 #endif
     bool relief=rich&&uDetail==2;
+    // Earth alpha is a compacted-gravel tag only on the authored High
+    // lane. The old alpha=1 path, other surfaces and lower presets stay
+    // untouched; the photo normal/albedo still use the original UV.
+    bool wornRoad=photo&&uDetail==2&&vColor.a<.90;
+    float compactness=wornRoad?clamp((216.0-vColor.a*255.0)/112.0,0.0,1.0):0.0;
     // The CC0 ground tile spans 3 metres. Use the actual ground coordinates
     // rather than the procedural UV frequency of the legacy grayscale map.
     bool meadow=uPhotoMeadow>0&&grassSurface&&n.y>.15;
@@ -311,9 +316,11 @@ vec3 reliefNormal(vec3 n,float material){
         // Stored normal XY uses explicit neutral 128. Reconstruct the
         // positive tangent Z component after filtering the signed values.
         vec2 xy=(d.rg*255.0-128.0)/127.0*.76;
+        if(wornRoad)xy*=mix(1.0,.53,compactness);
         n=normalize(vec3(xy.x,sqrt(max(0.02,1.0-dot(xy,xy))),xy.y));
         roughness=clamp(d.b,0.18,1.0);
         occlusion=mix(.60,1.0,d.a);
+        if(wornRoad){roughness=mix(roughness,.80,compactness*.45);occlusion=mix(occlusion,1.0,compactness*.28);}
         direct=max(dot(n,L),0.0)*visibility*smoothstep(0.0,.16,sun);
     }else if(meadow&&uPhotoMeadow==2){
         // Grass normal XY shares the RG channels of the ground relief
@@ -364,7 +371,10 @@ vec3 reliefNormal(vec3 n,float material){
     float hemi=0.5+0.5*n.y;
     vec3 surface=vColor.rgb;
 #ifndef AINCRAD_ACTORS_ONLY
-    if(photo)surface=texture2D(uPhotoDiffuse,photoUv).rgb;
+    if(photo){
+        surface=texture2D(uPhotoDiffuse,photoUv).rgb;
+        if(wornRoad)surface*=clamp(vColor.rgb*255.0/vec3(160.0,142.0,105.0),vec3(.70),vec3(1.27));
+    }
     else if(meadow){
         // Always retain the original broad-scale variation. A full
         // meadow sample at a zero fade weight cannot contribute albedo

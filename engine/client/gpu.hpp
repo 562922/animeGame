@@ -2907,6 +2907,68 @@ public:
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.BindTexture(GL_TEXTURE_2D,0);
         return valid&&check();
     }
+    // The two world programs must interpret the same tagged Earth
+    // vertex identically. Compare colored packed gravel with the legacy
+    // alpha, tagged neutral edges, other materials and lower presets.
+    bool roadWearSmoke(){
+        if(!photoReady)return false;
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        using Image=std::array<unsigned char,64*64*4>;
+        const ActorUniforms worldU{eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphereEnabled};
+        struct Camera{CullPoint eye{0,3,0},right{1,0,0},up{0,0,1},forward{0,-1,0};};const Camera cam;
+        const auto render=[&](GLuint p,const ActorUniforms& u,GLint ph,GLint me,Surface surface,int tier,int photo,
+                               flora::Rgb color,std::uint8_t tag){
+            gl.UseProgram(p);setActorView(u,cam,tier,0,0,1.f);gl.Uniform1i(ph,photo);gl.Uniform1i(me,0);
+            const auto v=[&](float x,float z){return Vertex{x,0,z,0,1,0,color[0]/255.f,color[1]/255.f,color[2]/255.f,tag/255.f,
+                x*mapping(surface).repeats,z*mapping(surface).repeats,float(surface),mapping(surface).roughness};};
+            const auto a=v(-4,-4),b=v(4,-4),c=v(4,4),d=v(-4,4);
+            gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
+            gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);
+            gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoTextures[0]);
+            gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,photoTextures[1]);
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);gl.DrawArrays(GL_TRIANGLES,0,6);
+            Image out{};gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,out.data());return out;
+        };
+        const flora::Rgb neutral{160,142,105},worn{182,153,111};
+        unsigned changed=0,alphaInvalid=0,controlMax=0,terrainMax=0,controls=0;
+        const auto maxDelta=[](const Image& a,const Image& b){
+            unsigned result=0;for(unsigned k=0;k<a.size();k++)
+                result=std::max(result,unsigned(std::abs(int(a[k])-int(b[k]))));
+            return result;
+        };
+        const auto draw=[&](Surface surface,int tier,int photo,flora::Rgb color,std::uint8_t tag){
+            return render(program,worldU,photoMode,meadowMode,surface,tier,photo,color,tag);
+        };
+        const auto old=draw(Surface::Earth,2,2,worn,255),packed=draw(Surface::Earth,2,2,worn,104);
+        const auto base=draw(Surface::Earth,2,2,neutral,255),edge=draw(Surface::Earth,2,2,neutral,216);
+        controlMax=std::max(controlMax,maxDelta(base,edge));++controls;
+        for(unsigned k=0;k<old.size();k+=4){
+            unsigned delta=0;for(unsigned c=0;c<3;c++)delta+=unsigned(std::abs(int(old[k+c])-int(packed[k+c])));
+            changed+=delta>6;alphaInvalid+=old[k+3]!=255||packed[k+3]!=255;
+        }
+        // Grass alpha has a different High sky-occlusion purpose, so
+        // compare it only at lower tiers. Earth without the photo and
+        // unrelated masonry/shader tiers are exact controls.
+        for(const auto surface:{Surface::Earth,Surface::Grass,Surface::Masonry})for(int tier:{0,1,2})for(int photo:{0,1,2}){
+            if((surface==Surface::Earth&&tier==2&&photo>0)||(surface==Surface::Grass&&tier==2))continue;
+            controlMax=std::max(controlMax,maxDelta(draw(surface,tier,photo,worn,255),
+                draw(surface,tier,photo,worn,104)));++controls;
+        }
+        if(terrainProgram)for(int photo:{1,2})for(auto tag:{std::uint8_t(104),std::uint8_t(216),std::uint8_t(255)}){
+            const auto full=draw(Surface::Earth,2,photo,worn,tag);
+            const auto narrow=render(terrainProgram,terrainU,terrainPhoto,terrainMeadow,Surface::Earth,2,photo,worn,tag);
+            terrainMax=std::max(terrainMax,maxDelta(full,narrow));
+        }
+        gl.UseProgram(program);gl.Uniform1i(detail,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.BindTexture(GL_TEXTURE_2D,0);
+        const bool clean=check();
+        std::cout<<"Worn gravel readback: changed="<<changed<<"; alpha invalid="<<alphaInvalid<<"; controls="<<controls
+            <<"; control max="<<controlMax<<"; terrain max="<<terrainMax<<"; clean="<<clean<<"\n";
+        return changed>2500&&alphaInvalid==0&&controls==23&&controlMax<=1&&terrainMax<=1&&clean;
+    }
     bool barkPhotoSmoke(){
         if(!barkReady)return false;
         begin(96,96);if(!scaledTarget(96,96))return false;

@@ -97,6 +97,23 @@ int main(){
         assert(a.first==b.first&&a.low==b.low&&a.high==b.high);
     }
     using namespace meadow_palette;
+    unsigned roadChanged=0,roadWorn=0,minCompact=255,maxCompact=0;
+    float roadArea=0.f;
+    for(unsigned i=0;i+1<roadColumns.size();++i){
+        const float a=roadColumns[i],b=roadColumns[i+1];assert(b>a);
+        roadArea+=(b-a)*48.f;
+    }
+    assert(std::abs(roadArea-7.2f*48.f)<.001f);
+    for(float x:roadColumns)for(int z=-24;z<=24;z+=4){
+        const auto a=road(x,float(z)),b=road(x,float(z));
+        assert(a.rgb==b.rgb&&a.compact==b.compact&&a.compact>=104&&a.compact<=216);
+        if(std::abs(x)==3.6f||std::abs(z)==24)assert(a.rgb==roadBase&&a.compact==216);
+        for(unsigned c=0;c<3;c++)assert(float(a.rgb[c])/roadBase[c]>=.70f&&float(a.rgb[c])/roadBase[c]<=1.27f);
+        roadChanged+=a.rgb!=roadBase;roadWorn+=a.compact<170;
+        minCompact=std::min(minCompact,unsigned(a.compact));maxCompact=std::max(maxCompact,unsigned(a.compact));
+    }
+    assert(roadChanged>50&&roadWorn>15&&minCompact<140&&maxCompact==216);
+    std::cout<<"Original road wear: "<<roadChanged<<" changed vertices, "<<roadWorn<<" compacted, alpha "<<minCompact<<"-"<<maxCompact<<"\n";
     assert(validField(occluded)&&validField(uncolored)&&occluded.instances.size()==field.instances.size());
     unsigned skyChanges=0,minSky=255;double skySum=0;
     for(unsigned i=0;i<field.instances.size();++i){

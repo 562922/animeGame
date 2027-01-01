@@ -5117,3 +5117,67 @@ tied relative to host variation; no demonstrated full-frame speedup.
 Every measured frame exceeds 8.33 ms, and this is not physical 120 FPS
 qualification. The bounded visual improvement does not expand the world
 or change game state.
+
+### Original worn gravel road
+
+The flat field lane gains an original, irregular warm/dusty compacted
+footpath and patchy loose gravel, not a modern painted road or canonical
+location. Its exact original 7.2 × 48 m footprint and material UVs
+remain. High only re-tessellates the twelve road triangles to 192
+triangles (117 shared color samples); they remain flat, uncastered,
+and connected to the same road/verge boundary. The new RGB palette
+is deterministic with smoothly fading road and field ends. The
+existing Earth vertex alpha 104–216 tags compaction, while legacy
+alpha 255, all unrelated materials, and lower meshes remain unchanged.
+The existing gravel photo diffuse is tinted by those samples; the
+existing normal/roughness/occlusion sample is gently attenuated under
+compacted patches without new textures or fetches. The existing stock
+photo UV and directional shadow lookup are untouched. Procedural
+fallback still sees the tessellated color, and rendering remains
+opaque. Use `--legacy-road-wear` for the previous mesh and
+`--worn-road` for the new High default.
+
+The authoring check verifies 77 of 117 changed color samples, 34
+strongly compacted, actual encoded alpha 126–216, exact shared edge
+color and bounded no-hole footprint. The actual geometry smoke
+compares all non-road triangles byte-field-for-field, low meshes,
+caster flags, flat positions, UVs, exact samples and total area.
+Actual GLES readback: 4,096 colored-gravel pixels changed, zero
+alpha errors, 23 exact material/tier/neutral-edge controls; maximum
+terrain-specialized/unified shader difference zero. Strict UBSan
+regression and all 40 clean Release CTests (2.11 seconds), eight JS
+unit tests and isolated smoke pass. In the ordinary 960×600 capture
+94,452 pixels change by more than three RGB levels, 81,306 by more
+than five. No simulation state, walkability, floor size or
+licensed content is changed.
+
+Ordinary High GLES3, forced GLES2 and clean Release screenshots are
+identical (SHA-256 eb32a8c053d2020951c7dc734e7df0ffe044f28df6ce33d37aa022a84489f098).
+Explicit legacy capture is byte-identical to prior main
+(358aabcef8c2ed1e11a425a5582269407500fbf55845e2fa382b74e97e0b353b).
+Medium touch capture remains exact; SDL touch and High orbit smoke pass.
+
+Same-host uncapped 960×600 llvmpipe alternating ABBA/reverse, 60
+warm-up and 240 measured frames per run:
+
+| Mode | Mean loop ms | GPU mean ms |
+|---|---:|---:|
+| Legacy | 31.014 | 30.066 |
+| Worn | 35.260 | 34.136 |
+| Worn | 35.404 | 34.146 |
+| Legacy | 34.551 | 33.501 |
+| Worn | 37.071 | 35.876 |
+| Legacy | 34.543 | 33.637 |
+| Legacy | 32.244 | 31.225 |
+| Worn | 29.838 | 28.769 |
+
+First group suggests additional software cost; reverse group is
+effectively tied. Retain the visible High improvement with an explicit
+legacy option, not a performance claim. Static caster vertex counts
+29,892/32,328, actor indices, grass traffic, route and gameplay state
+are exact. Peak specialized terrain vertices 3,060→3,414, one draw
+each; static high storage 56,508→57,048 vertices (30,240 additional
+bytes at 56 bytes/vertex). Digests 574601944808059608 and
+4680290600330545648 reflect only static submitted geometry. All 239/240
+queries and 240/240 frames over 8.33 ms; physical hardware timing
+still required.

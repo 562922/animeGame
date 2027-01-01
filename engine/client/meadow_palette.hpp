@@ -8,6 +8,31 @@ namespace aincrad_render::meadow_palette {
 // Original field-only color and vegetation ecology. Not a material mask,
 // collision surface, canonical geography or source of dynamic lighting.
 inline constexpr flora::Rgb base{94,126,65};
+inline constexpr flora::Rgb roadBase{160,142,105};
+// Wear from traffic on the original gravel lane: two irregular compacted
+// paths merge and break into broader gravel, not a modern painted road.
+// Static RGB carries a bounded mineral/dust tint. Alpha 216 denotes
+// tagged but uncompressed gravel; 104 is fully compacted. Legacy Earth
+// is opaque white alpha (255), allowing the shader to leave it alone.
+struct RoadSample{flora::Rgb rgb;std::uint8_t compact;};
+inline constexpr std::array<float,9> roadColumns{-3.6f,-2.7f,-1.8f,-.9f,0.f,.9f,1.8f,2.7f,3.6f};
+inline RoadSample road(float x,float z){
+    const float fade=landscape::smooth((3.6f-std::abs(x))/.95f)*landscape::smooth((24.f-std::abs(z))/4.f);
+    const float wander=(landscape::valueNoise(0.f,z*.09f,1871)-.5f)*1.15f;
+    const float half=1.05f+.42f*(landscape::valueNoise(2.f,z*.12f,1793)-.5f);
+    const float distance=std::min(std::abs(x-wander-half),std::abs(x-wander+half*.8f));
+    const float patch=landscape::valueNoise(x*.47f,z*.18f,6637);
+    const float worn=(1.f-landscape::smooth((distance-.12f)/.92f))*(.70f+.30f*patch);
+    const float dust=landscape::smooth((patch-.16f)/.72f);
+    const float compact=worn*fade;
+    const std::array<float,3> loose{132.f,119.f,91.f},packed{177.f,153.f,111.f};
+    RoadSample result{roadBase,std::uint8_t(std::round(216.f-112.f*compact))};
+    for(unsigned c=0;c<3;c++){
+        const float color=landscape::mix(loose[c],packed[c],worn)*(.91f+.20f*dust);
+        result.rgb[c]=std::uint8_t(std::clamp(std::round(landscape::mix(float(roadBase[c]),color,fade)),0.f,255.f));
+    }
+    return result;
+}
 struct Anchor{float x,z,scale;};
 inline constexpr Anchor tree(unsigned i){
     return {(i%2?-1.f:1.f)*(13.f+float(i%3)*2.f),float(i*4%36)-18.f,.88f+float(i%4)*.12f};
