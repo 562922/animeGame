@@ -5567,3 +5567,84 @@ the repeatable 18.1% reduction in static submissions and fewer
 API draws, without claiming full-frame speedup. Every run has
 239/240 GPU queries and all frames exceed 8.33 ms. This is a
 software-host result, not physical 120 FPS qualification.
+
+### Exact actor-world and stationary enemy mesh reuse
+
+The GLES actor builder now retains the last complete camera and
+optional fixed-caster streams and their bounds when **all**
+mesh-relevant snapshot fields and generation options match exactly.
+Camera yaw and meadow wind are not actor geometry inputs; camera/head
+LOD selection still runs on every frame. Finite float comparison is
+bitwise (including signed zero), not a positional tolerance, and the
+key includes player life, position and pose, visible enemy identities,
+positions, poses and max HP, camera/caster tier, asset identity and
+all model switches. New solo sessions and the SDL path invalidate
+the reuse state. No simulation or presentation interpolation is changed.
+
+Even when the complete actor payload changes, an enemy whose exact
+pose and tier are stable can reuse its previously tessellated chunk.
+The cache is bounded to three enemy slots, two camera/caster geometry
+tiers per slot. Only a second consecutive identical key promotes
+a chunk, so a moving enemy does not copy a changing mesh into storage
+on every frame. Reuse appends original vertices and rebases local
+16-bit indices to the current actor order, preserving range bounds
+when preceding enemies disappear and independently selected caster
+tiers differ. This is CPU mesh reuse only: existing GPU uploads,
+shadow updates, materials, LOD policy, and draw order are unchanged.
+The legacy direct builder is available using
+`--uncached-actor-world`; `--cached-actor-world` restores the default.
+
+The headless `--actor-world-cache-smoke` test compares full vertex
+bytes, indices and range bounds against direct generation for 651
+cases, including exact camera/wind-only reuse, every mesh-relevant
+field, signed zero, visibility, rebasing, option changes, mixed
+camera/caster geometry, session resets and 480 actual interpolated
+route samples. It verifies 67 whole-world hits and 880 boar chunk
+hits; normal asset-backed smoke also checks both imported head tiers.
+There are 41 passing clean Release CTests, eight JS unit tests
+and the isolated JS smoke.
+
+Actual High 240-frame GLES route: 288 of 568 enemy chunk requests
+reuse cached geometry (50.7%), 280 build, only two promotions.
+The entire actor world changes on each of these latest-tick draws
+(240 builds, zero complete-payload reuses). Complete scene and light
+index sums remain 5,441,880 each, submitted-count digest remains
+18324052444151847631, and the final simulation state is identical.
+
+Uncapped same-host 960×600 llvmpipe ABBA/reverse, 60 warm-up and
+240 measured frames each:
+
+| Mode | Mean loop ms | Mesh CPU mean ms | Mesh CPU p50 ms | GPU query mean ms |
+|---|---:|---:|---:|---:|
+| Direct | 39.641 | 2.338 | 0.294 | 38.587 |
+| Cached | 36.355 | 2.173 | 0.198 | 35.205 |
+| Cached | 36.878 | 1.976 | 0.203 | 35.499 |
+| Direct | 37.842 | 1.927 | 0.241 | 36.720 |
+| Cached | 35.592 | 2.245 | 0.188 | 34.597 |
+| Direct | 34.725 | 2.634 | 0.258 | 33.722 |
+| Direct | 36.218 | 2.223 | 0.295 | 35.170 |
+| Cached | 45.844 | 1.405 | 0.219 | 44.538 |
+
+Mesh CPU mean averages 2.281→1.950 ms (14.5% lower);
+all four cached mesh p50 values are below all four direct p50
+values (mean of run p50s 0.272→0.202 ms). Frame-loop timing is mixed,
+with overall mean 37.107→38.667 ms and an unusually slow last GPU
+run, so no whole-frame speedup is claimed. Enable for the repeatable
+mesh-build reduction and consistent lower median mesh CPU cost,
+not a universal FPS increase. Every run misses the 8.33 ms
+full-frame target on this software driver; physical devices are
+unverified.
+
+Strict C++17 warnings-as-errors and UBSan headless regression pass.
+Asset-backed smoke compares 655 complete mesh/range payloads with
+67 whole-world and 890 enemy chunk reuses. Actual cache-on/off
+normal High GLES3, forced GLES2 and previous-main screenshots
+are byte-identical
+(d7688a647e86f77027c14aceecb01913feb24425253c94f8b76da86f9236d239).
+Orbit images are also identical
+(00af0c4cf8c966803c0619adb2b886dceb407d1e1c2080384e6820608705ebe9);
+experimental mixed actor LOD on/off cache matches
+(35901e591df10565cc0d291be44b1a303c3d46f3f2aee24b8ab2340045b1b128).
+Medium touch cache-on/off matches the prior image
+(641941d8a02582a97b8e6df6ccd843909dd9f5bde7ee7ba778166314d8b4f378).
+SDL renderer touch smoke passes unchanged.
