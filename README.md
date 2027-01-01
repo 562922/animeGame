@@ -156,6 +156,13 @@ at the tree center and quantize viewing angle; near and medium woodland
 remain real geometry. `--no-forest-impostors` restores the ultra geometry,
 `--full-forest-lod` restores the earlier full distant meshes, and unsupported
 or failed atlas initialization retains the original mesh path.
+High-detail stitched scenic hills use angle-weighted normals of their
+actual triangles, blended with a small amount of the analytic slope normal.
+The shared grid samples keep illumination continuous across coarse/fine
+ring joins and the original playable boundary. Geometry, UVs, vertex
+colors, baked sky visibility, placements and shader work are unchanged.
+`--analytic-hill-normals` restores the earlier analytic normals; the
+lower presets and legacy landscape retain their previous paths.
 High-detail original gate architecture uses closed splayed window recesses
 instead of overlay ornaments, individual chamfered arch blocks, and a
 continuous recessed mortar bed. Dressed stone uses the existing packed

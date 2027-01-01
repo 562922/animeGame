@@ -262,6 +262,47 @@ public:
         return values[i];
     }
 };
+// Lighting normals of the actual stitched scenic mesh. Angle weighting
+// avoids the larger triangles of a coarse ring dominating its seam with
+// a fine ring. One shared normal per grid point; geometry, colors, sky
+// visibility, placements and the analytic terrain remain unchanged.
+class SurfaceNormals {
+    static constexpr int width=extent+1;
+    std::vector<flora::Point> sums;
+    static bool onGrid(GridPoint g){
+        return g.x>=-extent&&g.x<=extent&&g.z>=-extent&&g.z<=extent&&g.x%2==0&&g.z%2==0;
+    }
+    static std::size_t index(GridPoint g){return std::size_t((g.z+extent)/2)*width+std::size_t((g.x+extent)/2);}
+public:
+    SurfaceNormals()=default;
+    SurfaceNormals(const std::vector<GridTriangle>& mesh,SampleCache& samples):sums(width*width){
+        for(const auto& t:mesh){
+            if(!onGrid(t[0])||!onGrid(t[1])||!onGrid(t[2]))continue;
+            const std::array<flora::Point,3> p{{samples.get(t[0]).p,samples.get(t[1]).p,samples.get(t[2]).p}};
+            auto n=flora::cross(p[2]-p[0],p[1]-p[0]); // XZ winding faces downward
+            const float length=flora::dot(n,n);
+            if(!(length>1e-8f)||!std::isfinite(length))continue;
+            n=n*(1.f/std::sqrt(length));
+            if(n.y<0)n=n*(-1.f);
+            for(unsigned i=0;i<3;++i){
+                const auto a=p[(i+1)%3]-p[i],b=p[(i+2)%3]-p[i],cross=flora::cross(a,b);
+                const float angle=std::atan2(std::sqrt(flora::dot(cross,cross)),flora::dot(a,b));
+                if(std::isfinite(angle))sums[index(t[i])]=sums[index(t[i])]+n*angle;
+            }
+        }
+    }
+    flora::Point get(GridPoint g,flora::Point analytic)const{
+        if(sums.empty()||!onGrid(g))return analytic;
+        const int edge=std::max(std::abs(g.x),std::abs(g.z))-playable;
+        if(edge<=0)return analytic;
+        const auto n=sums[index(g)];
+        if(!(flora::dot(n,n)>1e-8f))return analytic;
+        // Keep the playable seam exactly flat and retain a little of the
+        // original analytic detail on the more distant, coarser slopes.
+        const float weight=.90f*smooth(float(edge)/14.f);
+        return flora::unit(analytic*(1.f-weight)+flora::unit(n)*weight);
+    }
+};
 // Sample the *triangulated* backdrop, including joined cells. A scenery
 // root must not hover on the analytic height field between mesh vertices.
 inline float ground(float x,float z){

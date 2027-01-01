@@ -157,6 +157,41 @@ int main(int argc,char** argv){
     assert(steepChroma/steepCount+8.<gentleChroma/gentleCount);
     std::cout<<"Eroded palette "<<changed<<"/"<<paletteSamples.size()<<" unique samples changed; steep/gentle green-red contrast "
         <<steepChroma/steepCount<<"/"<<gentleChroma/gentleCount<<"; cached unique evaluations "<<newCache.evaluations<<" vs "<<mesh.size()*3<<"; exact geometry/inner boundary and deterministic shared colors PASS\n";
+    // Shared, angle-weighted normal field of the actual stitched mesh.
+    // Compare against independent adjacent face normals, weighted by the
+    // corner angle rather than by the size of the coarse outer triangles.
+    SampleCache coherentCache(true,true);
+    const SurfaceNormals coherent(mesh,coherentCache),repeatNormals(mesh,coherentCache),disabled;
+    std::map<std::pair<int,int>,flora::Point> shared;
+    unsigned relit=0,edgeExact=0,duplicate=0;double analyticError=0,newError=0,maxAngle=0;
+    for(const auto& t:mesh){
+        const std::array<Sample,3> v{{coherentCache.get(t[0]),coherentCache.get(t[1]),coherentCache.get(t[2])}};
+        const auto geometric=flora::unit(flora::cross(v[2].p-v[0].p,v[1].p-v[0].p));
+        for(unsigned i=0;i<3;++i){
+            const auto g=t[i];const auto original=v[i].n;
+            const auto n=coherent.get(g,original),again=repeatNormals.get(g,original);
+            const auto no=disabled.get(g,original);
+            const auto exact=[](flora::Point a,flora::Point b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+            assert(exact(n,again)&&exact(no,original)&&std::abs(flora::dot(n,n)-1.f)<1e-5f&&n.y>.15f);
+            const auto entry=shared.emplace(std::make_pair(g.x,g.z),n);
+            if(!entry.second){assert(exact(entry.first->second,n));++duplicate;}
+            else{
+                if(!exact(n,original))++relit;
+                if(std::max(std::abs(g.x),std::abs(g.z))==playable){assert(exact(n,original));++edgeExact;}
+                maxAngle=std::max(maxAngle,std::acos(double(std::clamp(flora::dot(n,original),-1.f,1.f))));
+            }
+            const auto a=v[(i+1)%3].p-v[i].p,b=v[(i+2)%3].p-v[i].p;
+            const double weight=std::acos(double(std::clamp(flora::dot(flora::unit(a),flora::unit(b)),-1.f,1.f)));
+            analyticError+=weight*(1.-flora::dot(original,geometric));
+            newError+=weight*(1.-flora::dot(n,geometric));
+        }
+    }
+    assert(shared.size()==paletteSamples.size()&&coherentCache.evaluations==shared.size()&&relit>800&&edgeExact>40&&duplicate==mesh.size()*3-shared.size());
+    assert(newError<analyticError*.82&&newError>0&&maxAngle<.8);
+    assert(coherent.get({1,1},{0,1,0}).y==1.f);
+    std::cout<<"Stitched hill normals: "<<relit<<" unique relit, "<<edgeExact<<" exact playable-edge samples, "<<duplicate
+        <<" shared repeats; angle-weighted face mismatch "<<analyticError<<" -> "<<newError
+        <<"; maximum turn "<<maxAngle<<" radians PASS\n";
     // A horizontal and a tilted plane must not occlude their own sky
     // hemisphere; a concave bowl must obscure more than a convex ridge.
     const auto level=[](float,float){return 3.f;};
