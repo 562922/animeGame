@@ -6926,3 +6926,101 @@ variation is substantial, and the experiment cannot
 establish physical hardware FPS or a reliable speedup.
 All 960 measured frames exceed the 8.33 ms target.
 Keep the visually improved, smaller authored geometry.
+
+### Distance-phased quadruped contact gait
+
+A new presentation-only analytical two-bone rig replaces
+the detailed natural boar's arbitrary sinusoidal joints.
+All four legs keep fixed 0.222 m upper and 0.221 m lower
+local bone lengths. Diagonal pairs trot in opposite phases
+with a 55% stance interval, leaving overlapping support.
+The ground-level hoof travels backward by the exact root
+distance for a steady straight contact, accounting for
+both 1.0 and 1.32 visual scale. Swing uses cubic Hermite
+counter-velocity at takeoff and landing and zero-slope
+vertical lift. Stride blends in smoothly up to the existing
+steady movement threshold; the body crouches and shares a
+bounded rise, with hip height limited by the reach of
+both diagonal pairs. Fore/hind limb poles point toward
+the body's center, and the same pose drives both camera
+and compact caster meshes. It does not adjust AI,
+movement, attack, collision, saves or floor geometry.
+The existing one-metre distance phase constant is simply
+named and reused; low and legacy boars are unchanged.
+
+Dedicated UBSan unit regression (registered in CMake):
+17,292 phase/stride/scale poses, fixed bone lengths,
+diagonal support, valid bounds and sole elevation,
+invalid-input safety, actual steady stance cancellation
+at both scales and continuous contact derivatives.
+The actual fixed-step simulation of the first boar
+approaching a stationary player yields 292 consecutive
+steady planted pairs; maximum horizontal world-foot
+drift is 0.00000429815 m under these straight level
+conditions. This is not a foot-plant guarantee during
+heading transitions, stride blending, uneven ground,
+or render interpolation. The normal client smoke also
+tests 4,096 actual shin/hoof contacts throughout the new
+motion and 16 camera/caster pose pairs, preserving the
+mesh vertex/index counts, expanded lower/legacy controls,
+CPU/index positions and exact cache paths. Adaptive
+camera/caster envelope and pose checks pass.
+
+Strict C++17 client; 37 UBSan direct native unit/asset
+checks (new gait plus six rebuilt pose-dependent tests
+and existing unchanged tests), two asset copies, JS8
+and JS smoke passed. Normal High GLES3 and forced GLES2
+image SHA `133da982162cf53ba579b3fc86985654656c05e805bbd87d8941c0b20fef026e`.
+Normal High screenshot changes 6,594 pixels from the
+prior sinusoidal model; visual review shows the lower
+moving body and articulated limb contact. Full and
+compact actor geometry budgets remain 7,425/5,850
+triangles, actual High sample 7,629, unchanged from
+the preceding hoof milestone.
+
+Orbit smoke passed (4,262 pixels changed), actual synthetic
+120 Hz motion smoke passed with 108 half-tick movement,
+108 orbit samples and 156 simulation ticks, not physical
+display timing. Medium touch, legacy-boar High and software
+touch passed and matched the previous images exactly
+(`1388b28032e3559448c2fe9c637528e7eb690da4681a36d04e6f14f0e438f4f7`,
+`339da88399dfeb0bed3dfc7194c62d6b16e558d262edc3eace34be80ec525f4e`,
+`b2843e516a2c5f374ec6bb91798029b1863c704e197b137e5bd0e92bad82d80a`).
+All three direct client regressions passed, including the
+headless mesh benchmark 6,280 vertices and 22,275 indices.
+The new regression was compiled and run directly; CMake
+registration was added but CMake was unavailable on this host.
+
+Measured 960×600 uncapped offscreen llvmpipe route, 30
+warm-up + 120 measured frames, A=previous sinusoidal
+legs and B=contact gait, ABBA and reverse:
+
+| Run | Loop mean / p50 / p95 ms | Render query mean ms |
+|---|---:|---:|
+| A | 36.867 / 33.093 / 62.784 | 36.328 |
+| B | 62.043 / 47.874 / 136.700 | 60.961 |
+| B | 49.618 / 45.781 / 79.237 | 48.902 |
+| A | 54.988 / 52.757 / 83.116 | 54.202 |
+| B | 42.773 / 40.528 / 65.046 | 42.066 |
+| A | 33.244 / 29.451 / 55.887 | 32.902 |
+| A | 46.381 / 44.273 / 65.890 | 45.503 |
+| B | 47.199 / 45.142 / 67.101 | 46.539 |
+
+Both camera/light index totals remain 2,607,720, and the
+other submission counts and digest 7208347505245228131
+are identical; final simulation remains x=0 z=4.300
+yaw=.733 defeated=1. All eight have 119/120 GPU query
+coverage. Loop mean averages 42.870 vs 50.408 ms,
+GPU query 42.234 vs 49.617, mesh CPU 2.543 vs
+2.897 ms. The contact version's measured full-loop
+means are higher here, but variation is large and the
+selected CPU mesh medians from a separate headless
+1,024-frame ABBA run are comparable: A
+0.148955, 0.140412, 0.140062, 0.140983 ms,
+B 0.138439, 0.147543, 0.141374, 0.146812 ms (same
+6,280 vertices / 22,275 indices, exact cache parity
+within each version). The headless measurements exclude
+actual GPU and presentation. Keep the demonstrably better
+contact motion without claiming a rate increase or
+proven hardware regression; all measured full-loop
+frames exceed the 8.33 ms budget.

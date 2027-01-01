@@ -7,6 +7,7 @@
 namespace aincrad_render {
 constexpr float poseTau=6.28318530718f;
 inline constexpr float humanCycleDistance=1.5f;
+inline constexpr float boarCycleDistance=1.f;
 struct ActorPose {
     float heading{},phase{},stride{},attackAge{1.f};
     float step(float offset=0.f)const noexcept {return std::sin(phase+offset)*stride;}
@@ -57,7 +58,7 @@ public:
         bool hit=false;cardinal::Vec2 struck{};
         for(unsigned i=0;i<enemies.size();i++){
             const auto& e=game.enemies()[i];
-            move(enemies[i],lastEnemies[i],e.position,dt,1.f);
+            move(enemies[i],lastEnemies[i],e.position,dt,boarCycleDistance);
             if(e.hp<lastHp[i]){hit=true;struck=e.position;}
             lastEnemies[i]=e.position;lastHp[i]=e.hp;
         }

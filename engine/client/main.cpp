@@ -11,6 +11,7 @@
 #include "ground_cover.hpp"
 #include "pose.hpp"
 #include "human_gait.hpp"
+#include "boar_gait.hpp"
 #include "human_arms.hpp"
 #include "human_torso.hpp"
 #include "presentation.hpp"
@@ -1948,14 +1949,16 @@ void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool de
     }
 }
 template<class Mesh>
-void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true,bool cache=true,bool fullGeometry=true,bool cuppedEars=true,bool recessedSnout=true,bool attachedEyes=true,bool clovenHooves=true){
+void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true,bool cache=true,bool fullGeometry=true,bool cuppedEars=true,bool recessedSnout=true,bool attachedEyes=true,bool clovenHooves=true,bool contactGait=true){
     const auto& pose=enemy.pose;
     const float scale=enemy.maxHp>40?1.32f:1.f;
     const Color fur=enemy.maxHp>40?Color{111,72,59,255}:Color{85,72,57,255};
     const Color dark{45,39,33,255},snout{113,89,77,255},ivory{218,202,161,255};
     const auto coat=natural?Surface::Fur:Surface::Leather;
     ModelBuilder m(mesh,enemy.position,pose.heading,scale,detailed&&fullGeometry,cache);
-    const float bob=.022f*std::abs(pose.step());
+    const bool articulated=detailed&&natural&&contactGait;
+    const auto gait=articulated?aincrad_render::boarGait(pose,scale):aincrad_render::BoarGait{};
+    const float bob=articulated?gait.bob:.022f*std::abs(pose.step());
     // A continuous longitudinal body: narrow rump, high shoulder ridge,
     // wedge-shaped head, pronounced jowls, and broad flat snout.
     const Basis forward{{1,0,0},{0,0,1},{0,-1,0}};
@@ -2033,8 +2036,13 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,b
     for(int i=0;i<4;i++){
         const float side=i%2==0?-1.f:1.f,front=i<2?1.f:-1.f;
         const float step=pose.step(i==0||i==3?0.f:3.14159265f);
-        const Vec3 shoulder{side*.255f,.51f+bob,front*.39f},knee{side*.27f,.30f+bob,front*.38f+step*.09f-front*.055f};
-        const Vec3 foot{side*.27f,.09f+std::max(0.f,step)*.055f,front*.39f+step*.21f};
+        Vec3 shoulder{side*.255f,.51f+bob,front*.39f},knee{side*.27f,.30f+bob,front*.38f+step*.09f-front*.055f};
+        Vec3 foot{side*.27f,.09f+std::max(0.f,step)*.055f,front*.39f+step*.21f};
+        if(articulated){
+            const auto& l=gait.legs[unsigned(i)];
+            const auto convert=[](aincrad_render::BoarJoint p){return Vec3{p.x,p.y,p.z};};
+            shoulder=convert(l.hip);knee=convert(l.knee);foot=convert(l.hoof);
+        }
         m.fittedLimb(shoulder,knee,.109f,.133f,fur,coat,.55f);
         m.fittedLimb(knee,foot,.061f,.071f,shade(fur,.70f),coat,.72f);
         if(detailed&&natural&&clovenHooves)m.boarHoof(foot);
@@ -3937,6 +3945,71 @@ bool clovenBoarHoofSmoke(){
         <<" sole checks, "<<poses<<" camera/caster poses; full -128 triangles/-120 vertices per boar PASS\n";
     return poses==16;
 }
+bool articulatedBoarGaitSmoke(){
+    using namespace aincrad_render;
+    unsigned contacts=0,poseChecks=0;
+    const auto convert=[](BoarJoint p){return Vec3{p.x,p.y,p.z};};
+    for(bool full:{false,true})for(float scale:{1.f,1.32f}){
+        const unsigned base=full?18u:12u;
+        const auto left=ModelBuilder::makeBoarToe(full,false),right=ModelBuilder::makeBoarToe(full,true);
+        for(float stride:{0.f,.25f,.625f,1.f})for(unsigned k=0;k<32;++k){
+            const auto gait=boarGait({0,float(k)*poseTau/32.f,stride,1},scale);
+            for(const auto& leg:gait.legs){
+                IndexedMesh shin;
+                ModelBuilder builder(shin,{0,0},0.f,1.f,full);
+                const auto foot=convert(leg.hoof);
+                builder.fittedLimb(convert(leg.knee)-foot,{0,0,0},.061f,.071f,{60,48,35,255},Surface::Fur,.72f);
+                for(const auto* toe:{&left,&right}){
+                    const float side=toe==&right?1.f:-1.f;
+                    unsigned inside=0;
+                    for(const auto& f:toe->f){
+                        if(*std::min_element(f.begin(),f.end())<base+6)continue;
+                        const auto a=toe->v[f[0]].p,b=toe->v[f[1]].p,c=toe->v[f[2]].p;
+                        for(unsigned i=0;i<=4;++i)for(unsigned j=0;j<=4-i;++j){
+                            const auto p=(a*float(i)+b*float(j)+c*float(4-i-j))*.25f;
+                            const auto hit=ModelBuilder::boarSideX(shin,p.y,p.z,side);
+                            const auto far=ModelBuilder::boarSideX(shin,p.y,p.z,-side);
+                            if(hit&&far&&*hit>side*p.x+.001f)++inside;
+                        }
+                    }
+                    if(!inside)return false;
+                    ++contacts;
+                }
+            }
+        }
+    }
+    IndexedMesh old,modern,cached;
+    std::vector<Triangle> cpu,prior;
+    for(bool detailed:{false,true})for(bool natural:{false,true})for(bool full:{false,true})
+        for(unsigned k=0;k<8;++k){
+            const DrawEnemy e{{-3.f,5.f},{k*poseTau/8.f,k*.4f,k%2?1.f:.4f,1.f},k%2?60u:40u,true};
+            old.clear();modern.clear();cached.clear();cpu.clear();prior.clear();
+            boarModel(old,e,detailed,natural,true,full,true,true,true,true,false);
+            boarModel(prior,e,detailed,natural,true,full,true,true,true,true,false);
+            boarModel(modern,e,detailed,natural,false,full,true,true,true,true,true);
+            boarModel(cached,e,detailed,natural,true,full,true,true,true,true,true);
+            boarModel(cpu,e,detailed,natural,true,full,true,true,true,true,true);
+            if(!validModelMesh(modern)||!validModelMesh(cpu)||!sameActorVertices(modern,cached)||
+                cpu.size()*3!=modern.indices.size()||prior.size()*3!=old.indices.size())return false;
+            if(old.indices!=modern.indices||old.vertices.size()!=modern.vertices.size())return false;
+            if(!detailed||!natural){
+                if(!sameActorVertices(old,modern)||!sameActorTriangles(prior,cpu))return false;
+                continue;
+            }
+            for(std::size_t i=0;i<cpu.size();++i){
+                const auto& t=cpu[i];
+                const std::array<Vec3,3> ps{t.a,t.b,t.c};
+                for(unsigned j=0;j<3;++j){
+                    const auto& v=modern.vertices[modern.indices[3*i+j]];
+                    if(ps[j].x!=v.x||ps[j].y!=v.y||ps[j].z!=v.z)return false;
+                }
+            }
+            ++poseChecks;
+        }
+    std::cout<<"Articulated boar gait: "<<contacts<<" actual shin/hoof samples, "<<poseChecks
+        <<" camera/caster pose pairs; exact tiers/topology, CPU/index geometry PASS\n";
+    return poseChecks==16;
+}
 bool adaptiveActorSmoke(){
     using namespace aincrad_render;
     IndexedMesh scene,light,reference,compact;
@@ -5339,7 +5412,7 @@ int main(int argc,char** argv){
     };
     if(bench.frames){const int result=runBenchmark(app,w,r,gpu.get(),bench,swapSetResult);cleanup();return result;}
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
-    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(staticRangeSmoke(app.renderScratch.highTerrain)&&curbMeshSmoke()&&wornRoadMeshSmoke()&&woodlandContactMeshSmoke()&&fittedVambracePoseSmoke()&&fittedPauldronPoseSmoke()&&fittedTassetPoseSmoke()&&fittedGlovePoseSmoke()&&fittedBootPoseSmoke()&&torsoRigPoseSmoke()&&articulatedArmPoseSmoke()&&contactGaitPoseSmoke()&&cuirassPoseSmoke()&&paddedJacketSmoke()&&craftedPoseSmoke()&&cuppedBoarEarSmoke()&&recessedBoarSnoutSmoke()&&attachedBoarEyeSmoke()&&clovenBoarHoofSmoke()&&adaptiveActorSmoke()&&actorWorldCacheSmoke(app.renderScratch,app.importedHead?&*app.importedHead:nullptr,app.compactHead?&*app.compactHead:nullptr)&&(!app.importedHead||(humanEyeTagSmoke(*app.importedHead)&&importedHeadPoseSmoke(*app.importedHead)&&riggedHeadEnvelopeSmoke(*app.importedHead)))&&(!app.compactHead||(humanEyeTagSmoke(*app.compactHead)&&importedHeadPoseSmoke(*app.compactHead)&&riggedHeadEnvelopeSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(staticRangeSmoke(app.renderScratch.highTerrain)&&curbMeshSmoke()&&wornRoadMeshSmoke()&&woodlandContactMeshSmoke()&&fittedVambracePoseSmoke()&&fittedPauldronPoseSmoke()&&fittedTassetPoseSmoke()&&fittedGlovePoseSmoke()&&fittedBootPoseSmoke()&&torsoRigPoseSmoke()&&articulatedArmPoseSmoke()&&contactGaitPoseSmoke()&&cuirassPoseSmoke()&&paddedJacketSmoke()&&craftedPoseSmoke()&&cuppedBoarEarSmoke()&&recessedBoarSnoutSmoke()&&attachedBoarEyeSmoke()&&clovenBoarHoofSmoke()&&articulatedBoarGaitSmoke()&&adaptiveActorSmoke()&&actorWorldCacheSmoke(app.renderScratch,app.importedHead?&*app.importedHead:nullptr,app.compactHead?&*app.compactHead:nullptr)&&(!app.importedHead||(humanEyeTagSmoke(*app.importedHead)&&importedHeadPoseSmoke(*app.importedHead)&&riggedHeadEnvelopeSmoke(*app.importedHead)))&&(!app.compactHead||(humanEyeTagSmoke(*app.compactHead)&&importedHeadPoseSmoke(*app.compactHead)&&riggedHeadEnvelopeSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
     bool motionTrace=true;unsigned smoothSamples=0,turnSamples=0;float previousPresentedZ=0,previousPresentedYaw=0;
     while(app.running){
         const int scripted=motionSmoke?frame/2:frame;
