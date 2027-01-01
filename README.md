@@ -173,9 +173,11 @@ high-detail mesh for direct visual and timing comparison. The optional
 `--sloped-tower-trim` replaces 180 box triangles with 180 shaped triangles
 (144 sloped) for dressed-stone plinths, corbels, bands and tapered merlons.
 Their original envelopes, shaft openings, arch, stone-facing ranges and
-simulation are retained. `--box-tower-trim` (or `--legacy-trim`) is the default;
-the new material and slope normals add a small indexed-memory cost and the
-software-renderer test did not establish equal speed. `--dressed-trim` selects
+simulation are retained. The two triangles of each sloped trim face now
+share one exact plane normal and UV projection, making their diagonal
+vertices index-identical without softening edges. `--split-trim-normals`
+restores the older per-triangle calculation for comparison. `--box-tower-trim`
+(or `--legacy-trim`) remains the default pending equal-speed evidence. `--dressed-trim` selects
 the more expensive multi-ring architectural option.
 The original adventurer now uses separate woven fabric, tanned leather
 and weathered forged-steel materials from the existing mipmapped noise,
