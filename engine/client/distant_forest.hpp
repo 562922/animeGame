@@ -123,32 +123,57 @@ inline void needleSpray(std::vector<flora::Face>& out,flora::Point root,flora::P
 // triangular cross section. This retains volume and underside shading
 // while removing two faces per branch (no flat two-sided billboard).
 inline void triangularNeedleSpray(std::vector<Face>& out,Point root,Point tip,
-                                  float width,float thickness,Rgb color,std::uint32_t seed){
+                                  float width,float thickness,Rgb color,std::uint32_t seed,bool rounded=false){
     const auto axis=unit(tip-root),side=unit(cross(axis,Point{0,1,0})),up=unit(cross(side,axis));
     const auto center=root+(tip-root)*.43f;
     // The underside corners are lowered to preserve most of the prior
     // vertical volume and the top ridge retains its previous position.
     const std::array<Point,3> ring{center+side*width-up*(thickness*.72f),center+up*thickness,
         center-side*width-up*(thickness*.72f)};
-    const auto face=[&](Point a,Point b,Point c,Point outward,float tone,unsigned i){
-        if(dot(cross(c-a,b-a),outward)<0)std::swap(b,c);
-        const auto n=unit(cross(c-a,b-a));
-        const auto uv=[&](Point p){const auto delta=p-root;return std::array<float,2>{dot(delta,axis)*1.7f,dot(delta,side)*3.f};};
-        out.push_back({{a,b,c},tint(color,tone*(.93f+.15f*random(seed+i))),Surface::Canopy,false,true,
-            {n,n,n},{uv(a),uv(b),uv(c)}});
+    // Precompute the same six outward faces. Smooth only their lighting:
+    // angle-independent equal-face averaging avoids letting the largest
+    // triangular facet dominate a narrow shoot's ridge. The underside
+    // remains dark from the real normal/light angle rather than a sharp
+    // flat-color seam between neighboring needle surfaces.
+    const std::array<Point,5> points{root,tip,ring[0],ring[1],ring[2]};
+    struct Triangle{std::array<unsigned,3> ids;Point normal;float tone;unsigned seedOffset;};
+    std::array<Triangle,6> triangles{};
+    std::array<Point,5> total{};
+    unsigned next=0;
+    const auto face=[&](unsigned a,unsigned b,unsigned c,Point outward,float tone,unsigned i){
+        if(dot(cross(points[c]-points[a],points[b]-points[a]),outward)<0)std::swap(b,c);
+        const auto n=unit(cross(points[c]-points[a],points[b]-points[a]));
+        triangles[next++]={{a,b,c},n,tone,i};
+        for(unsigned k:{a,b,c})total[k]=total[k]+n;
     };
     for(unsigned i=0;i<3;i++){
         const unsigned j=(i+1)%3;
         const auto outward=(ring[i]+ring[j])*.5f-center;
         const float tone=outward.y>=0?1.07f:.82f;
-        face(root,ring[i],ring[j],outward,tone,i);
-        face(tip,ring[j],ring[i],outward,tone,i+4);
+        face(0,2+i,2+j,outward,tone,i);
+        face(1,2+j,2+i,outward,tone,i+4);
+    }
+    for(auto& n:total)n=unit(n);
+    const auto uv=[&](Point p){const auto delta=p-root;return std::array<float,2>{dot(delta,axis)*1.7f,dot(delta,side)*3.f};};
+    const Rgb shared=tint(color,.96f*(.96f+.08f*random(seed+19)));
+    for(const auto& t:triangles){
+        const auto norm=[&](unsigned k){
+            if(!rounded)return t.normal;
+            // Preserve a small crease at the branch shoulders and keep
+            // every interpolated vertex normal in its face hemisphere.
+            const auto n=total[k];
+            const float smoothing=dot(n,t.normal)>=.05f?.78f:.45f;
+            return unit(t.normal*(1.f-smoothing)+n*smoothing);
+        };
+        const auto a=t.ids[0],b=t.ids[1],c=t.ids[2];
+        out.push_back({{points[a],points[b],points[c]},rounded?shared:tint(color,t.tone*(.93f+.15f*random(seed+t.seedOffset))),
+            Surface::Canopy,false,true,{norm(a),norm(b),norm(c)},{uv(points[a]),uv(points[b]),uv(points[c])}});
     }
 }
 // Only the High-detail live conifer tiers use these radial branches.
 // Five or six overlapping central whorls maintain a dense inner crown,
 // and the separate tapered boughs leave natural gaps at the silhouette.
-inline std::vector<Face> layeredConifer(std::uint32_t seed,bool near=true,bool compact=false){
+inline std::vector<Face> layeredConifer(std::uint32_t seed,bool near=true,bool compact=false,bool rounded=false){
     std::vector<Face> faces;faces.reserve(compact?(near?compactConiferBudget:compactMidConiferBudget):(near?layeredConiferBudget:layeredMidConiferBudget));
     const float h=.94f+.12f*random(seed+1),w=.87f+.20f*random(seed+2);
     const Rgb bark{84,64,43},green=tint({48,88,50},.94f+.14f*random(seed+5));
@@ -173,15 +198,15 @@ inline std::vector<Face> layeredConifer(std::uint32_t seed,bool near=true,bool c
             const Rgb color=tint(green,(.94f+.027f*tier)*(.86f+.24f*random(k+4)));
             const float width=reach*((near?.25f:.31f)+.045f*random(k+8));
             const float thickness=reach*((near?.21f:.25f)+.045f*random(k+9));
-            if(compact)triangularNeedleSpray(faces,root+dir*.035f,tip,width,thickness,color,k+20);
+            if(compact)triangularNeedleSpray(faces,root+dir*.035f,tip,width,thickness,color,k+20,rounded);
             else needleSpray(faces,root+dir*.035f,tip,width,thickness,color,k+20);
         }
     }
     coniferTier(faces,{.07f,4.91f*h,.04f},.39f*w,.83f*h,tint(green,1.13f),seed+9471,near?1:0);
     return faces;
 }
-inline std::vector<Vertex> fitLayeredConifer(const Bounds& reference,bool near=true,bool compact=false){
-    const auto faces=layeredConifer(7139,near,compact);
+inline std::vector<Vertex> fitLayeredConifer(const Bounds& reference,bool near=true,bool compact=false,bool rounded=false){
+    const auto faces=layeredConifer(7139,near,compact,rounded);
     Bounds source;
     for(const auto& face:faces)for(const auto p:face.points)source.include({p.x,p.y,p.z});
     // Fit each horizontal axis around the old ground anchor, while
@@ -308,7 +333,7 @@ inline std::vector<Vertex> fitClusteredBroadleaf(const Bounds& reference,bool ne
     for(const auto& face:crowns)append(face,true);
     return mesh;
 }
-inline Templates makeTemplates(bool layered=false,bool compact=false,bool clustered=false){
+inline Templates makeTemplates(bool layered=false,bool compact=false,bool clustered=false,bool rounded=false){
     Templates t;
     for(unsigned i=0;i<t.meshes.size();i++){
         const unsigned tier=i%3;
@@ -328,7 +353,7 @@ inline Templates makeTemplates(bool layered=false,bool compact=false,bool cluste
     }
     // Keep the original union of all tiers, even with the high mesh
     // replaced. Placement, projected extent and atlas charts stay exact.
-    if(layered||compact)t.meshes[5]=fitLayeredConifer(t.bounds[1],true,compact);
+    if(layered||compact)t.meshes[5]=fitLayeredConifer(t.bounds[1],true,compact,rounded);
     if(clustered)t.meshes[2]=fitClusteredBroadleaf(t.bounds[0],true);
     return t;
 }

@@ -7228,3 +7228,71 @@ timing, higher average selected interval and modest
 (`--wide-foliage-index`), with the default narrow/array
 representation unchanged. No new hardware or rate claim.
 All measured full-loop frames remain above 8.33 ms.
+
+### Jan 1: rounded lighting on compact distant conifer boughs
+
+The six-face compact shoot mesh's abrupt per-triangle colors and
+flat normals made even the High forest look like stacked angular
+wedges. The new rounded compact variant retains every position, UV,
+triangle order, branch attachment, canopy envelope and bark vertex.
+During template construction, adjacent outward unit face normals
+are averaged at the five shared shoot points, then blended toward
+each face's normal to preserve a bounded crease and avoid inward
+lighting. A single deterministic diffuse tint per shoot replaces the
+face-wise color seam. Light and hemisphere shading already present
+in the forest shader now describe the rounded surfaces; there are
+no new shader operations, samples, passes, runtime vertices, buffers
+or texture data. The five unaffected template slots, broadleaf,
+layered conifers, impostor atlases and lower presets retain their
+previous data.
+
+The native UBSan check verifies 1,116 relit live compact vertices
+across the 176/320-face medium/near pair. In a representative closed
+shoot, the sum of cosine-distance normal discontinuities at 24 shared-point
+pairs falls to 13.44% of the flat version; the smallest tested dot
+product with an outward geometric face normal is .3135. All other
+geometry, UVs and bounds are exact, and all three original/natural
+64px/128px atlas comparisons remain byte-identical.
+
+Actual GLES3 and forced GLES2 readback at four fixed yaw angles
+across both live tiers finds 6,539 covered pixels and 3,790 pixels
+with at least one channel changed by more than three, with exactly
+equal silhouette masks and primitive/draw counts in eight views,
+exact cached repeat reads, and eight unchanged lower/card controls.
+A temporary close scenic camera (not shipped) confirms that the
+needle sprays look rounder rather than abruptly divided into light
+and dark triangles. Its full capture changes 7,067 pixels by more
+than three channel levels, 9,348 by any amount, mean absolute
+.07394/255; the ordinary High gameplay capture is unchanged because
+the visible conifers there use the independently baked atlas.
+
+With impostors explicitly disabled to exercise the live meshes,
+the same gameplay capture changes 1,274 pixels by more than three
+channel values (2,366 any change); the final default build matches
+the explicit rounded result exactly. Normal High, forced GLES2,
+orbit, Medium/touch and software captures reproduce their prior
+baseline bytes. The strict C++17 build, 37 native UBSan invocations,
+two asset-copy checks, three direct actor/input/mesh checks and
+eight JS tests plus legacy smoke pass.
+
+In sixteen sequential 960x600 uncapped offscreen llvmpipe route
+runs (eight whole-render queries and eight selected vegetation
+queries, four flat/four rounded per group in ABBA/BAAB order,
+30 warmup/120 recorded frames, impostors disabled), every run has
+the identical submitted-count digest 15878296805146209741, camera
+and light actor indices 2,607,720 each, peak woodland 52 instances,
+6,520 triangles and five draws, 11,952 total instance bytes, 119/120
+completed queries and the same final simulation state.
+Whole loop mean of the four runs per path is 46.888 vs 46.156 ms
+(flat vs rounded), GPU whole-render mean 46.250 vs 45.421 ms, and
+mesh CPU 3.016 vs 2.456 ms. Selected vegetation-plus-woodland query
+means are 5.216 vs 2.906 ms; the full-loop means during that
+diagnostic are 61.323 vs 45.573 ms. These software-driver timings
+vary widely between runs and do not isolate cost or establish a
+hardware speedup. Since rounded lighting shows a visible quality
+gain with exactly the same draw/vertex/texture workload and no
+measured consistent regression, it is enabled by default in the
+compact High path. Use `--flat-conifers` for the old branch
+lighting and `--rounded-conifers` to select the new version;
+`--layered-conifers` and `--legacy-conifers` remain independent.
+No physical device or 120 FPS claim is made.

@@ -103,6 +103,62 @@ int main(){
     }
     std::cout<<"Compact conifers: "<<compactMid.size()/3<<"/"<<compact.meshes[5].size()/3
         <<" medium/high faces, deterministic closed volumes within exact original bounds PASS\n";
+    // Rounded compact sprays retain exact positions, UVs, draw order,
+    // bounds, reference atlas tiers and counts. Only the local normals
+    // and branch-wide diffuse tint change. All normals remain in the
+    // hemisphere of their own outward-facing triangle.
+    const auto rounded=makeTemplates(false,true,false,true),roundedAgain=makeTemplates(false,true,false,true);
+    const auto roundMid=fitLayeredConifer(t.bounds[1],false,true,true);
+    assert(validTemplates(rounded)&&validTemplates(roundedAgain));
+    for(unsigned i=0;i<templateCount;i++){
+        const auto& mesh=rounded.meshes[i];
+        assert(mesh.size()==compact.meshes[i].size());
+        assert(std::memcmp(mesh.data(),roundedAgain.meshes[i].data(),mesh.size()*sizeof(distant_forest::Vertex))==0);
+        if(i!=5)assert(std::memcmp(mesh.data(),compact.meshes[i].data(),mesh.size()*sizeof(distant_forest::Vertex))==0);
+        const auto& a=rounded.bounds[i/3];const auto& b=compact.bounds[i/3];
+        assert(a.lo.x==b.lo.x&&a.lo.y==b.lo.y&&a.lo.z==b.lo.z&&a.hi.x==b.hi.x&&a.hi.y==b.hi.y&&a.hi.z==b.hi.z);
+    }
+    unsigned shaded=0;float minHemisphere=1.f;
+    for(bool near:{false,true}){
+        const auto& mesh=near?rounded.meshes[5]:roundMid;
+        const auto& old=near?compact.meshes[5]:compactMid;
+        assert(mesh.size()==old.size());
+        for(std::size_t i=0;i<mesh.size();i+=3){
+            const auto& a=mesh[i];const auto& b=mesh[i+1];const auto& c=mesh[i+2];
+            const auto n=flora::unit(flora::cross({c.x-a.x,c.y-a.y,c.z-a.z},{b.x-a.x,b.y-a.y,b.z-a.z}));
+            for(std::size_t k=i;k<i+3;k++){
+                const auto q=mesh[k],p=old[k];
+                assert(q.x==p.x&&q.y==p.y&&q.z==p.z&&q.u==p.u&&q.v==p.v&&q.kind==p.kind);
+                if(q.kind==0)assert(std::memcmp(&q,&p,sizeof(q))==0);
+                if(q.nx!=p.nx||q.ny!=p.ny||q.nz!=p.nz){
+                    ++shaded;
+                    const float agreement=flora::dot(n,{q.nx,q.ny,q.nz});
+                    minHemisphere=std::min(minHemisphere,agreement);
+                    assert(agreement>0.f&&std::abs(q.nx*q.nx+q.ny*q.ny+q.nz*q.nz-1.f)<.003f);
+                }
+            }
+        }
+    }
+    assert(shaded>1000);
+    // At shared points the angular difference falls: measurable
+    // lighting continuity rather than a change to geometry/detail.
+    std::vector<flora::Face> roundSpray;
+    triangularNeedleSpray(roundSpray,{0,2,0},{1,1.8f,.3f},.35f,.20f,{52,92,48},773,true);
+    double flatSeam=0,smoothSeam=0;unsigned seamPairs=0;
+    for(unsigned i=0;i<roundSpray.size();i++)for(unsigned k=0;k<3;k++){
+        assert(key(roundSpray[i].points[k])==key(spray[i].points[k]));
+        assert(roundSpray[i].color==roundSpray[0].color&&roundSpray[i].uv[k]==spray[i].uv[k]);
+        for(unsigned j=i+1;j<roundSpray.size();j++)for(unsigned l=0;l<3;l++)
+            if(key(roundSpray[i].points[k])==key(roundSpray[j].points[l])){
+                ++seamPairs;
+                flatSeam+=1.f-flora::dot(spray[i].normals[k],spray[j].normals[l]);
+                smoothSeam+=1.f-flora::dot(roundSpray[i].normals[k],roundSpray[j].normals[l]);
+            }
+    }
+    assert(seamPairs>0&&smoothSeam<flatSeam*.45);
+    std::cout<<"Rounded compact conifers: exact geometry/UV/bounds, "<<shaded<<" relit vertices; "
+        <<seamPairs<<" shared-point pairs, relative normal seam "<<smoothSeam/flatSeam
+        <<"; minimum outward agreement "<<minHemisphere<<" PASS\n";
     // Compact rounded foliage is a closed two-ring volume, not a
     // pointy billboarding fan. Check every seam shares exactly two
     // incident faces and each face winds outward.
@@ -333,6 +389,7 @@ int main(){
     assert(atlas.rgba==richOldAtlas.rgba&&natural.rgba==richNewAtlas.rgba);
     assert(atlas.rgba==forest_impostor::makeAtlas(compact).rgba&&natural.rgba==forest_impostor::makeAtlas(compact,true).rgba);
     assert(atlas.rgba==forest_impostor::makeAtlas(clustered).rgba&&natural.rgba==forest_impostor::makeAtlas(clustered,true).rgba);
+    assert(atlas.rgba==forest_impostor::makeAtlas(rounded).rgba&&natural.rgba==forest_impostor::makeAtlas(rounded,true).rgba);
     std::cout<<"Both impostor atlases byte-identical after live conifer/broadleaf refinement PASS\n";
     unsigned silhouetteChanges=0,coniferPartial=0,originalConiferPartial=0;
     for(unsigned v=0;v<2;v++){
@@ -372,6 +429,7 @@ int main(){
     std::cout<<"Natural atlas "<<silhouetteChanges<<" changed coverage texels; conifer partial samples "
         <<originalConiferPartial<<" -> "<<coniferPartial<<"; 1614/6098 bake faces, exact extent, deterministic directional source PASS\n";
     const auto high=forest_impostor::makeAtlas(t,true,true),highAgain=forest_impostor::makeAtlas(clustered,true,true);
+    assert(high.rgba==forest_impostor::makeAtlas(rounded,true,true).rgba);
     assert(high.tile==128&&high.size()==512&&forest_impostor::validAtlas(high)&&high.rgba==highAgain.rgba);
     assert(high.rgba[0].size()==natural.rgba[0].size()*4);
     for(unsigned type=0;type<2;type++){
