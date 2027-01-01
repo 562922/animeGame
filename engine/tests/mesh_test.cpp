@@ -1,4 +1,5 @@
 #include "../client/mesh.hpp"
+#include "../client/static_index.hpp"
 #include "../client/profile_circle.hpp"
 #include "../client/shadow_restore.hpp"
 #include "../client/shadow_coverage.hpp"
@@ -19,6 +20,30 @@ int main(){
     assert(m.indices[0]==65535&&m.valid());
     threw=false;try{(void)m.baseFor(1);}catch(const std::length_error&){threw=true;}
     assert(threw);
+    // Lossless static compaction uses complete attribute bits, not
+    // position equivalence. Exact old draw/range offsets and signed zero.
+    Vertex a{1,2,3,0,1,0,.2f,.3f,.4f,1,0,0,1,.85f};
+    Vertex b=a,c=a,d=a,e=a;
+    b.u=1.f;c.r=.5f;d.nx=-0.f;e.surface=2.f;
+    std::vector<Vertex> expanded;
+    for(unsigned i=0;i<100;i++)expanded.insert(expanded.end(),{a,b,c,d,a,e});
+    const auto compact=static_index::pack(expanded),again=static_index::pack(expanded);
+    assert(compact&&again&&compact->vertices.size()==5&&compact->indices.size()==expanded.size());
+    assert(static_index::exact(expanded,*compact)&&static_index::exact(expanded,*again)&&compact->indices==again->indices);
+    assert(compact->indices[0]==0&&compact->indices[1]==1&&compact->indices[2]==2&&compact->indices[3]==3&&compact->indices[5]==4);
+    auto changed=*compact;changed.vertices[0].r=0.f;assert(!static_index::exact(expanded,changed));
+    assert(!static_index::pack({})&&!static_index::pack({a,b})&&!static_index::pack({a,b,c}));
+    expanded[12].v=std::numeric_limits<float>::quiet_NaN();assert(!static_index::pack(expanded));
+    expanded.clear();for(unsigned i=0;i<IndexedMesh::capacity+2;i++){auto v=a;v.x=float(i);expanded.push_back(v);}
+    assert(expanded.size()%3==0&&!static_index::pack(expanded));
+    // Full uint16 index range including 65,535 remains losslessly valid.
+    expanded.pop_back();expanded.pop_back();const auto unique=expanded;
+    expanded.insert(expanded.end(),unique.begin(),unique.end());expanded.push_back(a);
+    assert(expanded.size()%3==0);
+    // 2*65,536+1 is divisible by three; last unique index is max uint16.
+    const auto full=static_index::pack(expanded);
+    assert(full&&full->vertices.size()==IndexedMesh::capacity&&full->indices[65535]==65535&&static_index::exact(expanded,*full));
+    std::cout<<"Exact static compaction: full attribute keys, max uint16, deterministic order and fallback PASS\n";
     for(unsigned sectors:{6u,10u,12u}){
         const auto& circle=profileCircle(sectors);
         assert(&circle==&profileCircle(sectors));

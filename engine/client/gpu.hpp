@@ -5,6 +5,7 @@
 #include "flora.hpp"
 #include "atmosphere.hpp"
 #include "mesh.hpp"
+#include "static_index.hpp"
 #include "visibility.hpp"
 #include "vegetation_lod.hpp"
 #include "dense_grass.hpp"
@@ -183,6 +184,9 @@ class Gpu {
     bool photoReady{},meadowReady{},fullMeadowSampling{},naturalMeadow{},stoneWeathering{},metalLighting{},forgeGrain{},hammeredForge{},pebbledLeather{},hillDetail{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
+    std::array<GLuint,4> staticElements{};
+    std::array<std::size_t,4> staticPackedVertices{},staticExpandedBytes{},staticStoredBytes{};
+    bool staticIndexRequested{};unsigned activeStaticVariant{};
     std::vector<SpatialRange> spatialRanges[2];std::vector<DrawSpan> visible;
     std::vector<VegetationObject> trees;VegetationSelection vegetation;
     std::size_t submittedStatic{},totalStatic{},drawsStatic{},submittedActors{},drawsActors{};
@@ -351,9 +355,9 @@ class Gpu {
     // Input ranges already validated and ordered by the visibility pass.
     // Preserve primitive order exactly; merge only driver submissions, not
     // disjoint geometry. Bounded batches use fixed scratch, no allocation.
-    std::size_t drawSpans(const std::vector<DrawSpan>& spans,bool indexed,bool multi){
+    std::size_t drawSpans(const std::vector<DrawSpan>& spans,bool indexed,bool multi,GLuint elements=0){
         const bool batch=multi&&(indexed?gl.MultiDrawElements!=nullptr:gl.MultiDrawArrays!=nullptr);
-        if(indexed)gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+        if(indexed)gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,elements?elements:indexStream);
         std::size_t calls=0;
         for(std::size_t first=0;first<spans.size();){
             const std::size_t count=batch?std::min(maxBatch,spans.size()-first):1;
@@ -376,12 +380,56 @@ class Gpu {
         }
         return calls;
     }
+    void releaseStaticElements(unsigned variant){
+        if(staticElements[variant]&&gl.DeleteBuffers)gl.DeleteBuffers(1,&staticElements[variant]);
+        staticElements[variant]=0;staticPackedVertices[variant]=staticExpandedBytes[variant]=staticStoredBytes[variant]=0;
+    }
+    void uploadStaticScene(GLuint b,unsigned variant,const std::vector<Vertex>& expanded){
+        releaseStaticElements(variant);
+        // Never clear a preceding required buffer error as though it
+        // came from this optional compaction operation.
+        if(!b||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Static scene buffer prerequisite failed");
+        staticPackedVertices[variant]=expanded.size();
+        staticStoredBytes[variant]=staticExpandedBytes[variant]=expanded.size()*sizeof(Vertex);
+        // Do not lose array multi-draw batching on a driver without its
+        // indexed equivalent. On non-multi drivers both paths use one
+        // command per span; range ordering remains identical.
+        if(staticIndexRequested&&(!gl.MultiDrawArrays||gl.MultiDrawElements)){
+            try{
+                const auto packed=static_index::pack(expanded);
+                if(packed&&static_index::exact(expanded,*packed)){
+                    gl.GenBuffers(1,&staticElements[variant]);
+                    if(staticElements[variant]){
+                        upload(b,packed->vertices,GL_STATIC_DRAW);
+                        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,staticElements[variant]);
+                        gl.BufferData(GL_ELEMENT_ARRAY_BUFFER,GLsizeiptr(packed->indices.size()*sizeof(Index)),
+                            packed->indices.data(),GL_STATIC_DRAW);
+                        if(gl.GetError()==GL_NO_ERROR){
+                            staticPackedVertices[variant]=packed->vertices.size();
+                            staticStoredBytes[variant]=packed->vertices.size()*sizeof(Vertex)+packed->indices.size()*sizeof(Index);
+                            std::cout<<"Static scene "<<variant<<" indexed "<<expanded.size()<<" -> "<<packed->vertices.size()
+                                <<" unique; "<<staticExpandedBytes[variant]<<" -> "<<staticStoredBytes[variant]<<" bytes\n";
+                            return;
+                        }
+                    }
+                }
+            }catch(const std::exception& e){
+                std::cerr<<"Optional indexed static mesh fallback: "<<e.what()<<"\n";
+            }
+            if(staticElements[variant])gl.DeleteBuffers(1,&staticElements[variant]);
+            staticElements[variant]=0;
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        }
+        // Re-upload the immutable original if optional allocation failed.
+        upload(b,expanded,GL_STATIC_DRAW);
+    }
     void uploadCasters(GLuint b,const std::vector<Vertex>& v){
         std::vector<std::array<float,3>> p;p.reserve(v.size());
         for(const auto& x:v)p.push_back({x.x,x.y,x.z});
         gl.BindBuffer(GL_ARRAY_BUFFER,b);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(p.size()*sizeof(p[0])),p.data(),GL_STATIC_DRAW);
     }
     void releaseRocks(){
+        releaseStaticElements(2);
         if(gl.DeleteBuffers){gl.DeleteBuffers(3,rockTemplates);gl.DeleteBuffers(3,rockStreams);gl.DeleteBuffers(1,&rockStatic);gl.DeleteBuffers(1,&rockCasters);}
         if(gl.DeleteTextures)gl.DeleteTextures(2,rockTextures);
         if(rockProgram&&gl.DeleteProgram)gl.DeleteProgram(rockProgram);
@@ -427,6 +475,7 @@ class Gpu {
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);gl.UseProgram(program);
     }
     void releaseFerns(){
+        releaseStaticElements(3);
         if(gl.DeleteBuffers){gl.DeleteBuffers(4,fernTemplates);gl.DeleteBuffers(4,fernStreams);gl.DeleteBuffers(1,&fernStatic);}
         if(fernTexture&&gl.DeleteTextures)gl.DeleteTextures(1,&fernTexture);
         if(fernProgram&&gl.DeleteProgram)gl.DeleteProgram(fernProgram);
@@ -484,7 +533,7 @@ class Gpu {
         stoneBase.clear();stoneVisible.clear();
     }
     template<class Camera>
-    std::size_t drawStone(const Camera& cam,const std::vector<DrawSpan>& spans,int tier,bool multi,int atmosphere){
+    std::size_t drawStone(const Camera& cam,const std::vector<DrawSpan>& spans,int tier,bool multi,int atmosphere,GLuint elements=0){
         if(spans.empty())return 0;
         gl.UseProgram(stoneProgram);
         gl.Uniform3f(stoneU.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(stoneU.right,cam.right.x,cam.right.y,cam.right.z);
@@ -496,7 +545,7 @@ class Gpu {
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,stoneTextures[0]);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,stoneTextures[1]);
         for(const auto s:spans)stoneVertices+=s.count;
-        const auto draws=drawSpans(spans,false,multi);stoneDraws+=draws;
+        const auto draws=drawSpans(spans,elements!=0,multi,elements);stoneDraws+=draws;
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);
         gl.UseProgram(program);return draws;
@@ -570,10 +619,11 @@ class Gpu {
     template<class Camera>
     std::size_t drawStaticBase(const Camera& cam,const std::vector<DrawSpan>& spans,unsigned variant,
                                bool detailed,bool multi,int tier,int atmosphere){
+        const auto elements=staticElements[variant];
         if(!terrainProgram||!detailed||terrainMarked[variant].empty())
-            return drawSpans(spans,false,multi);
+            return drawSpans(spans,elements!=0,multi,elements);
         stone_facing::split(spans,terrainMarked[variant],terrainBase,terrainVisible);
-        if(terrainVisible.empty())return drawSpans(spans,false,multi);
+        if(terrainVisible.empty())return drawSpans(spans,elements!=0,multi,elements);
         // Reuse the bound static VBO and existing material texture units.
         // Only fully eligible Grass/Earth ranges enter this shader.
         gl.UseProgram(terrainProgram);
@@ -597,14 +647,14 @@ class Gpu {
             gl.Uniform1i(terrainCoverageEnabled,1);
             gl.ActiveTexture(GL_TEXTURE4);gl.BindTexture(GL_TEXTURE_2D,tex);gl.ActiveTexture(GL_TEXTURE0);
         }else if(terrainCoverageEnabled>=0)gl.Uniform1i(terrainCoverageEnabled,0);
-        terrainDraws=drawSpans(terrainVisible,false,multi);
+        terrainDraws=drawSpans(terrainVisible,elements!=0,multi,elements);
         if(rect){
             gl.Uniform1i(terrainCoverageEnabled,0);
             gl.ActiveTexture(GL_TEXTURE4);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[1]);gl.ActiveTexture(GL_TEXTURE0);
         }
         gl.UseProgram(program);
         drawsStatic=drawsStatic-spans.size()+terrainBase.size()+terrainVisible.size();
-        return terrainDraws+drawSpans(terrainBase,false,multi);
+        return terrainDraws+drawSpans(terrainBase,elements!=0,multi,elements);
     }
     void releaseForestImpostors(){
         if(gl.DeleteBuffers)gl.DeleteBuffers(2,forestImpostorQuads);
@@ -1102,6 +1152,7 @@ public:
     ~Gpu(){release();}
     void release(){
         timer.release();releaseTerrain();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseForest();releaseStone();releaseBark();releaseStaticShadow();releasePackedCaster();
+        releaseStaticElements(0);releaseStaticElements(1);
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(1,&volumeCloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
@@ -1114,7 +1165,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false,bool staticIndex=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1126,7 +1177,7 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;rootContact=rootContactRequested;fineGrass=fineGrassRequested&&curvedGrass;seamlessGrass=seamlessGrassRequested&&naturalMeadow;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;bilinearShadowRequested=bilinearShadow;fineLeafRequested=fineLeaf;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;rootContact=rootContactRequested;fineGrass=fineGrassRequested&&curvedGrass;seamlessGrass=seamlessGrassRequested&&naturalMeadow;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;bilinearShadowRequested=bilinearShadow;fineLeafRequested=fineLeaf;staticIndexRequested=staticIndex;
         if(splitMaterials){
             try{
                 actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
@@ -1274,8 +1325,8 @@ public:
         constexpr float quadVertices[]{-1,-1,1,-1,1,1,-1,-1,1,1,-1,1};
         gl.BindBuffer(GL_ARRAY_BUFFER,quad);gl.BufferData(GL_ARRAY_BUFFER,sizeof(quadVertices),quadVertices,GL_STATIC_DRAW);
         upload(treeMesh,treeVertices,GL_STATIC_DRAW);
-        upload(staticMeshes[0],low,GL_STATIC_DRAW);staticCounts[0]=GLsizei(low.size());
-        upload(staticMeshes[1],high,GL_STATIC_DRAW);staticCounts[1]=GLsizei(high.size());
+        uploadStaticScene(staticMeshes[0],0,low);staticCounts[0]=GLsizei(low.size());
+        uploadStaticScene(staticMeshes[1],1,high);staticCounts[1]=GLsizei(high.size());
         uploadCasters(shadowMeshes[0],lowCast);shadowCounts[0]=GLsizei(lowCast.size());
         uploadCasters(shadowMeshes[1],highCast);shadowCounts[1]=GLsizei(highCast.size());
         overlay.reserve(16000);
@@ -1328,7 +1379,7 @@ public:
                 gl.BindBuffer(GL_ARRAY_BUFFER,rockTemplates[i]);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(t.size()*sizeof(t[0])),t.data(),GL_STATIC_DRAW);
             }
             gl.GenBuffers(1,&rockStatic);gl.GenBuffers(1,&rockCasters);
-            upload(rockStatic,filtered,GL_STATIC_DRAW);rockStaticCount=GLsizei(filtered.size());
+            uploadStaticScene(rockStatic,2,filtered);rockStaticCount=GLsizei(filtered.size());
             uploadCasters(rockCasters,casters);rockCasterCount=GLsizei(casters.size());
             initTerrainCoverage(1,casters);
             if(!rockStatic||!rockCasters||!rockTextures[0]||!rockTextures[1]||!rockTemplates[0]||!rockTemplates[1]||!rockTemplates[2]||!rockStreams[0]||!rockStreams[1]||!rockStreams[2]||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Scanned rock GPU allocation failed");
@@ -1370,7 +1421,7 @@ public:
                 gl.BindBuffer(GL_ARRAY_BUFFER,fernTemplates[i]);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh.size()*sizeof(mesh[0])),mesh.data(),GL_STATIC_DRAW);
                 if(!fernTemplates[i]||!fernStreams[i])throw std::runtime_error("Fern instance buffers failed");
             }
-            gl.GenBuffers(1,&fernStatic);upload(fernStatic,filtered,GL_STATIC_DRAW);fernStaticCount=GLsizei(filtered.size());
+            gl.GenBuffers(1,&fernStatic);uploadStaticScene(fernStatic,3,filtered);fernStaticCount=GLsizei(filtered.size());
             if(!fernTexture||!fernStatic||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Fern GPU allocation failed");
             fernReady=true;
         }catch(const std::exception& e){
@@ -1596,13 +1647,13 @@ public:
         bind(activeFern?fernStatic:activeRock?rockStatic:staticMeshes[i]);
         for(const auto& span:visible)submittedStatic+=span.count;
         activeStone=textured&&stoneReady?(detailed&&relief?2:1):0;
-        const unsigned variant=activeFern?3:activeRock?2:i;
+        const unsigned variant=activeFern?3:activeRock?2:i;activeStaticVariant=variant;
         const int materialTier=textured?(detailed&&relief?2:1):0;
         if(activeStone){
             stone_facing::split(visible,stoneMarked[variant],stoneBase,stoneVisible);
             drawsStatic=stoneBase.size()+stoneVisible.size();
             staticApiDraws=drawStaticBase(cam,stoneBase,variant,detailed,multi,materialTier,aerialMode);
-            staticApiDraws+=drawStone(cam,stoneVisible,activeStone,multi,aerialMode);
+            staticApiDraws+=drawStone(cam,stoneVisible,activeStone,multi,aerialMode,staticElements[variant]);
         }else staticApiDraws=drawStaticBase(cam,visible,variant,detailed,multi,materialTier,aerialMode);
         // Fixed reference is available only for controlled benchmark runs.
         const int sceneHeight=(!fixedLod&&scaleApplied)?h:screenH;
@@ -1787,6 +1838,10 @@ public:
     std::size_t vegetationBaseline()const{return vegetation.baseline;}
     std::size_t staticSubmitted()const{return submittedStatic;}
     std::size_t staticTotal()const{return totalStatic;}
+    bool indexedStaticActive()const{return staticElements[activeStaticVariant]!=0;}
+    std::size_t staticUniqueStored()const{return staticPackedVertices[activeStaticVariant];}
+    std::size_t staticStorageBefore()const{return staticExpandedBytes[activeStaticVariant];}
+    std::size_t staticStorageAfter()const{return staticStoredBytes[activeStaticVariant];}
     std::size_t staticDraws()const{return drawsStatic;}
     std::size_t actorSubmitted()const{return submittedActors;}
     std::size_t actorDraws()const{return drawsActors;}

@@ -6439,3 +6439,98 @@ by default because it visibly improves leaf scale at equal
 texture/draw/geometry budgets and these checks show no consistent
 performance regression. All full-loop samples still exceed 8.33 ms;
 no physical 120 FPS or AAA-fidelity claim.
+
+### Exact immutable static scene indexing
+
+All four pre-existing camera-side static scene variants can use a
+lossless GLES2-compatible uint16 index stream rather than expanded
+triangle-array vertices. A bounded one-time packer compares all
+fourteen IEEE float attribute bits, including normals, UV seams,
+corner color/alpha, material, roughness and signed zero. It retains
+first-occurrence vertex order and reconstructs every original
+expanded vertex byte-for-byte. No coalescing of approximate
+positions or smoothing across seams, no triangle reordering, no
+optimization-induced change to culling ranges, material partition
+or indices consumed by the game. Each old vertex span instead
+addresses exactly the same triangle sequence in the element buffer.
+The ordinary, terrain-specialized and stone-specialized passes
+all use their selected variant's buffer; actor element stream and
+caster buffers remain independent. Existing multi-draw behavior is
+retained, falling back to arrays if the driver supports array
+batching but not element batching. Invalid, oversized, nonfinite
+or unprofitable packs and optional buffer failures fall back to
+the original expanded upload without retaining a second VBO.
+`--legacy-static-arrays` and `--indexed-static` select the paths.
+
+Actual native upload storage (vertex plus uint16 EBO, not whole
+process memory):
+
+| Camera-side scene variant | Expanded vertices | Unique vertices | Prior bytes | Indexed bytes |
+|---|---:|---:|---:|---:|
+| Low | 10,800 | 5,422 | 604,800 | 325,232 |
+| Complete High | 39,216 | 30,369 | 2,196,096 | 1,779,096 |
+| Scanned-rock filtered | 24,474 | 15,627 | 1,370,544 | 924,060 |
+| Scanned-rock + fern filtered | 16,986 | 9,699 | 951,216 | 577,116 |
+| All four | | | 5,122,656 | 3,605,504 |
+
+The default full scene retains 374,100 fewer bytes in its active
+variant (-39.33%), and 1,517,152 fewer bytes over all four (-29.62%).
+No new draw calls, shaders, texture reads or geometry, and original
+submitted index-reference counts continue to be reported as the
+same workload. This measures immutable GPU buffer payload size,
+not actual driver VRAM accounting or unique per-frame vertex
+shader invocations. Strict UBSan tests cover all fields, signed
+zero, exact total order, 65,536 unique vertices including the
+last valid index 65,535, overflow/no-benefit/nonfinite rejection
+and independent reconstruction. Every real upload also verifies
+the stream byte-for-byte before selecting the indexed path.
+
+Actual normal High GLES3 and forced GLES2, array/indexed,
+culling disabled, and multi-draw disabled captures are all
+byte-identical to prior main
+(`86e638451ee0d8b036e57c369265941e8219b56facba2714d3ba118d5bd16ea5`).
+Orbit and Medium touch are also exact to prior main
+(`cf4f6ebf7bd1834b7a2352a0f0503e8433dd3e5f2f9cbefd8d9e3fea22ea8fdf`
+and `1388b28032e3559448c2fe9c637528e7eb690da4681a36d04e6f14f0e438f4f7`).
+Independent array/indexed comparisons also match for rock-only
+filtered fallback, complete High with both photo geometry paths
+disabled, the unified material path, and combined optional
+woodland-contact and bilinear shadow paths. All entry-point
+smokes and software SDL touch passed. The strict C++17 client,
+recompiled UBSan mesh test and 35 unchanged native test/asset
+cases passed, plus two asset-copy comparisons and three actual
+client regressions; eight JS tests and isolated smoke passed.
+No CTest or physical-device assertion is made.
+
+Actual uncapped Mesa llvmpipe GLES3 960×600 fixed-route comparison,
+30 warm-up/120 measured, VSync off:
+
+| Storage | Loop mean ms | Loop p50 ms | Loop p95 ms | GPU mean ms |
+|---|---:|---:|---:|---:|
+| Arrays | 42.384 | 39.937 | 57.661 | 41.626 |
+| Indexed | 52.933 | 46.912 | 81.302 | 52.128 |
+| Indexed | 40.134 | 37.436 | 55.562 | 39.636 |
+| Arrays | 66.993 | 63.311 | 125.062 | 66.232 |
+| Indexed | 62.038 | 60.445 | 97.594 | 61.074 |
+| Arrays | 51.608 | 45.706 | 94.162 | 50.994 |
+| Arrays | 59.929 | 57.558 | 96.924 | 58.815 |
+| Indexed | 74.802 | 70.728 | 111.995 | 72.811 |
+
+Submitted-count digest 726002799754149487 remains identical:
+1,103,115 static vertex references, 6,031 spans/480 API draws,
+camera/light actor indices 2,952,120 each, all other workloads
+and x=0.000 z=4.300 yaw=0.733 defeated=1 final route unchanged.
+The full-route means are 55.229 ms arrays vs 57.477 ms indexed,
+with wide variation even across repeated identical executions.
+The selected static opaque+rocks GPU interval ABBA
+42.387/48.344/53.963/41.782 ms, reverse
+48.914/47.104/63.437/43.843 ms, averages 48.678 vs 48.766
+ms respectively, effectively tied on this shared host. The
+selected-run whole-loop means are
+48.836/54.200/60.911/46.565 and
+52.881/52.400/70.467/49.575 ms. All runs have 119/120 GPU
+queries. These are mixed timing results, not a measured speedup
+or physical device guarantee. Retain indexing by default
+for its exact images and measured immutable storage reduction,
+with the explicit array fallback, until device-specific
+performance is established. No run achieves the 8.33 ms target.
