@@ -78,6 +78,45 @@ inline std::vector<BladeVertex> litTuft(bool detailed,bool curved=true){
     }
     return out;
 }
+// The High template keeps its four shared core blade strips exactly.
+// Reallocate the outer nine triangles into three slender, two-triangle
+// lanceolate ribbons and three tall fine blades. Ten leaves instead of
+// seven, still 21 triangles/63 vertices and the same static/instance
+// layouts. The low template and old curved path remain exact.
+inline constexpr unsigned fineRibbons=3,fineWisps=3,fineLeaves=lowBlades+fineRibbons+fineWisps;
+inline std::vector<BladeVertex> fineLitTuft(bool detailed,bool curved=true,bool fine=true){
+    const auto original=litTuft(detailed,curved);
+    if(!detailed||!curved||!fine)return original;
+    std::vector<BladeVertex> out;out.reserve(original.size());
+    out.insert(out.end(),original.begin(),original.begin()+lowBlades*9u);
+    for(unsigned i=lowBlades;i<highBlades;i++){
+        const auto j=i*9u;
+        const auto& a=original[j];const auto& b=original[j+1];
+        const auto& ml=original[j+5];const auto& mr=original[j+2];
+        const auto& tip=original[j+8];
+        const Point root=(a.p+b.p)*.5f,mid=(ml.p+mr.p)*.5f;
+        const float narrow=.62f+.16f*random(i*173u+3981u);
+        const BladeVertex base{root,a.n,a.tint*.97f},
+            left{mid+(ml.p-mid)*narrow,ml.n,ml.tint},
+            right{mid+(mr.p-mid)*narrow,mr.n,mr.tint};
+        // Narrow leaf sheath at the root; the old outer tip and mid
+        // center remain fixed. The two triangles share one real edge.
+        out.insert(out.end(),{base,right,left,left,right,tip});
+    }
+    for(unsigned i=0;i<fineWisps;i++){
+        const auto h=3947u+i*103u;
+        const float a=.62f+2.f*flora::pi*float(i)/fineWisps+.25f*(random(h)-.5f);
+        const Point along{std::cos(a),0,std::sin(a)},side{-along.z,0,along.x};
+        const Point root=along*(.055f+.055f*random(h+3u));
+        const float width=.014f+.013f*random(h+7u);
+        const float height=.72f+.25f*random(h+13u),lean=.24f+.16f*random(h+19u);
+        const Point tip=root+along*lean+Point{0,height,0};
+        const auto normal=flora::unit(flora::cross(side,tip-root));
+        const float tint=.98f+.14f*random(h+31u);
+        out.insert(out.end(),{{root-side*width,normal,tint*.96f},{root+side*width,normal,tint*.96f},{tip,normal,tint}});
+    }
+    return out;
+}
 struct Instance {
     float x{},y{},z{},cs{},sn{},width{},height{};
     std::uint8_t r{},g{},b{},a{255};

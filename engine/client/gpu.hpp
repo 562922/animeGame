@@ -168,7 +168,7 @@ class Gpu {
     struct GrassUniforms{GLint eye,right,up,forward,projection,wind,shadowQuality,shadowTexel,atmosphere,meadow,sky;} grassU{};
     dense_grass::Field grassField;
     dense_grass::Selection grassSelection;
-    bool grassReady{},activeDense{},grassLighting{},curvedGrass{true},woodlandSky{};
+    bool grassReady{},activeDense{},grassLighting{},curvedGrass{true},woodlandSky{},fineGrass{};
     std::size_t grassDraws{},grassInstances{},grassTriangles{},grassBytes{},grassUploads{},grassReuses{};
     GLuint stoneProgram{},stoneTextures[2]{};
     struct StoneUniforms{GLint eye,right,up,forward,projection,tier,shadow,shadowTexel,atmosphere;} stoneU{};
@@ -815,7 +815,7 @@ class Gpu {
             gl.Uniform1i(location("uShadowMap"),2);
             gl.GenBuffers(2,grassTufts);gl.GenBuffers(2,grassStream);
             for(unsigned i=0;i<2;i++){
-                const auto mesh=dense_grass::litTuft(i==1,curvedGrass);
+                const auto mesh=dense_grass::fineLitTuft(i==1,curvedGrass,fineGrass);
                 grassVertices[i]=GLsizei(mesh.size());
                 gl.BindBuffer(GL_ARRAY_BUFFER,grassTufts[i]);
                 gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh.size()*sizeof(mesh[0])),mesh.data(),GL_STATIC_DRAW);
@@ -1047,7 +1047,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1059,7 +1059,7 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;fineGrass=fineGrassRequested&&curvedGrass;
         if(splitMaterials){
             try{
                 actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
@@ -1639,6 +1639,7 @@ public:
     bool denseGrassAvailable()const{return grassReady;}
     bool bladeLightingAvailable()const{return grassReady&&grassLighting;}
     bool curvedGrassAvailable()const{return grassReady&&curvedGrass;}
+    bool fineGrassAvailable()const{return grassReady&&fineGrass;}
     bool denseGrassActive()const{return activeDense;}
     const char* denseGrassPath()const{return grassReady?gl.instancePath:"legacy";}
     std::size_t denseGrassDraws()const{return grassDraws;}
@@ -1804,13 +1805,47 @@ public:
                 skyChanged+=a&&delta>3;
             }
         }
+        unsigned oldCoverage=0,fineCoverage=0,maskChanged=0,fineColorChanged=0;
+        bool fineValid=true;
+        if(fineGrass){
+            // Exercise the original and new actual GPU templates with
+            // exactly the same shader, camera, instances and wind.
+            const auto legacy=dense_grass::litTuft(true,curvedGrass);
+            GLuint referenceMesh{};gl.GenBuffers(1,&referenceMesh);
+            const auto current=grassTufts[1];
+            if(!referenceMesh||legacy.size()!=std::size_t(grassVertices[1]))fineValid=false;
+            if(fineValid){
+                gl.BindBuffer(GL_ARRAY_BUFFER,referenceMesh);
+                gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(legacy.size()*sizeof(legacy[0])),legacy.data(),GL_STATIC_DRAW);
+                for(float angle:{0.f,.73f,1.56f,2.61f})for(float wind:{0.f,3.14159265f}){
+                    const auto after=render(grassProgram,true,1,angle,wind,1,255,true);
+                    grassTufts[1]=referenceMesh;
+                    const auto before=render(grassProgram,true,1,angle,wind,1,255,true);
+                    grassTufts[1]=current;
+                    for(unsigned k=0;k<before.size();k+=4){
+                        const bool a=before[k]||before[k+1]||before[k+2],b=after[k]||after[k+1]||after[k+2];
+                        oldCoverage+=a;fineCoverage+=b;maskChanged+=a!=b;
+                        fineColorChanged+=a&&b&&(std::abs(int(before[k+1])-int(after[k+1]))>2||
+                            std::abs(int(before[k])-int(after[k]))>2);
+                    }
+                }
+            }
+            grassTufts[1]=current;
+            if(referenceMesh)gl.DeleteBuffers(1,&referenceMesh);
+            // A real change in occupied pixels is required, but reject
+            // a significantly thinned-out or overfilled silhouette.
+            fineValid=fineValid&&oldCoverage>1000&&fineCoverage*100>oldCoverage*78&&
+                fineCoverage*100<oldCoverage*130&&maskChanged>oldCoverage/10&&fineColorChanged>oldCoverage/30;
+        }
         gl.UseProgram(program);gl.DeleteProgram(reference);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
         gl.Disable(GL_DEPTH_TEST);attributes(15);
         const bool clean=check();
+        if(fineGrass)std::cout<<"Fine grass geometry A/B: old/new="<<oldCoverage<<"/"<<fineCoverage<<"; mask changed="
+            <<maskChanged<<"; covered color changed="<<fineColorChanged<<"; valid="<<fineValid<<"\n";
         std::cout<<"Grass blade light A/B: covered="<<covered<<"; color changed="<<changed
             <<"; silhouette differences="<<maskDiff<<"; clean="<<clean<<"\n";
         std::cout<<"Grass sky occlusion: changed="<<skyChanged<<"; invalid="<<skyInvalid<<"; exact controls="<<skyControls<<"\n";
-        return covered>1000&&changed>covered/5&&maskDiff==0&&(!woodlandSky||(skyChanged>300&&skyInvalid==0&&skyControls==4))&&clean;
+        return covered>1000&&changed>covered/5&&maskDiff==0&&(!woodlandSky||(skyChanged>300&&skyInvalid==0&&skyControls==4))&&fineValid&&clean;
     }
     bool scannedRockSmoke(){
         if(!rockReady)return false;

@@ -5248,3 +5248,62 @@ grass traffic and final state. Digests 4680290600330545648 and
 1478813884987944404 account for the bounded curb geometry difference;
 239/240 GPU queries each, all frames >8.33 ms. Do not claim a speedup
 or physical 120 FPS qualification.
+
+### Same-budget fine meadow blades
+
+The near instanced grass template keeps the four original curved
+core strips byte-field-for-field while reallocating the outer nine
+triangles into three narrower lanceolate ribbons and three fine
+upright/leant wisps. Ten original leaves instead of seven, still
+exactly 21 triangles/63 vertices with the same 28-byte BladeVertex,
+32-byte instance, local bounds and wind model. The three old outer
+tip positions and mid centers are retained; all low vertices and
+lighting samples remain exact. The new ribbon and wisp normals
+are attached to their geometry, no new texture, shader, draw,
+per-instance buffer or gameplay change. Use `--legacy-meadow-blades`
+for the previous High template, `--fine-meadow-blades` for the
+default; `--legacy-tufts` also retains the old geometry.
+
+Strict UBSan verifies unchanged core and low samples, deterministic
+fine mesh, exact old outer tips/mid centers, narrower widths, unit
+normals, positive triangle areas and conservative instance/wind
+bounds across all 11,035 existing tufts. Actual GPU readback of both
+templates into the same instanced shader, camera and colors across
+four angles and two wind phases measures 6,871→6,179 occupied pixels
+(89.9% coverage retained, 1,558 mask differences, 368 common color
+differences); no triangle count or new draws. The ordinary view
+changes 7,590 pixels by more than three RGB levels, 7,304 by more
+than five. Temporary close camera at (3.8, .70, -2.2) toward
+(5.55, .21, -.9) shows thin secondary leaves between broader core
+strips (37,517 pixels >3, 35,171 >5); this is QA, not a modified
+gameplay camera. The result is still stylized foliage, not
+photorealistic grass. Eight JS unit tests and isolated smoke pass.
+
+Clean native Release client and all 40 CTests pass (2.45 s).
+Normal High GLES3, forced GLES2 and Release screenshots match
+(30972bc905e696106c4bee7929275dfcc0ef0e73554a25a5086cf0264feb4c1f);
+explicit legacy is byte-identical to prior main
+(af5ac2abb470c26a5f41eb51d9bf1472d3a65884e4afdf477099a84059936cbc).
+Medium touch is byte-identical; SDL touch and High orbit smoke pass.
+
+Alternating same-host uncapped 960×600 Mesa llvmpipe, 60 warm-up
+and 240 measured frames each:
+
+| Mode | Mean loop ms | GPU query mean ms |
+|---|---:|---:|
+| Legacy | 36.265 | 35.354 |
+| Fine | 38.297 | 37.274 |
+| Fine | 35.134 | 33.782 |
+| Legacy | 38.314 | 37.336 |
+| Fine | 37.071 | 35.559 |
+| Legacy | 33.332 | 32.225 |
+| Legacy | 33.856 | 32.742 |
+| Fine | 33.433 | 32.490 |
+
+First group slightly favorable, reverse group slightly unfavorable;
+aggregate difference small relative to noisy software runs. Same
+submitted-count digest 1478813884987944404, 2,460 peak grass
+instances, 22,777 peak grass triangles, two peak grass draws,
+9,918,048 total instance upload bytes, static/actor counts and route.
+All runs have 239/240 GPU queries; all measured frames >8.33ms.
+No demonstrated overall speedup or physical 120 FPS proof.

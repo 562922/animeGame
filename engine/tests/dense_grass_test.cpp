@@ -70,6 +70,41 @@ int main(){
         else assert(curved[k+8].y<high[k+8].y&&
             std::hypot(curved[k+8].x,curved[k+8].z)>std::hypot(high[k+8].x,high[k+8].z));
     }
+    const auto fine=fineLitTuft(true,true,true),fineAgain=fineLitTuft(true,true,true),
+        fineLow=fineLitTuft(false,true,true),fineOff=fineLitTuft(true,true,false),fineLegacy=fineLitTuft(true,false,true);
+    const auto exact=[](const BladeVertex& a,const BladeVertex& b){
+        return a.p.x==b.p.x&&a.p.y==b.p.y&&a.p.z==b.p.z&&a.n.x==b.n.x&&a.n.y==b.n.y&&a.n.z==b.n.z&&a.tint==b.tint;
+    };
+    assert(fine.size()==curvedLit.size()&&fine.size()==63&&fineLeaves==10&&fineLow.size()==curvedLowLit.size());
+    for(unsigned i=0;i<fine.size();i++){
+        assert(exact(fine[i],fineAgain[i])&&exact(fineOff[i],curvedLit[i])&&exact(fineLegacy[i],highLit[i]));
+        if(i<lowBlades*9)assert(exact(fine[i],curvedLit[i]));
+        const auto& v=fine[i];assert(v.p.y>=0.f&&v.p.y<=1.f&&std::hypot(v.p.x,v.p.z)<=localRadius);
+        assert(std::abs(flora::dot(v.n,v.n)-1.f)<1e-5f&&v.tint>=.87f&&v.tint<=1.12f);
+    }
+    for(unsigned i=0;i<fineLow.size();i++)assert(exact(fineLow[i],curvedLowLit[i]));
+    for(unsigned j=0;j<fineRibbons;j++){
+        const auto old=(lowBlades+j)*9,newOffset=lowBlades*9+j*6;
+        const Point center=(fine[newOffset+1].p+fine[newOffset+2].p)*.5f;
+        const Point oldCenter=(curvedLit[old+2].p+curvedLit[old+5].p)*.5f;
+        assert(flora::dot(center-oldCenter,center-oldCenter)<1e-12f);
+        assert(equal(fine[newOffset+5].p,curvedLit[old+8].p));
+        assert(std::hypot(fine[newOffset+1].p.x-fine[newOffset+2].p.x,fine[newOffset+1].p.z-fine[newOffset+2].p.z)<
+            .8f*std::hypot(curvedLit[old+2].p.x-curvedLit[old+5].p.x,curvedLit[old+2].p.z-curvedLit[old+5].p.z));
+        assert(exact(fine[newOffset+1],fine[newOffset+4])&&exact(fine[newOffset+2],fine[newOffset+3]));
+    }
+    for(unsigned j=0;j<fineWisps;j++){
+        const auto k=lowBlades*9+fineRibbons*6+j*3;
+        assert(fine[k].p.y==0.f&&fine[k+1].p.y==0.f&&fine[k+2].p.y>.72f);
+        const auto width=fine[k+1].p-fine[k].p;
+        assert(flora::dot(width,width)<=.0541f*.0541f);
+        assert(equal(fine[k].n,fine[k+1].n)&&equal(fine[k].n,fine[k+2].n));
+    }
+    for(unsigned i=0;i<fine.size();i+=3){
+        const auto area=flora::cross(fine[i+1].p-fine[i].p,fine[i+2].p-fine[i].p);
+        assert(flora::dot(area,area)>1e-10f);
+    }
+    std::cout<<"Fine meadow High: ten distinct leaves, 21 triangles, exact core and low, narrow outer ribbon/tip and wisp bounds PASS\n";
     std::cout<<"Curved high blades: exact 21/4 triangle budget, low mesh/lighting parity, narrow roots, shared anchor/tips and conservative bounds PASS\n";
     // Shader uses the same inverse-transpose as a scaled/rotated/sheared
     // surface, multiplied by width*height to avoid reciprocals.
@@ -161,11 +196,12 @@ int main(){
     assert(std::abs(area-(48.f-7.2f)*48.f)<.001f);
 
     assert(field.instances.size()==again.instances.size()&&field.instances.size()>patchCount*maxLow*2);
+    std::vector<Point> finePositions;finePositions.reserve(fine.size());for(const auto& v:fine)finePositions.push_back(v.p);
     for(const auto& patch:field.patches){
         for(std::size_t i=patch.first;i<patch.first+patch.high;i++){
             const auto& a=field.instances[i],&b=again.instances[i];
             assert(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.cs==b.cs&&a.sn==b.sn&&a.width==b.width&&a.height==b.height&&a.r==b.r&&a.g==b.g&&a.b==b.b);
-            for(const auto& geometry:{high,curved})for(const auto v:geometry){
+            for(const auto& geometry:{high,curved,finePositions})for(const auto v:geometry){
                 const auto p=transformed(a,v);
                 assert(p.x-windRadius>=patch.bounds.lo.x-.0001f&&p.x+windRadius<=patch.bounds.hi.x+.0001f);
                 assert(p.z-windRadius>=patch.bounds.lo.z-.0001f&&p.z+windRadius<=patch.bounds.hi.z+.0001f);
