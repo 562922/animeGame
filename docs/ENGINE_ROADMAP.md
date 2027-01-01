@@ -5887,3 +5887,101 @@ SDL touch passes. The controlled QA image with the tight actual
 bounds equals the earlier nominal/radial image byte-for-byte,
 so the visual comparison and seam-coverage measurements remain
 valid.
+
+### Integrated fitted forearm vambraces
+
+Replace each crafted High forearm's two intersecting tapered
+leather/metal profiles (60 triangles each) with an original
+closed 112-triangle shell. Seven shaped octagonal rings, two
+end caps, a shallow raised outer spine, rolled edge silhouette
+and narrowed wrist cuffs wrap the forearm in one contiguous
+surface. The broad metal section covers six of eight perimeter
+sectors across the central four bands; the inner opening and
+end cuffs remain visible leather. The material pieces share
+exact seam positions and normals (the one full perimeter UV
+wrap is intentional), not coplanar overlay surfaces. Color
+variation is intrinsic material tint; existing forged-steel
+and tanned-leather material lighting/normal maps are reused.
+
+The only pose transform is the actual elbow-to-wrist frame,
+mirrored for the opposite arm and longitudinally scaled to
+its existing reference length. Legacy swing, elbow/wrist
+positions, glove/sword grip, gameplay, shadow policy and
+animation state remain untouched. The `--legacy-vambraces`
+option restores the old two profiles and `--fitted-vambraces`
+selects the new High default. Low/Medium or non-crafted player
+models remain unchanged. Both exact world and player chunk
+cache keys include the new option, including alternate caster
+geometry. The SDL path uses the same original sculpt.
+
+Strict regression proves each mirrored local surface is closed
+(two faces per unique position edge, Euler characteristic two),
+nondegenerate with outward unit normals, and 52 matching material
+seam vertex pairs. Sixteen High crafted walk/strike poses across
+both articulated and legacy arm rigs retain the exact untouched
+triangle streams, stable indices, and SDL/indexed vertex positions.
+The other 48 preset/legacy cases are exact. The procedural player
+mesh uses 2,494→2,448 vertices, 16 fewer triangles in total, with
+no added material sampler or draw. Headless UBSan regression,
+768 exact completed-strike plateau cases, 661 complete cached
+world/range comparisons, and all 41 clean Release CTests (3.33 s)
+pass. Eight JS unit tests and isolated JS smoke pass.
+
+The controlled close camera confirms the result reads as a
+broad, angular fitted arm guard with an underlying leather cuff
+rather than a bulbous ring. A half-shell trial left the far
+arm almost bare, so the final broader wrap retains the visible
+metal coverage at modestly greater seam duplication (still
+46 fewer player vertices than legacy). 4,643 RGB pixels differ
+by more than three values in the full close comparison, with
+the change confined to the forearms and their lighting geometry.
+
+Actual High 240-frame route: camera/light index sum
+5,441,880→5,430,360 each (-11,520 indices, 16 triangles per
+frame). Exact boar and whole-world cache counts, 188/52/2
+player chunk builds/reuses/promotions, actor LOD, static,
+grass/forest/fern/rock workloads and final simulation state.
+Retained compact-player cache capacity 170,528→167,952 bytes.
+Submitted count digest 17363967459688416819→15119168481949482003
+reflects the actor mesh change.
+
+Uncapped same-host 960×600 llvmpipe ABBA/reverse, 60 warm-up
+and 240 measured frames per run:
+
+| Mode | Mean loop ms | Mesh CPU mean ms | GPU query mean ms |
+|---|---:|---:|---:|
+| Legacy | 39.846 | 1.775 | 38.692 |
+| Fitted | 47.812 | 1.563 | 46.331 |
+| Fitted | 37.626 | 2.026 | 36.343 |
+| Legacy | 38.561 | 2.261 | 37.477 |
+| Fitted | 42.182 | 1.957 | 41.004 |
+| Legacy | 34.398 | 2.317 | 33.171 |
+| Legacy | 40.754 | 1.779 | 39.309 |
+| Fitted | 45.569 | 1.428 | 43.992 |
+
+Recorded mesh CPU mean averages 2.033→1.744 ms (-14.2%),
+but medians are nearly tied and overall loop mean
+38.390→43.297 ms is worse in the variable software sample.
+Keep the fitted original model for improved silhouette and
+objectively smaller actor topology and cached mesh; no
+claim of a whole-frame speedup. All frames exceed the
+8.33 ms target and every run has 239/240 GPU queries.
+Physical-device performance remains unverified.
+
+Final actual High Release/GLES3, forced GLES2 and master
+actor-cache-disabled captures are byte-identical
+(c5ae9847be5f12b990e54fd39396b450dd8ea483d6561e368c2fd1e2209a3f42).
+Explicit legacy is byte-identical to prior main
+(478125bdd0c6883f6276adae040511c256d93811657f7497987239a14dc60cc3).
+New orbit SHA 99a12dbc670d8a6c8c147e05b44567477ed044c8367b18b838964e306cc4975c;
+legacy orbit exact previous c94b39c5dd01f4877f4847167c14fb56ad160a6d050301a7292f071d04e58a43.
+Mixed independent actor LOD/cache-on/off matches byte-for-byte
+(8fd49701ab0aeb29093662de8d4c7ac576ad7f6fc76852aa9213e8de4bfc602b).
+Medium touch on/off is exactly prior main
+(641941d8a02582a97b8e6df6ccd843909dd9f5bde7ee7ba778166314d8b4f378).
+Actual SDL High normal and legacy both render successfully,
+with distinct images demonstrating the feature in the software
+path (8ed1a54c078e41f644ba3ef022b41a3601042dc028bcb18a1520b0bf185932f9
+and dbd18f3ca7fef92ea7f1c7314dbfa206194036165743b3d9ff87c38f70543cca).
+SDL touch passes. Asset-backed regression checks 665 complete
+mesh/range payloads and both independent imported-head tiers.
