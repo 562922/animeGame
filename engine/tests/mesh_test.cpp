@@ -43,7 +43,27 @@ int main(){
     // 2*65,536+1 is divisible by three; last unique index is max uint16.
     const auto full=static_index::pack(expanded);
     assert(full&&full->vertices.size()==IndexedMesh::capacity&&full->indices[65535]==65535&&static_index::exact(expanded,*full));
-    std::cout<<"Exact static compaction: full attribute keys, max uint16, deterministic order and fallback PASS\n";
+    assert(!static_index::packWide(expanded)); // never promote a fitting uint16 mesh
+    expanded.clear();
+    for(unsigned i=0;i<IndexedMesh::capacity+2;i++){auto v=a;v.x=float(i);expanded.push_back(v);}
+    assert(!static_index::packWide(expanded)); // unique-only would enlarge GPU payload
+    const auto wideUnique=expanded;
+    expanded.insert(expanded.end(),wideUnique.begin(),wideUnique.end());
+    // Preserve the original primitive stream, including attributes on
+    // either side of the 65,535/65,536 boundary and repeated later ranges.
+    bool sawWide=false;
+    const auto wide=static_index::packWide(expanded),wideAgain=static_index::packWide(expanded);
+    assert(!static_index::pack(expanded)&&wide&&wideAgain&&wide->vertices.size()==65538&&
+        wide->indices.size()==expanded.size()&&wide->indices==wideAgain->indices&&static_index::exact(expanded,*wide));
+    for(std::size_t i=0;i<expanded.size();++i){
+        sawWide=sawWide||wide->indices[i]>65535u;
+        assert(wide->indices[i]==i%wideUnique.size());
+    }
+    assert(sawWide&&wide->indices[65535]==65535&&wide->indices[65536]==65536);
+    auto wrong=*wide;wrong.indices[65536]=0;assert(!static_index::exact(expanded,wrong));
+    expanded[1].a=std::numeric_limits<float>::infinity();assert(!static_index::packWide(expanded));
+    assert(!static_index::packWide({})&&!static_index::packWide({a,b,c}));
+    std::cout<<"Exact static compaction: full attribute keys, max uint16, wide boundary, deterministic order and fallback PASS\n";
     for(unsigned sectors:{6u,10u,12u}){
         const auto& circle=profileCircle(sectors);
         assert(&circle==&profileCircle(sectors));

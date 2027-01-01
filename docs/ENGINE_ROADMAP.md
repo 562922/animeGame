@@ -7113,3 +7113,118 @@ enabled by default; the default compiles out the extra
 material sampling and preserves previous images exactly.
 No physical FPS claim and all full-route frames exceed
 the target 8.33 ms.
+
+### Wide immutable normal-foliage stream
+
+The normal tree/ground-cover VBO exceeds the bounded uint16
+index address space. A new bounded uint32 packer preserves
+every complete Vertex attribute bit, primitive order, and
+original reference-offset spans. It is attempted only for
+that otherwise expanded stream, when ordinary uint16
+packing cannot be used, the current context supports GLES3
+core or advertises the exact OES_element_index_uint
+extension, and the result reduces VBO+EBO payload. All
+other static and foliage streams continue to use the
+existing uint16/array paths. The dynamic actor/caster
+streams are unchanged. No extra draw, range or geometry
+work at frame time; individual and multi-draw offsets
+use the correct uint32 byte stride when selected. On
+unsupported contexts or failed/non-saving allocation,
+the original expanded array remains available. The
+`--legacy-wide-foliage` option disables the wide stream
+without disabling narrow indexing; `--legacy-foliage-arrays`
+still disables both. `--wide-foliage-index` explicitly
+enables the wide candidate.
+
+Normal High startup immutable camera-side foliage payload:
+
+| Stream | Expanded references | Stored vertices | Prior VBO+EBO bytes | Wide candidate bytes |
+|---|---:|---:|---:|---:|
+| Normal tree + cover | 241,068 | 207,767 | 13,499,808 | 12,599,224 |
+| Airy trees | 78,348 | 58,803 | 3,449,664 | 3,449,664 |
+| Normal leaf cards | 10,908 | 7,272 | 429,048 | 429,048 |
+| Airy leaf cards | 24,948 | 16,632 | 981,288 | 981,288 |
+| Total | | | 18,359,808 | 17,459,224 |
+
+The new normal-tree payload is 900,584 bytes smaller, 6.67%
+of the former buffer, and reduces all retained foliage
+payload by 4.90% relative to the preceding index milestone
+(or 12.24% relative to all four expanded arrays). This is
+immutable buffer payload, not total VRAM or actual GPU
+memory footprint. The normally selected airy opaque/leaf
+path is unchanged; normal/cover use benefits where selected.
+
+The rebuilt static-mesh regression covers exact uint32
+references across 65,535/65,536, repeated later ranges,
+determinism, invalid inputs, rejection of unnecessary
+wide promotion and no-saving cases. Actual GPU readback
+draws only references greater than 65,535, skips the
+middle primitive span, compares against expanded arrays
+and verifies both individual and available batched indexed
+draws without GL errors. Actual GLES3 and forced GLES2
+pass with the prior exact High image SHA
+`133da982162cf53ba579b3fc86985654656c05e805bbd87d8941c0b20fef026e`.
+A forced GLES2 capability-negative extension-advertisement
+probe exercises the preserved array fallback (Mesa warns
+the underlying extension cannot physically be disabled;
+the renderer sees it unadvertised and issues no wide
+draws), and the actual scene smoke passes. Strict C++17,
+37 direct UBSan unit/asset checks including rebuilt mesh
+and leaf tests, two asset copies, JS8 and JS smoke passed.
+
+The no-photo-leaves route selects the normal tree buffer
+rather than the airy variant: wide, array fallback,
+wide with individual draws, and the forced GLES2
+capability-negative run each render exactly
+`dd53ea198e519ddc2edbcea6bc73208a0442b1d7b0ed2ce8334ecca7775c7be4`.
+The airy path with dense grass disabled exercises the
+normal cover-only spans, wide and array images exactly
+`a0dd7e90376bb348e3d1b94a59d6c366759c99c5bb219a2b9dc3f2d46e42e831`.
+The explicit wide-disabled ordinary High matches the
+preceding High image exactly.
+
+Actual Medium touch, orbit and SDL software touch also
+passed and match their preceding image hashes byte-for-byte
+(`1388b28032e3559448c2fe9c637528e7eb690da4681a36d04e6f14f0e438f4f7`,
+`fe9b38be2614fbde0b6d560ecec3c849f3dee474ac0dd102756f216058856f50`,
+`b2843e516a2c5f374ec6bb91798029b1863c704e197b137e5bd0e92bad82d80a`).
+Three direct client commands (actor world cache, input
+edges, headless mesh benchmark) passed with unchanged
+dynamic mesh payload and digest. No visible quality or
+gameplay difference.
+
+Measured uncapped 960×600 offscreen llvmpipe normal canopy
+route using `--no-photo-leaves` to exercise the large
+normal VBO, A=array fallback and B=wide EBO, with 30
+warm-up and 120 measured frames, ABBA and reverse:
+
+| Run | Loop mean / p50 / p95 ms | Render query mean ms |
+|---|---:|---:|
+| A | 51.202 / 48.335 / 78.884 | 50.279 |
+| B | 55.735 / 53.368 / 97.056 | 54.459 |
+| B | 40.853 / 37.246 / 70.750 | 40.170 |
+| A | 54.122 / 43.166 / 105.727 | 52.952 |
+| B | 64.782 / 63.566 / 102.689 | 62.947 |
+| A | 42.853 / 34.999 / 78.322 | 41.976 |
+| A | 48.085 / 42.533 / 75.261 | 47.112 |
+| B | 46.067 / 42.140 / 77.988 | 45.460 |
+
+Actual normal-mode retained foliage bytes A=13,928,856
+and B=13,028,272; dynamic actor/light counts stay
+2,607,720 each, digest 17549275853655585027 and
+all submitted spans/API counts are unchanged. Final
+simulation x=0 z=4.300 yaw=.733 defeated=1; 119/120
+query coverage throughout. Average loop mean 49.066
+vs 51.859 ms, GPU query 48.080 vs 50.759,
+mesh CPU 2.544 vs 2.501 ms. Separate eight
+selected opaque vegetation + woodland interval runs:
+A 6.754, 1.880, 2.984, 3.363 ms,
+B 4.725, 6.201, 3.704, 3.888 ms; averages
+3.745 vs 4.630 ms.
+The selected intervals include driver scheduling rather
+than isolated shader or memory cost. Given the mixed
+timing, higher average selected interval and modest
+0.90 MB storage saving, this is retained **opt-in**
+(`--wide-foliage-index`), with the default narrow/array
+representation unchanged. No new hardware or rate claim.
+All measured full-loop frames remain above 8.33 ms.

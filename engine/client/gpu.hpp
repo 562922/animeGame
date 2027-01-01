@@ -74,6 +74,7 @@ struct Gl {
     using BlitFramebufferProc=void (GL_APIENTRYP)(GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLbitfield,GLenum);
     BlitFramebufferProc BlitFramebuffer{};
     TransientDepth transientDepth;
+    bool wideElements{};
     const char* instancePath{"unavailable"};
     void load(){
 #define LOAD(type,name) name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));if(!name)throw std::runtime_error("Missing GL function " #name);
@@ -84,6 +85,7 @@ struct Gl {
         const auto* version=GetString(GL_VERSION);
         const auto* v=version?reinterpret_cast<const char*>(version):"";
         const bool core=std::strncmp(v,"OpenGL ES ",10)==0&&v[10]>='3'&&v[10]<='9';
+        wideElements=core||SDL_GL_ExtensionSupported("GL_OES_element_index_uint");
         // Only GLES3 core has the color + depth framebuffer copy contract
         // used below. Do not infer extension support from a non-null proc.
         transientDepth.load(core,SDL_GL_ExtensionSupported("GL_EXT_discard_framebuffer"),SDL_GL_GetProcAddress);
@@ -186,8 +188,9 @@ class Gpu {
     GLsizei staticCounts[2]{},shadowCounts[2]{};
     enum ImmutableSlot : unsigned { treeSlot=4, airyTreeSlot, leafSlot, airyLeafSlot, immutableSlots };
     std::array<GLuint,immutableSlots> staticElements{};
+    std::array<bool,immutableSlots> staticWide{};
     std::array<std::size_t,immutableSlots> staticPackedVertices{},staticExpandedBytes{},staticStoredBytes{};
-    bool staticIndexRequested{},foliageIndexRequested{};unsigned activeStaticVariant{};
+    bool staticIndexRequested{},foliageIndexRequested{},wideFoliageRequested{};unsigned activeStaticVariant{};
     std::vector<SpatialRange> spatialRanges[2];std::vector<DrawSpan> visible;
     std::vector<VegetationObject> trees;VegetationSelection vegetation;
     std::size_t submittedStatic{},totalStatic{},drawsStatic{},submittedActors{},drawsActors{};
@@ -356,7 +359,10 @@ class Gpu {
     // Input ranges already validated and ordered by the visibility pass.
     // Preserve primitive order exactly; merge only driver submissions, not
     // disjoint geometry. Bounded batches use fixed scratch, no allocation.
-    std::size_t drawSpans(const std::vector<DrawSpan>& spans,bool indexed,bool multi,GLuint elements=0){
+    std::size_t drawSpans(const std::vector<DrawSpan>& spans,bool indexed,bool multi,GLuint elements=0,bool wide=false){
+        if(indexed&&wide&&!gl.wideElements)throw std::logic_error("Wide index draw on unsupported context");
+        const auto elementBytes=wide?sizeof(std::uint32_t):sizeof(Index);
+        const GLenum elementType=wide?GL_UNSIGNED_INT:GL_UNSIGNED_SHORT;
         const bool batch=multi&&(indexed?gl.MultiDrawElements!=nullptr:gl.MultiDrawArrays!=nullptr);
         if(indexed)gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,elements?elements:indexStream);
         std::size_t calls=0;
@@ -366,16 +372,16 @@ class Gpu {
                 const auto& span=spans[first+j];
                 if(!span.count||span.count>std::size_t(std::numeric_limits<GLsizei>::max())||
                     (!indexed&&span.first>std::size_t(std::numeric_limits<GLint>::max()))||
-                    (indexed&&span.first>std::numeric_limits<std::uintptr_t>::max()/sizeof(Index)))
+                    (indexed&&span.first>std::numeric_limits<std::uintptr_t>::max()/elementBytes))
                     throw std::length_error("Draw span exceeds GLES addressable range");
                 batchCount[j]=GLsizei(span.count);
-                if(indexed)batchOffsets[j]=reinterpret_cast<const void*>(std::uintptr_t(span.first*sizeof(Index)));
+                if(indexed)batchOffsets[j]=reinterpret_cast<const void*>(std::uintptr_t(span.first*elementBytes));
                 else batchFirst[j]=GLint(span.first);
             }
             if(count==1){
-                if(indexed)gl.DrawElements(GL_TRIANGLES,batchCount[0],GL_UNSIGNED_SHORT,batchOffsets[0]);
+                if(indexed)gl.DrawElements(GL_TRIANGLES,batchCount[0],elementType,batchOffsets[0]);
                 else gl.DrawArrays(GL_TRIANGLES,batchFirst[0],batchCount[0]);
-            }else if(indexed)gl.MultiDrawElements(GL_TRIANGLES,batchCount.data(),GL_UNSIGNED_SHORT,batchOffsets.data(),GLsizei(count));
+            }else if(indexed)gl.MultiDrawElements(GL_TRIANGLES,batchCount.data(),elementType,batchOffsets.data(),GLsizei(count));
             else gl.MultiDrawArrays(GL_TRIANGLES,batchFirst.data(),batchCount.data(),GLsizei(count));
             first+=count;++calls;
         }
@@ -383,7 +389,7 @@ class Gpu {
     }
     void releaseStaticElements(unsigned variant){
         if(staticElements[variant]&&gl.DeleteBuffers)gl.DeleteBuffers(1,&staticElements[variant]);
-        staticElements[variant]=0;staticPackedVertices[variant]=staticExpandedBytes[variant]=staticStoredBytes[variant]=0;
+        staticElements[variant]=0;staticWide[variant]=false;staticPackedVertices[variant]=staticExpandedBytes[variant]=staticStoredBytes[variant]=0;
     }
     void uploadStaticScene(GLuint b,unsigned variant,const std::vector<Vertex>& expanded){
         releaseStaticElements(variant);
@@ -397,28 +403,37 @@ class Gpu {
         // command per span; range ordering remains identical.
         if((variant<treeSlot?staticIndexRequested:foliageIndexRequested)&&(!gl.MultiDrawArrays||gl.MultiDrawElements)){
             try{
-                const auto packed=static_index::pack(expanded);
-                if(packed&&static_index::exact(expanded,*packed)){
+                const auto install=[&](const auto& packed,bool wide){
+                    if(!static_index::exact(expanded,packed))return false;
+                    const auto indexBytes=packed.indices.size()*sizeof(packed.indices[0]);
                     gl.GenBuffers(1,&staticElements[variant]);
-                    if(staticElements[variant]){
-                        upload(b,packed->vertices,GL_STATIC_DRAW);
-                        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,staticElements[variant]);
-                        gl.BufferData(GL_ELEMENT_ARRAY_BUFFER,GLsizeiptr(packed->indices.size()*sizeof(Index)),
-                            packed->indices.data(),GL_STATIC_DRAW);
-                        if(gl.GetError()==GL_NO_ERROR){
-                            staticPackedVertices[variant]=packed->vertices.size();
-                            staticStoredBytes[variant]=packed->vertices.size()*sizeof(Vertex)+packed->indices.size()*sizeof(Index);
-                            std::cout<<(variant<treeSlot?"Static scene ":"Foliage ")<<(variant<treeSlot?variant:variant-treeSlot)<<" indexed "<<expanded.size()<<" -> "<<packed->vertices.size()
-                                <<" unique; "<<staticExpandedBytes[variant]<<" -> "<<staticStoredBytes[variant]<<" bytes\n";
-                            return;
-                        }
-                    }
+                    if(!staticElements[variant])return false;
+                    upload(b,packed.vertices,GL_STATIC_DRAW);
+                    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,staticElements[variant]);
+                    gl.BufferData(GL_ELEMENT_ARRAY_BUFFER,GLsizeiptr(indexBytes),packed.indices.data(),GL_STATIC_DRAW);
+                    if(gl.GetError()!=GL_NO_ERROR)return false;
+                    staticWide[variant]=wide;
+                    staticPackedVertices[variant]=packed.vertices.size();
+                    staticStoredBytes[variant]=packed.vertices.size()*sizeof(Vertex)+indexBytes;
+                    std::cout<<(variant<treeSlot?"Static scene ":"Foliage ")<<(variant<treeSlot?variant:variant-treeSlot)
+                        <<(wide?" indexed32 ":" indexed ")<<expanded.size()<<" -> "<<packed.vertices.size()
+                        <<" unique; "<<staticExpandedBytes[variant]<<" -> "<<staticStoredBytes[variant]<<" bytes\n";
+                    return true;
+                };
+                // Keep short indices for every stream that fits. The
+                // otherwise expanded normal/cover buffer may use a
+                // wider EBO on GLES3 or OES_element_index_uint.
+                if(const auto packed=static_index::pack(expanded)){
+                    if(install(*packed,false))return;
+                }else if(variant==treeSlot&&wideFoliageRequested&&gl.wideElements){
+                    if(const auto packed=static_index::packWide(expanded))
+                        if(install(*packed,true))return;
                 }
             }catch(const std::exception& e){
                 std::cerr<<"Optional indexed static mesh fallback: "<<e.what()<<"\n";
             }
             if(staticElements[variant])gl.DeleteBuffers(1,&staticElements[variant]);
-            staticElements[variant]=0;
+            staticElements[variant]=0;staticWide[variant]=false;
             for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
         }
         // Re-upload the immutable original if optional allocation failed.
@@ -1168,7 +1183,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false,bool staticIndex=false,bool foliageIndex=false,bool scenicMineralRequested=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false,bool staticIndex=false,bool foliageIndex=false,bool scenicMineralRequested=false,bool wideFoliageIndex=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1180,7 +1195,7 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;scenicMineral=scenicMineralRequested;woodlandSky=woodlandSkyRequested;rootContact=rootContactRequested;fineGrass=fineGrassRequested&&curvedGrass;seamlessGrass=seamlessGrassRequested&&naturalMeadow;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;bilinearShadowRequested=bilinearShadow;fineLeafRequested=fineLeaf;staticIndexRequested=staticIndex;foliageIndexRequested=foliageIndex;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;scenicMineral=scenicMineralRequested;woodlandSky=woodlandSkyRequested;rootContact=rootContactRequested;fineGrass=fineGrassRequested&&curvedGrass;seamlessGrass=seamlessGrassRequested&&naturalMeadow;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;bilinearShadowRequested=bilinearShadow;fineLeafRequested=fineLeaf;staticIndexRequested=staticIndex;foliageIndexRequested=foliageIndex;wideFoliageRequested=wideFoliageIndex;
         if(splitMaterials){
             try{
                 actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
@@ -1677,9 +1692,9 @@ public:
             gl.Uniform1i(barkTier,activeBark);gl.Uniform1i(barkMeadow,activeMeadow);
             gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,barkTextures[0]);
             gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,barkTextures[1]);
-            staticApiDraws+=drawSpans(visible,treeElements!=0,multi,treeElements);
+            staticApiDraws+=drawSpans(visible,treeElements!=0,multi,treeElements,staticWide[activeAiry?airyTreeSlot:treeSlot]);
             restoreBarkBindings();
-        }else staticApiDraws+=drawSpans(visible,treeElements!=0,multi,treeElements);
+        }else staticApiDraws+=drawSpans(visible,treeElements!=0,multi,treeElements,staticWide[activeAiry?airyTreeSlot:treeSlot]);
         // The alternate buffer contains trees and optional flower clusters. Preserve the separately
         // stored original ground cover on devices with no dense instancing.
         if(activeAiry&&cover&&!activeDense){
@@ -1688,7 +1703,7 @@ public:
             vegetation.baseline+=coverOnlySelection.baseline;vegetation.submitted+=coverOnlySelection.submitted;
             vegetation.coverSubmitted=coverOnlySelection.coverSubmitted;vegetation.coverByTier=coverOnlySelection.coverByTier;
             bind(treeMesh);const auto coverElements=staticElements[treeSlot];
-            staticApiDraws+=drawSpans(visible,coverElements!=0,multi,coverElements);
+            staticApiDraws+=drawSpans(visible,coverElements!=0,multi,coverElements,staticWide[treeSlot]);
         }
         if(detailed&&forestReady)drawForest(cam,frustum,sceneHeight,culling,lod,detailed,aerialMode);
         timer.stage(GpuPass::Actors);
@@ -2370,6 +2385,54 @@ public:
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         indexUploads=n;indexReuses=r;cacheValid=false;
         return valid&&check();
+    }
+    bool wideElementSmoke(){
+        if(!gl.wideElements){
+            std::cout<<"Wide element readback: uint indices unavailable; array fallback retained\n";
+            return true;
+        }
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(program);
+        gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);
+        gl.Uniform3f(eye,0,0,0);gl.Uniform3f(right,1,0,0);
+        gl.Uniform3f(up,0,1,0);gl.Uniform3f(forward,0,0,1);gl.Uniform2f(projection,1,1);
+        const std::vector<Vertex> mesh{
+            {-1,-1,2,0,1,0,1,0,0,1},{1,-1,2,0,1,0,1,0,0,1},{0,1,2,0,1,0,1,0,0,1},
+            {-1,-1,1,0,1,0,0,1,0,1},{1,-1,1,0,1,0,0,1,0,1},{0,1,1,0,1,0,0,1,0,1},
+            {-2,-2,3,0,1,0,0,0,1,1},{2,-2,3,0,1,0,0,0,1,1},{0,2,3,0,1,0,0,0,1,1}};
+        const std::vector<DrawSpan> spans{{0,3},{6,3}};
+        // Reverse visible primitive order in the EBO and use only
+        // references above uint16 max; the green middle span is skipped.
+        constexpr std::uint32_t base=65536;
+        const std::vector<std::uint32_t> indices{base+6,base+7,base+8,base+3,base+4,base+5,base,base+1,base+2};
+        std::vector<Vertex> expanded;for(auto i:indices)expanded.push_back(mesh[i-base]);
+        using Image=std::array<unsigned char,64*64*4>;
+        Image expected{},actual{},batched{};
+        upload(stream,expanded,GL_STREAM_DRAW);
+        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        const auto control=drawSpans(spans,false,false);
+        gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,expected.data());
+        std::vector<Vertex> large(base,mesh[3]);large.insert(large.end(),mesh.begin(),mesh.end());
+        GLuint ebo{};gl.GenBuffers(1,&ebo);
+        if(!ebo)return false;
+        upload(stream,large,GL_STREAM_DRAW);
+        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,ebo);
+        gl.BufferData(GL_ELEMENT_ARRAY_BUFFER,GLsizeiptr(indices.size()*sizeof(std::uint32_t)),indices.data(),GL_STATIC_DRAW);
+        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        const auto single=drawSpans(spans,true,false,ebo,true);
+        gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,actual.data());
+        gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        const auto multi=drawSpans(spans,true,true,ebo,true);
+        gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,batched.data());
+        const auto center=(32*64+32)*4;
+        const bool valid=control==2&&single==2&&multi==(gl.MultiDrawElements?1u:2u)&&
+            expected==actual&&actual==batched&&actual[center]>actual[center+1]+40&&actual[center]>actual[center+2]+40;
+        gl.DeleteBuffers(1,&ebo);gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);cacheValid=false;
+        const bool clean=check();
+        std::cout<<"Wide element readback: high-index references, skipped span, single/batched parity="<<valid<<"; clean="<<clean<<"\n";
+        return valid&&clean;
     }
     bool aerialSmoke(){
         begin(64,64);if(!scaledTarget(64,64))return false;
