@@ -6607,3 +6607,72 @@ measured immutable payload reduction and mixed timing evidence;
 do not claim a stable rate increase. Every full route remains
 well above the 8.33 ms target. No hardware FPS or final graphics
 quality claim.
+
+### Original cupped boar ears
+
+The detailed natural boar now has a closed, mirrored eight-sector
+pinna with a recessed inner bowl, irregular pointed silhouette,
+pigmented interior and convex rear. It replaces the prior tapered
+capsule and detached triangular inset in the same head-local frame.
+Both ears use immutable authored shapes, with exact geometric seam
+positions and independent front/back normals at the thin rim. They
+follow the existing body bob, heading and size. This changes only
+render geometry, not combat, locomotion, enemy AI or save state.
+
+Each ear uses 26 vertices and 32 triangles, versus 58 vertices and
+61 triangles in the former full-detail representation. At the
+compact detailed tier the previous ear used 38 vertices and
+37 triangles; the same sculpt is smaller in both tiers. Full
+boars save 64 vertices and 58 faces each; compact detailed boars
+save 24 vertices and 10 faces. Ordinary Medium/Low and legacy
+boars remain exactly unchanged. In the three-boar actor sample,
+the full-detail total is 8,475 -> 8,301 triangles, and the optional
+compact caster total is 6,048 -> 6,018. With the compact human head,
+the High full smoke sample is 8,679 -> 8,505 triangles.
+
+The direct regression proves closed welded manifold edges with
+opposing incidence, finite mirrored unit normals and winding,
+camera/caster mesh integrity for both size classes and eight poses,
+exact cached/uncached generation, CPU/indexed triangle positions
+and bit-exact expanded attributes outside the two ear spans.
+Both lower-detail and legacy-boar controls are unchanged. Strict
+C++17 build, all 36 previously compiled UBSan unit/asset tests,
+two asset copies, three direct client regressions and eight
+JavaScript regressions plus smoke passed. The final High GLES3
+smoke and forced GLES2 produced identical
+`97b7e745cee90092698973c3198c981b768e0e0f043adf659aaa40a029a7db9d`
+BMPs. Comparing the normal High image against the previous
+commit changes 286 of 576,000 pixels; orbit changes 146 pixels
+and the Medium touch image is byte-identical to the previous
+`1388b28032e3559448c2fe9c637528e7eb690da4681a36d04e6f14f0e438f4f7`.
+Legacy-boar and software touch smoke passed. The crop inspection
+shows the shallow curved interior rather than the previous dark
+capsule. This is a small original animal-detail improvement, not
+a claim of photorealism or completed quality.
+
+Measured uncapped 960×600 llvmpipe offscreen route, 30 warm-up
+frames plus 120 measured frames per run, A=old B=cupped ears,
+ABBA and reverse:
+
+| Run | Loop mean / p50 / p95 ms | Render query mean ms |
+|---|---:|---:|
+| A | 57.259 / 55.328 / 76.202 | 56.327 |
+| B | 70.357 / 67.234 / 107.304 | 68.998 |
+| B | 62.527 / 57.995 / 102.481 | 61.449 |
+| A | 68.431 / 68.316 / 101.320 | 67.492 |
+| B | 49.969 / 39.664 / 108.689 | 49.267 |
+| A | 75.573 / 70.618 / 117.199 | 74.551 |
+| A | 61.760 / 57.391 / 94.641 | 60.500 |
+| B | 73.541 / 65.939 / 117.712 | 72.367 |
+
+Camera and light index-reference totals each fall from 2,952,120
+to 2,895,048 (-1.93%); static and vegetation workload and final
+simulation state x=0 z=4.300 yaw=.733 defeated=1 remain unchanged.
+A and B each repeat their own workload digest (726002799754149487
+and 10508553360964541267 respectively) with 119/120 completed GPU
+queries in every run. Loop means averaged 65.756 vs 64.099 ms,
+render queries 64.718 vs 63.020 ms, and mesh CPU 2.687 vs
+2.845 ms. These mixed variations do not establish a stable
+speedup or regression on actual hardware. All complete routes
+remain above 8.33 ms; keep the smaller new authored geometry
+without claiming an FPS increase.
