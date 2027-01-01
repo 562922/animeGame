@@ -41,7 +41,8 @@ int main(int argc,char** argv){
     double areaSum=0;float peak=0,oldPeak=0;unsigned newRidgeSamples=0,nearSamples=0;
     std::set<std::pair<int,int>> paletteSamples;
     SampleCache oldCache(false),newCache(true),skyCache(true,true);
-    unsigned changed=0,steepCount=0,gentleCount=0,skyChanged=0,minSky=255;
+    unsigned changed=0,steepCount=0,gentleCount=0,skyChanged=0,minSky=255,geologyChanged=0,geologyNear=0;
+    unsigned geologyMax=0; double geologyDelta=0.;
     double skyTotal=0;
     double steepChroma=0,gentleChroma=0;
     for(std::size_t i=0;i<mesh.size();i++){
@@ -80,6 +81,16 @@ int main(int argc,char** argv){
                 if(std::max(std::abs(a.x),std::abs(a.z))<=60){
                     assert(priorHeight==u.p.y);++nearSamples;
                 }else newRidgeSamples+=std::abs(priorHeight-u.p.y)>2.f;
+                const auto previousColor=weatheredColor(u.p.x,u.p.z,u.p.y,u.n);
+                if(std::max(std::abs(a.x),std::abs(a.z))<=60){
+                    assert(previousColor==eroded.rgb);++geologyNear;
+                }else if(previousColor!=eroded.rgb){
+                    ++geologyChanged;
+                    for(unsigned c=0;c<3;c++){
+                        const auto delta=unsigned(std::abs(int(previousColor[c])-int(eroded.rgb[c])));
+                        geologyMax=std::max(geologyMax,delta);geologyDelta+=delta;
+                    }
+                }
                 changed+=eroded.rgb!=u.rgb;skyChanged+=sky.sky!=255;minSky=std::min(minSky,unsigned(sky.sky));skyTotal+=sky.sky;
                 const double chroma=double(eroded.rgb[1])-eroded.rgb[0];
                 if(u.n.y<.84f){++steepCount;steepChroma+=chroma;}
@@ -122,6 +133,10 @@ int main(int argc,char** argv){
     }
     assert(peak>38.f&&peak<55.f&&peak>oldPeak+10.f);
     assert(nearSamples>500&&newRidgeSamples>100);
+    assert(geologyNear==nearSamples&&geologyChanged>130&&geologyMax>20&&geologyMax<100);
+    std::cout<<"Outer geology: "<<geologyNear<<" exact near vertex colors; "<<geologyChanged
+        <<" weathered outer samples changed; max channel "<<geologyMax<<", mean absolute changed channel "
+        <<geologyDelta/(3*geologyChanged)<<" PASS\n";
     // The ridge envelope fades smoothly from the exact prior near field,
     // without a discontinuity. Sampling root heights on either side
     // still lands on the stitched mesh rather than an analytic surface.
@@ -129,6 +144,10 @@ int main(int argc,char** argv){
         for(bool axis:{false,true}){
             auto eval=[&](float d){return axis?height(side*(60.f+d),float(j)):height(float(j),side*(60.f+d));};
             assert(std::abs(eval(.001f)-eval(-.001f))<.005f);
+            const float x=axis?side*60.001f:float(j),z=axis?float(j):side*60.001f;
+            const auto n=normal(x,z);const auto y=height(x,z);
+            const auto prior=weatheredColor(x,z,y,n),strata=erodedColor(x,z,y,n);
+            for(unsigned c=0;c<3;c++)assert(std::abs(int(prior[c])-int(strata[c]))<=1);
         }
     }
     std::cout<<"Outer watershed: "<<nearSamples<<" exact near-field samples, "<<newRidgeSamples

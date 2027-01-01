@@ -99,7 +99,11 @@ inline flora::Rgb color(float x,float z,float y,flora::Point n){
 // during static high-tier mesh creation; no new shader or texture fetch.
 // Concave folds collect darker vegetation; convex sun-facing ridges are
 // drier, and steep slopes expose warm mineral and weathered scree.
-inline flora::Rgb erodedColor(float x,float z,float y,flora::Point n){
+inline float curvatureAt(float x,float z,float y){
+    constexpr float h=3.f;
+    return (height(x+h,z)+height(x-h,z)+height(x,z+h)+height(x,z-h)-4.f*y)/(h*h);
+}
+inline flora::Rgb weatheredColor(float x,float z,float y,flora::Point n,float curvature){
     const float edge=std::max(0.f,std::max(std::abs(x),std::abs(z))-playable);
     if(edge<=0.f)return {94,126,65};
     const float warp=(valueNoise(x*.024f,z*.021f,5309)-.5f)*19.f;
@@ -108,8 +112,6 @@ inline flora::Rgb erodedColor(float x,float z,float y,flora::Point n){
     const float mottling=valueNoise(x*.125f,z*.119f,3121);
     // Discrete curvature, in metre coordinates, distinguishes a concave
     // hollow from the exposed spine of a hill without changing its height.
-    constexpr float h=3.f;
-    const float curvature=(height(x+h,z)+height(x-h,z)+height(x,z+h)+height(x,z-h)-4.f*y)/(h*h);
     const float hollow=smooth((curvature+.045f)/.155f);
     const float aspect=std::clamp((-n.x*.64f-n.z*.77f+.5f),0.f,1.f);
     const float dry=smooth((.62f-.52f*moisture-.24f*hollow+.22f*aspect)/.75f);
@@ -128,6 +130,41 @@ inline flora::Rgb erodedColor(float x,float z,float y,flora::Point n){
         c=mix(c,mix(ochre[i],mineral[i],scree),exposed);
         c*=.89f+.22f*mottling;
         rgb[i]=std::uint8_t(std::clamp(std::round(mix(float(base[i]),c,wear)),0.f,255.f));
+    }
+    return rgb;
+}
+inline flora::Rgb weatheredColor(float x,float z,float y,flora::Point n){
+    return weatheredColor(x,z,y,n,curvatureAt(x,z,y));
+}
+// Original scenic bedrock, not a source-derived map or new gameplay area.
+// The upper watershed exposes tilted, weathered mineral bands while
+// concave moist slopes retain their prior vegetation. This is evaluated
+// per shared static sample, so it adds neither a render pass nor a
+// texture lookup. The prior near-field material is kept exactly.
+inline flora::Rgb erodedColor(float x,float z,float y,flora::Point n){
+    const float edge=std::max(std::abs(x),std::abs(z))-playable;
+    if(edge<=0.f)return {94,126,65};
+    const float curvature=curvatureAt(x,z,y);
+    const auto prior=weatheredColor(x,z,y,n,curvature);
+    if(edge<=36.f)return prior;
+    const float far=smooth((edge-36.f)/30.f);
+    const float upland=smooth((y-9.f)/19.f);
+    const float grade=smooth((.985f-n.y)/.20f);
+    const float hollow=smooth((curvature+.028f)/.13f);
+    const float weather=valueNoise(x*.037f,z*.034f,9907);
+    // One oblique continuous stratigraphic coordinate avoids the false
+    // checkerboard of unrelated horizontal height bands and XZ noise.
+    // Slow variation in the coordinate breaks perfectly parallel seams.
+    const float strata=.068f*y+.011f*x-.014f*z+.42f*weather;
+    const float phase=strata-std::floor(strata);
+    const float vein=smooth((1.f-std::abs(2.f*phase-1.f)-.25f)/.60f);
+    const float exposed=smooth((.72f*grade+.59f*upland-.29f*hollow+.18f*weather-.29f)/.66f);
+    const float coverage=far*exposed*(.70f+.30f*upland);
+    const std::array<float,3> shaded{{79.f,88.f,93.f}},exposedStone{{154.f,149.f,131.f}};
+    flora::Rgb rgb{};
+    for(unsigned i=0;i<3;i++){
+        const float stone=mix(shaded[i],exposedStone[i],.22f+.60f*vein+.16f*weather);
+        rgb[i]=std::uint8_t(std::clamp(std::round(mix(float(prior[i]),stone,coverage)),0.f,255.f));
     }
     return rgb;
 }

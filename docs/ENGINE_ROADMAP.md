@@ -6061,3 +6061,62 @@ sample cache measured old 27.38/42.18 ms versus new 46.15/49.69 ms
 per build. The additional height evaluations therefore have a
 modest one-time startup cost in this host measurement; the cache
 still evaluates 1,104 unique samples instead of 6,264 per build.
+
+### Original upper-watershed mineral strata
+
+High-tier distant hillside color now includes an original, obliquely
+layered bedrock palette. Slope and altitude expose warm weathered
+stone, while concave folds retain more of the existing vegetation
+color. A shared, continuous bent stratigraphic coordinate
+creates broad mineral bands without an independent height checkerboard.
+The exposure blends smoothly from the previous exact material at 60 m
+square radius; the existing 48 m playable field, geometry, placement,
+normal, material identifiers, sky alpha, GPU shaders and lighting are
+unchanged. This is a static vertex-color refinement, not an added image,
+texture lookup, pass, draw, vertex, or new source-derived location.
+One shared curvature evaluation is reused for both color treatments.
+
+Strict native landscape regression reports 608 exact near colors and
+269 changed upper-watershed samples (maximum 61 levels, mean absolute
+14.40 levels across changed sample channels). Existing topology (2,088
+triangles), sky occlusion, shared caches, stitched boundaries and root
+height tests pass; the new fade is checked immediately outside 60 m.
+At 960×600 actual High normal/orbit captures, 5,504/14,821 pixels
+change by more than three 8-bit levels (21,422/43,137 nonzero changes);
+max RGB delta 14/18, limited to the upper 125/140 rows. The foreground
+is byte-identical. The effect is subtle through existing atmospheric
+haze but gives distant slopes warmer/cooler mineral variation.
+
+Uncapped software GLES3, 30 warm-up/120 measured fixed-route frames:
+
+| Mode | Loop mean ms | Loop p50 ms | Loop p95 ms | GPU query mean ms |
+|---|---:|---:|---:|---:|
+| Prior | 78.106 | 63.602 | 195.609 | 75.288 |
+| Strata | 84.893 | 80.858 | 123.566 | 83.245 |
+| Strata | 67.127 | 60.502 | 109.514 | 65.366 |
+| Prior | 91.599 | 85.811 | 164.997 | 89.337 |
+
+All actual submitted-count digests are exactly 726002799754149487:
+1,103,115 static vertices and 6,031 spans/480 API draws, identical
+actor, vegetation, rock, fern, shadow and route workloads. Final route
+x=0.000 z=4.300 yaw=0.733 defeated=1 in every run. Timing is noisy
+on the shared software host; retain the visual improvement, not a
+claimed frame-speed gain. All 120 frames per run exceed 8.33 ms;
+119/120 GPU query coverage, no physical-display result. No gameplay
+or canon registry expansion.
+
+CMake was unavailable on this host. All 36 native unit/asset cases were
+compiled directly with strict C++17/UBSan and passed with the configured
+asset arguments (including `--compact` for the compact head). The two
+client head-asset copies compare exactly, and the three direct client
+entry-point regressions (actor mesh benchmark, actor cache and input
+edges) pass. Eight JS unit tests and isolated JS smoke pass as well.
+The actual forced GLES2 and GLES3 High images are byte-identical;
+Medium touch captures also match the preceding build byte-for-byte.
+The software SDL touch path passed.
+Cached high terrain creation with horizon shading measured 42.43/36.00
+ms before versus 61.00/47.12 ms after (12 builds per run, host also
+running QA). This is startup-only work with the same 1,104 cached
+samples, not a reliable startup speedup; it does not execute per frame.
+The `--legacy-hill-palette` High capture also matches prior main
+byte-for-byte (`2ce9cf1653f1a4463aa38fe89856134a80d608ed2eae27b2885ad4180f44ca55`).
