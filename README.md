@@ -211,6 +211,12 @@ existing hair vertices are gently raised into coherent locks, with baked
 warm crest pigments and geometry-following normals. The open hairline
 remains exact, with no extra faces, UVs, textures, shaders, or frame work.
 `--legacy-imported-hair` restores the original validated CC0-derived scalp.
+The original armor also uses baked material-specific pigment on the
+existing cuirass, boot uppers and fitted greaves: darker recessed metal,
+warmer binding and burnished rims, toe and heel contrast. The geometry,
+UVs, brass fasteners, sole and all shader work are unchanged.
+`--legacy-armor-pigment` restores the earlier tones; the new authored
+pigment is selected once before static local meshes are cached.
 The high-detail original player uses a cached sculpted face with a
 continuous jaw, cheek, nose bridge and eye sockets, skin-toned eyelids,
 irises and a continuous cropped hair shell. These remain in the same

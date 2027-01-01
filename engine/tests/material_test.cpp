@@ -1,4 +1,4 @@
-#include "../client/material.hpp"
+#include "../client/armor_palette.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -7,6 +7,32 @@
 
 using namespace aincrad_render;
 int main(){
+    {
+        const flora::Rgb metal{132,143,146},hide{88,56,36};
+        unsigned checks=0;int maxDelta=0;
+        const auto check=[&](auto original,auto result){
+            for(unsigned k=0;k<3;++k){const auto delta=std::abs(int(original[k])-result[k]);maxDelta=std::max(maxDelta,delta);assert(delta<=48);}
+            ++checks;
+        };
+        for(unsigned row=0;row<10;++row)for(unsigned j=0;j<=16;++j){
+            const auto c=armor_palette::cuirass(metal,row,j);check(metal,c);
+            assert(c==armor_palette::cuirass(metal,row,j+16));
+            if(j<=8)assert(c==armor_palette::cuirass(metal,row,8-j));
+        }
+        assert(armor_palette::cuirass(metal,8,4)[0]>armor_palette::cuirass(metal,8,0)[0]+15);
+        assert(armor_palette::cuirass(metal,1,4)[0]>armor_palette::cuirass(metal,0,4)[0]+15);
+        for(unsigned row=0;row<4;++row)for(float x:{-.084f,-.04f,0.f,.04f,.084f})for(float z:{-.088f,0.f,.10f,.202f}){
+            const auto c=armor_palette::boot(hide,row,x,z);check(hide,c);
+            assert(c==armor_palette::boot(hide,row,-x,z));
+            if(row<2)assert(c==hide);
+        }
+        for(unsigned row=0;row<4;++row)for(unsigned j=0;j<=12;++j){
+            const auto c=armor_palette::greave(hide,row,j,false);check(hide,c);
+            assert(c==armor_palette::greave(hide,row,j+12,false));
+            const auto plate=armor_palette::greave(metal,row,j,true);check(metal,plate);
+        }
+        std::cout<<"Authored armor colors: "<<checks<<" bounded, deterministic sample comparisons, maximum delta "<<maxDelta<<" PASS\n";
+    }
     const auto texture=makeMaterialTexture(),copy=makeMaterialTexture();
     assert(texture==copy);
     assert(texture.size()==std::size_t(materialTextureSize)*materialTextureSize*4);
