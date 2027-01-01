@@ -671,6 +671,89 @@ public:
         if(std::isfinite(longitudinal)&&longitudinal>.001f)
             sculptImpl<true>(shape,anchor,material,axes,longitudinal);
     }
+    // Keep one source of the exact head profile used by both the actor
+    // and the once-generated conforming eye patches.
+    void boarHead(float bob,Color fur,Surface coat,bool natural){
+        const Basis forward{{1,0,0},{0,0,1},{0,-1,0}};
+        profile({0,.62f+bob,0},forward,shade(fur,.91f),coat,{{.33f,0,0,-.09f},{.48f,.27f,.30f,-.02f},
+            {.65f,.265f,.282f,.01f},{.82f,.185f,.212f,.08f},{1.02f,.128f,.133f,.14f},
+            {1.15f,.134f,.107f,.16f},{1.18f,0,0,.16f}},natural);
+    }
+    static aincrad_render::IndexedMesh boarHeadMesh(bool full){
+        aincrad_render::IndexedMesh head;
+        ModelBuilder builder(head,{0,0},0.f,1.f,full);
+        builder.boarHead(0.f,{85,72,57,255},Surface::Fur,true);
+        return head;
+    }
+    // Outer intersection of a side-facing ray with the actual head
+    // triangles, not the continuous ellipse approximated by that mesh.
+    static std::optional<float> boarSideX(const aincrad_render::IndexedMesh& head,float y,float z,float side){
+        float outer=-std::numeric_limits<float>::infinity();
+        for(std::size_t i=0;i<head.indices.size();i+=3){
+            const auto& a=head.vertices[head.indices[i]];
+            const auto& b=head.vertices[head.indices[i+1]];
+            const auto& c=head.vertices[head.indices[i+2]];
+            const float by=b.y-a.y,bz=b.z-a.z,cy=c.y-a.y,cz=c.z-a.z;
+            const float det=by*cz-bz*cy;
+            if(std::abs(det)<1e-9f)continue;
+            const float u=((y-a.y)*cz-(z-a.z)*cy)/det;
+            const float v=(by*(z-a.z)-bz*(y-a.y))/det;
+            if(u<-.00001f||v<-.00001f||u+v>1.00001f)continue;
+            outer=std::max(outer,side*(a.x+(b.x-a.x)*u+(c.x-a.x)*v));
+        }
+        if(!std::isfinite(outer)||outer<=0.f)return std::nullopt;
+        return outer;
+    }
+    // Almond-shaped lids, dark rim, warm iris and small pupil form a
+    // single patch. Its outer edge is embedded in the actual cheek;
+    // the pupil is only slightly convex. No detached eyeball or brow.
+    static Sculpt makeBoarEye(bool full,bool right){
+        const auto head=boarHeadMesh(full);
+        const float side=right?1.f:-1.f;
+        const unsigned sectors=full?8u:6u;
+        constexpr float cy=.730f,cz=.725f;
+        struct EyeRing{float y,z,offset;Color color;};
+        constexpr std::array<EyeRing,4> rings{{
+            {.028f,.042f,-.003f,{72,53,40,255}},
+            {.017f,.030f,.007f,{50,34,25,255}},
+            {.011f,.017f,.012f,{126,83,36,255}},
+            {.006f,.008f,.014f,{25,17,12,255}}
+        }};
+        Sculpt out;
+        const auto add=[&](float y,float z,float offset,Color color){
+            const auto hit=boarSideX(head,y,z,side);
+            if(!hit)return false;
+            const auto uv=std::array<float,2>{std::clamp(.5f+(z-cz)/.084f,0.f,1.f),
+                std::clamp(.5f+(y-cy)/.056f,0.f,1.f)};
+            out.v.push_back({{side*(*hit+offset),y,z},{0,0,0},color,uv});
+            return true;
+        };
+        for(const auto& ring:rings)for(unsigned j=0;j<sectors;++j){
+            const float t=aincrad_render::poseTau*float(j)/float(sectors);
+            const float co=std::cos(t),si=std::sin(t);
+            const float z=cz+ring.z*co,y=cy+ring.y*si-.10f*(z-cz);
+            if(!add(y,z,ring.offset,ring.color))return {};
+        }
+        if(!add(cy,cz,.015f,{19,13,9,255}))return {};
+        const auto face=[&](unsigned a,unsigned b,unsigned c){
+            if(!right)std::swap(b,c);
+            out.f.push_back({a,b,c});
+            const auto n=cross(out.v[c].p-out.v[a].p,out.v[b].p-out.v[a].p);
+            for(unsigned i:{a,b,c})out.v[i].n=out.v[i].n+n;
+        };
+        for(unsigned row=0;row+1<rings.size();++row)for(unsigned j=0;j<sectors;++j){
+            const unsigned a=row*sectors+j,b=row*sectors+(j+1)%sectors;
+            face(a,b,a+sectors);face(b,b+sectors,a+sectors);
+        }
+        for(unsigned j=0;j<sectors;++j)face(3*sectors+j,3*sectors+(j+1)%sectors,4*sectors);
+        for(auto& v:out.v)v.n=norm(v.n);
+        return out;
+    }
+    void boarEye(float bob,bool right){
+        static const std::array<Sculpt,4> eyes{{makeBoarEye(false,false),makeBoarEye(false,true),
+            makeBoarEye(true,false),makeBoarEye(true,true)}};
+        sculpt(eyes[(detailed?2u:0u)+(right?1u:0u)],{0,bob,0},Surface::Leather);
+    }
     // Closed, cupped wild-boar pinna. An irregular pointed perimeter,
     // recessed inner bowl and convex rear replace the tapered capsule
     // and disconnected triangle. The front is pigmented at the recess,
@@ -1806,7 +1889,7 @@ void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool de
     }
 }
 template<class Mesh>
-void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true,bool cache=true,bool fullGeometry=true,bool cuppedEars=true,bool recessedSnout=true){
+void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true,bool cache=true,bool fullGeometry=true,bool cuppedEars=true,bool recessedSnout=true,bool attachedEyes=true){
     const auto& pose=enemy.pose;
     const float scale=enemy.maxHp>40?1.32f:1.f;
     const Color fur=enemy.maxHp>40?Color{111,72,59,255}:Color{85,72,57,255};
@@ -1820,9 +1903,7 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,b
     m.profile({0,.60f+bob,0},forward,fur,coat,{{-.83f,0,0,.05f},{-.74f,.24f,.26f,.04f},
         {-.49f,.33f,.34f,.02f},{-.10f,.36f,.36f,-.01f},{.29f,.39f,.43f,-.065f},
         {.52f,.32f,.39f,-.025f},{.64f,.24f,.28f,.055f},{.75f,0,0,.09f}},natural);
-    m.profile({0,.62f+bob,0},forward,shade(fur,.91f),coat,{{.33f,0,0,-.09f},{.48f,.27f,.30f,-.02f},
-        {.65f,.265f,.282f,.01f},{.82f,.185f,.212f,.08f},{1.02f,.128f,.133f,.14f},
-        {1.15f,.134f,.107f,.16f},{1.18f,0,0,.16f}},natural);
+    m.boarHead(bob,fur,coat,natural);
     const bool sculptSnout=detailed&&natural&&recessedSnout;
     if(sculptSnout)m.boarSnout(bob);
     else m.oval({0,.46f+bob,1.15f},{.145f,.103f,.045f},snout,Surface::Leather);
@@ -1832,8 +1913,11 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,b
                 // Smaller eyes with a surrounding pigmented brow and
                 // cupped ears. Only the prior snout uses separate nostrils.
                 if(!sculptSnout)m.oval({side*.063f,.485f+bob,1.188f},{.022f,.014f,.007f},dark,Surface::Flat);
-                m.oval({side*.234f,.758f+bob,.715f},{.035f,.028f,.032f},dark,coat);
-                m.oval({side*.260f,.759f+bob,.722f},{.013f,.014f,.017f},{22,17,12,255},Surface::Flat);
+                if(attachedEyes)m.boarEye(bob,side>0);
+                else {
+                    m.oval({side*.234f,.758f+bob,.715f},{.035f,.028f,.032f},dark,coat);
+                    m.oval({side*.260f,.759f+bob,.722f},{.013f,.014f,.017f},{22,17,12,255},Surface::Flat);
+                }
                 if(cuppedEars)m.boarEar(bob,side>0,coat);
                 else {
                     const Vec3 earRoot{side*.205f,.84f+bob,.50f},earTip{side*.34f,1.09f+bob,.37f};
@@ -3580,6 +3664,102 @@ bool recessedBoarSnoutSmoke(){
     std::cout<<"Recessed boar snout: "<<poses<<" camera/caster poses, two geometric nostril bowls, manifold seam, CPU/index geometry; full -84 triangles/-103 vertices per boar PASS\n";
     return poses==16;
 }
+bool attachedBoarEyeSmoke(){
+    using namespace aincrad_render;
+    const auto eq=[](Vec3 a,Vec3 b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+    unsigned samples=0;
+    for(bool full:{false,true}){
+        const auto head=ModelBuilder::boarHeadMesh(full);
+        const unsigned sectors=full?8u:6u;
+        if(!head.valid())return false;
+        for(bool right:{false,true}){
+            const auto eye=ModelBuilder::makeBoarEye(full,right);
+            const float side=right?1.f:-1.f;
+            if(eye.v.size()!=4*sectors+1||eye.f.size()!=7*sectors)return false;
+            const auto clearance=[&](Vec3 p){
+                const auto hit=ModelBuilder::boarSideX(head,p.y,p.z,side);
+                return hit?side*p.x-*hit:std::numeric_limits<float>::infinity();
+            };
+            for(unsigned j=0;j<eye.v.size();++j){
+                const auto& v=eye.v[j];
+                if(!std::isfinite(dot(v.p,v.p))||std::abs(dot(v.n,v.n)-1.f)>.002f||
+                    side*v.n.x<=0.f||v.uv[0]<0.f||v.uv[0]>1.f||v.uv[1]<0.f||v.uv[1]>1.f)return false;
+                const float dx=clearance(v.p);
+                if(j<sectors?!(dx<-.002f&&dx>-.004f):!(dx>.006f&&dx<.016f))return false;
+            }
+            // Test the complete outer polygon, not only its vertices:
+            // it must remain beneath the original cheek across facets.
+            for(unsigned j=0;j<sectors;++j)for(unsigned k=0;k<=16;++k){
+                const float t=float(k)/16.f;
+                const Vec3 p=eye.v[j].p*(1.f-t)+eye.v[(j+1)%sectors].p*t;
+                const float dx=clearance(p);if(!(dx<-.001f&&dx>-.012f))return false;
+                ++samples;
+            }
+            for(const auto& f:eye.f){
+                for(unsigned j:f)if(j>=eye.v.size())return false;
+                const auto& a=eye.v[f[0]];const auto& b=eye.v[f[1]];const auto& c=eye.v[f[2]];
+                const auto n=cross(c.p-a.p,b.p-a.p);
+                if(dot(n,a.n)<=0||dot(n,b.n)<=0||dot(n,c.n)<=0)return false;
+                // The entire visible aperture stays outside the head;
+                // the enveloping lid strip crosses it to anchor the patch.
+                if(*std::min_element(f.begin(),f.end())<sectors)continue;
+                for(unsigned i=0;i<=8;++i)for(unsigned j=0;j<=8-i;++j){
+                    const Vec3 p=(a.p*float(i)+b.p*float(j)+c.p*float(8-i-j))*.125f;
+                    const float dx=clearance(p);if(!(dx>.003f&&dx<.017f))return false;
+                    ++samples;
+                }
+            }
+        }
+    }
+    unsigned poses=0;
+    IndexedMesh old,modern,cached;
+    std::vector<Triangle> cpu,prior;
+    for(bool detailed:{false,true})for(bool natural:{false,true})for(bool full:{false,true})
+        for(unsigned k=0;k<8;++k){
+            const DrawEnemy e{{-3.f,5.f},{k*poseTau/8.f,k*.4f,k%2?1.f:.4f,1.f},k%2?60u:40u,true};
+            old.clear();modern.clear();cached.clear();cpu.clear();prior.clear();
+            boarModel(old,e,detailed,natural,true,full,true,true,false);
+            boarModel(prior,e,detailed,natural,true,full,true,true,false);
+            boarModel(modern,e,detailed,natural,false,full,true,true,true);
+            boarModel(cached,e,detailed,natural,true,full,true,true,true);
+            boarModel(cpu,e,detailed,natural,true,full,true,true,true);
+            if(!validModelMesh(modern)||!validModelMesh(cpu)||!sameActorVertices(modern,cached)||
+                cpu.size()*3!=modern.indices.size()||prior.size()*3!=old.indices.size())return false;
+            if(!detailed||!natural){
+                if(!sameActorVertices(old,modern)||!sameActorTriangles(prior,cpu))return false;
+                continue;
+            }
+            if(cpu.size()+(full?80:12)!=prior.size()||
+                modern.vertices.size()+(full?114:62)!=old.vertices.size())return false;
+            std::size_t before=0,after=0;unsigned changed=0;
+            while(before<old.indices.size()&&after<modern.indices.size()){
+                bool equal=true;
+                for(unsigned j=0;j<3;++j){
+                    const auto& a=old.vertices[old.indices[before+j]];
+                    const auto& b=modern.vertices[modern.indices[after+j]];
+                    if(std::memcmp(&a,&b,sizeof(a))!=0)equal=false;
+                }
+                if(equal){before+=3;after+=3;}
+                else{
+                    before+=3*(full?96u:48u);after+=3*(full?56u:42u);
+                    if(++changed>2)return false;
+                }
+            }
+            if(changed!=2||before!=old.indices.size()||after!=modern.indices.size())return false;
+            for(std::size_t i=0;i<cpu.size();++i){
+                const auto& t=cpu[i];
+                const std::array<Vec3,3> ps{t.a,t.b,t.c};
+                for(unsigned j=0;j<3;++j){
+                    const auto& v=modern.vertices[modern.indices[3*i+j]];
+                    if(!eq(ps[j],{v.x,v.y,v.z}))return false;
+                }
+            }
+            ++poses;
+        }
+    std::cout<<"Attached boar eyes: "<<samples<<" sampled cheek/rim/aperture points, "<<poses
+        <<" camera/caster poses, exact other expanded attrs; full -80 triangles/-114 vertices per boar PASS\n";
+    return poses==16;
+}
 bool adaptiveActorSmoke(){
     using namespace aincrad_render;
     IndexedMesh scene,light,reference,compact;
@@ -4982,7 +5162,7 @@ int main(int argc,char** argv){
     };
     if(bench.frames){const int result=runBenchmark(app,w,r,gpu.get(),bench,swapSetResult);cleanup();return result;}
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
-    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(staticRangeSmoke(app.renderScratch.highTerrain)&&curbMeshSmoke()&&wornRoadMeshSmoke()&&woodlandContactMeshSmoke()&&fittedVambracePoseSmoke()&&fittedPauldronPoseSmoke()&&fittedTassetPoseSmoke()&&fittedGlovePoseSmoke()&&fittedBootPoseSmoke()&&torsoRigPoseSmoke()&&articulatedArmPoseSmoke()&&contactGaitPoseSmoke()&&cuirassPoseSmoke()&&paddedJacketSmoke()&&craftedPoseSmoke()&&cuppedBoarEarSmoke()&&recessedBoarSnoutSmoke()&&adaptiveActorSmoke()&&actorWorldCacheSmoke(app.renderScratch,app.importedHead?&*app.importedHead:nullptr,app.compactHead?&*app.compactHead:nullptr)&&(!app.importedHead||(humanEyeTagSmoke(*app.importedHead)&&importedHeadPoseSmoke(*app.importedHead)&&riggedHeadEnvelopeSmoke(*app.importedHead)))&&(!app.compactHead||(humanEyeTagSmoke(*app.compactHead)&&importedHeadPoseSmoke(*app.compactHead)&&riggedHeadEnvelopeSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(staticRangeSmoke(app.renderScratch.highTerrain)&&curbMeshSmoke()&&wornRoadMeshSmoke()&&woodlandContactMeshSmoke()&&fittedVambracePoseSmoke()&&fittedPauldronPoseSmoke()&&fittedTassetPoseSmoke()&&fittedGlovePoseSmoke()&&fittedBootPoseSmoke()&&torsoRigPoseSmoke()&&articulatedArmPoseSmoke()&&contactGaitPoseSmoke()&&cuirassPoseSmoke()&&paddedJacketSmoke()&&craftedPoseSmoke()&&cuppedBoarEarSmoke()&&recessedBoarSnoutSmoke()&&attachedBoarEyeSmoke()&&adaptiveActorSmoke()&&actorWorldCacheSmoke(app.renderScratch,app.importedHead?&*app.importedHead:nullptr,app.compactHead?&*app.compactHead:nullptr)&&(!app.importedHead||(humanEyeTagSmoke(*app.importedHead)&&importedHeadPoseSmoke(*app.importedHead)&&riggedHeadEnvelopeSmoke(*app.importedHead)))&&(!app.compactHead||(humanEyeTagSmoke(*app.compactHead)&&importedHeadPoseSmoke(*app.compactHead)&&riggedHeadEnvelopeSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
     bool motionTrace=true;unsigned smoothSamples=0,turnSamples=0;float previousPresentedZ=0,previousPresentedYaw=0;
     while(app.running){
         const int scripted=motionSmoke?frame/2:frame;

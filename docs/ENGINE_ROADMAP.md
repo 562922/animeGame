@@ -6755,3 +6755,86 @@ does not establish physical-hardware speedup or regression;
 all complete frames remain beyond the 8.33 ms target.
 Retain the smaller authored mesh for its geometric improvement
 and reduced submission, not an FPS claim.
+
+### Surface-attached boar eyes and eyelids
+
+The earlier natural-boar eyes and brow were separate ellipsoids
+at constant lateral offsets. A close render exposed a visible gap
+between one eye and the actual tapered cheek. They are replaced
+by one small conforming almond lid/iris/pupil patch per side.
+The patch is authored once per detailed tessellation and side,
+using the exact same head-profile generator as the actor.
+Side ray intersections are computed against its actual triangles,
+not a smooth analytical approximation. The outer rim is embedded
+under the cheek; the lid rises continuously to the aperture,
+warm iris and dark pupil. Both full and compact detailed paths
+therefore remain attached even when the underlying cheek
+tessellation differs. Existing bob, scale, heading, head profile,
+surfaces elsewhere, gameplay and saves are unchanged.
+
+Full detail uses 33 vertices and 56 triangles per eye instead
+of the two spheres' 90 vertices and 96 triangles; compact detail
+uses 25 and 42 instead of 56 and 48. Each full boar saves
+114 vertices and 80 triangles; compact saves 62 and 12.
+Three-boar full/compact totals fall 8,049 -> 7,809 and
+5,982 -> 5,946. The actual compact human-head High actor
+sample falls 8,253 -> 8,013 triangles.
+
+The regression checks 6,776 interpolated edge and aperture
+samples against the real head triangles on both sides and
+both tessellations. The entire tested outer polygon is under
+the cheek and the sampled aperture above it, winding and
+unit normals remain valid, and both sizes across eight poses
+and two tiers have exact CPU/indexed positions and bit-exact
+expanded attributes outside the two replaced eye spans.
+Existing ear/snout, actor LOD, conservative caster/actor bounds,
+and cache tests also pass. The 36 unchanged native UBSan
+unit/asset checks, two copied-head checks, eight JS regression
+tests and JS smoke passed. Strict C++17 build and actual High
+SDL GLES3 smoke passed with image SHA
+`77c9d52d5508556d35858cbfa7a6bfd32669b8e1232f579ad2ab73634ac73006`.
+The High route screenshot differs from the previous commit in
+91 pixels. In the same temporary fixed-camera close QA as
+the snout (not shipped, camera-dependent smoke criteria not
+qualified by the probe), 1,235 pixels change in the face/
+shadow region. Side-by-side visual inspection confirms both
+eyes now meet the cheek and have an iris rather than detached
+dark blobs. This corrects an actual visible defect; it is
+still an early stylized model, not a finished realism claim.
+
+Forced GLES2 produced the same High image SHA. Orbit smoke
+passed with 30 changed pixels; Medium touch, legacy-boar High,
+and SDL software touch also passed and match their previous
+images exactly (`1388b28032e3559448c2fe9c637528e7eb690da4681a36d04e6f14f0e438f4f7`,
+`339da88399dfeb0bed3dfc7194c62d6b16e558d262edc3eace34be80ec525f4e`,
+and `b2843e516a2c5f374ec6bb91798029b1863c704e197b137e5bd0e92bad82d80a`).
+All three direct client regressions passed, including cached
+vs uncached mesh benchmark parity, which reports 6,640 vertices
+and 23,427 indices for the High test sample.
+
+Measured 960×600 uncapped offscreen llvmpipe route, A=previous
+eye spheres and B=attached eyes, 30 warm-up and 120 measured
+frames, ABBA and reverse:
+
+| Run | Loop mean / p50 / p95 ms | Render query mean ms |
+|---|---:|---:|
+| A | 49.966 / 44.978 / 81.505 | 49.421 |
+| B | 37.848 / 34.361 / 56.020 | 37.149 |
+| B | 42.288 / 38.689 / 68.454 | 41.670 |
+| A | 70.820 / 60.866 / 128.941 | 69.533 |
+| B | 39.563 / 37.861 / 56.676 | 39.033 |
+| A | 52.571 / 49.444 / 76.402 | 51.810 |
+| A | 43.932 / 43.766 / 58.658 | 43.207 |
+| B | 56.114 / 54.949 / 74.154 | 55.471 |
+
+Camera/light actor reference totals each fall 2,812,392 ->
+2,733,672 (-2.80%); other scene workloads and final state
+x=0 z=4.300 yaw=.733 defeated=1 are unchanged. A and B repeat
+their respective workload digests 6218258207979479523 and
+11062133910077073507 with 119/120 completed GPU queries for
+all eight runs. Whole-loop means average 54.322 vs
+43.953 ms, render queries 53.493 vs 43.331, and
+mesh CPU 2.885 vs 2.598 ms. Timing varies substantially
+with the host; the lower submission cost and visual correction
+are established, but not a hardware FPS increase. All 960
+measured frames remain above the 8.33 ms budget.
