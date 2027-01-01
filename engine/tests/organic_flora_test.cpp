@@ -1,4 +1,6 @@
 #include "../client/tree_variation.hpp"
+#include "../client/backdrop_woodland.hpp"
+#include "../client/scenery.hpp"
 #include <cassert>
 #include <iostream>
 #include <map>
@@ -191,7 +193,54 @@ void checkTreeForms(){
         <<faces<<" faces, "<<roots<<" exact root corners, "<<warped<<" shaped corners, "<<charts<<" bark charts; area ratio "
         <<minRatio<<".."<<maxRatio<<", "<<tangentChecks<<" tangent checks max error "<<maxError<<" PASS\n";
 }
+void checkWoodlandPlots(){
+    using namespace backdrop_woodland;
+    const auto rocks=scenery::placements();
+    float minPair=100.f,minClear=100.f,maxRootGap=0.f,maxSink=0.f,minSlope=1.f,minEdge=100.f,maxEdge=0.f;
+    unsigned contacts=0,plots=0;
+    for(unsigned i=0;i<count;++i){
+        const auto old=plot(i),p=plot(i,true);
+        const float a=float(i)*6.2831853f/18.f;
+        assert(old.x==36.f*std::cos(a)&&old.z==36.f*std::sin(a));
+        assert(old.seed==p.seed&&p.seed==600u+i*37u&&old.scale==p.scale);
+        assert(std::hypot(old.x-p.x,old.z-p.z)>.1f);
+        const float edge=std::max(std::abs(p.x),std::abs(p.z)),slope=landscape::normal(p.x,p.z).y;
+        minEdge=std::min(minEdge,edge);maxEdge=std::max(maxEdge,edge);minSlope=std::min(minSlope,slope);
+        assert(edge>=28.5f&&edge<=41.f&&slope>=.93f);
+        for(unsigned j=0;j<i;++j){
+            const auto q=plot(j,true);const float d=std::hypot(p.x-q.x,p.z-q.z);
+            minPair=std::min(minPair,d);assert(d>=6.f);
+        }
+        for(const auto& r:rocks)if(r.kind==scenery::Kind::Boulder){
+            const float gap=std::hypot(p.x-r.x,p.z-r.z)-r.scale*1.6f-p.scale*1.5f;
+            minClear=std::min(minClear,gap);assert(gap>=.8f);
+        }
+        const float center=landscape::ground(p.x,p.z),y=foundation(p);
+        assert(std::isfinite(y)&&y<=center&&y>=center-.32f);
+        assert(y==foundation(p));
+        maxSink=std::max(maxSink,center-y);
+        for(const auto tier:{Detail::Low,Detail::Distant}){
+            const auto mesh=organicBroadleaf(p.seed,tier);
+            bool contact=false;
+            for(const auto& f:mesh)if(f.surface==Surface::Bark)for(const auto& v:f.points)
+                if(v.y<=.03f&&std::hypot(v.x,v.z)<.8f){
+                    const float x=p.x+v.x*p.scale,z=p.z+v.z*p.scale;
+                    const float gap=y+v.y*p.scale-landscape::ground(x,z);
+                    maxRootGap=std::max(maxRootGap,std::abs(gap));contact|=gap>=-.15f;
+                    assert(gap<=-.011f&&std::max(std::abs(x),std::abs(z))>24.f);
+                    ++contacts;
+                }
+            assert(contact);
+        }
+        ++plots;
+    }
+    assert(plots==18&&contacts>100&&maxRootGap<.57f);
+    std::cout<<"Woodland plots: "<<plots<<" anchors, edge range "<<minEdge<<"/"<<maxEdge
+        <<"; slope "<<minSlope<<"; minimum separation "<<minPair<<"; conservative boulder gap "<<minClear
+        <<"; "<<contacts<<" basal samples no hovering; maximum center sink "<<maxSink<<" m, maximum ground offset "<<maxRootGap<<" m PASS\n";
+}
 int main(){
+    checkWoodlandPlots();
     checkTreeForms();
     for(unsigned i=0;i<128;i++){checkRoot(hash(i*19731u));checkBranches(hash(i*19731u));}
     for(unsigned seed:{0u,7u,100u,638u,9999u,0xffffffffu}){
