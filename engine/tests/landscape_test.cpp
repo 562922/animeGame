@@ -1,5 +1,6 @@
 #include "../client/landscape.hpp"
 #include "../client/scenery.hpp"
+#include "../client/woodland_floor.hpp"
 #include <cassert>
 #include <chrono>
 #include <cstring>
@@ -207,6 +208,38 @@ int main(int argc,char** argv){
     std::cout<<"Baked sky visibility "<<skyChanged<<"/"<<paletteSamples.size()<<" changed, range "<<minSky
         <<"/255, mean "<<skyTotal/paletteSamples.size()<<"; flat/tilted/ridge/bowl obstruction "<<flat<<"/"
         <<tilted<<"/"<<open<<"/"<<closed<<"; exact geometry, alpha seam and cache PASS\n";
+    // The grove floor uses only existing stitched vertices. It cannot
+    // alter the playfield, distant mineral palette, or the direct light.
+    unsigned groveChanged=0,groveSky=0,groveExact=0,groveShared=0;int maxTint=0,maxLoss=0;
+    std::map<std::pair<int,int>,Sample> groveSamples;
+    for(const auto& t:mesh)for(const auto g:t){
+        const auto prior=sample(g,true,true);
+        const auto q=woodland_floor::pigment(prior,true,true);
+        const auto noSky=woodland_floor::pigment(prior,true,false);
+        const auto again=woodland_floor::pigment(prior,true,true);
+        const auto f=woodland_floor::influence(prior.p.x,prior.p.z,true);
+        assert(q.rgb==again.rgb&&q.sky==again.sky&&q.rgb==noSky.rgb&&noSky.sky==prior.sky);
+        assert(q.p.x==prior.p.x&&q.p.y==prior.p.y&&q.p.z==prior.p.z&&q.n.x==prior.n.x&&q.n.y==prior.n.y&&q.n.z==prior.n.z);
+        assert(f.litter>=0.f&&f.litter<=1.f&&f.understory>=0.f&&f.understory<=1.f&&f.skyLoss>=0.f&&f.skyLoss<=.46f);
+        assert(q.sky<=prior.sky&&q.sky>=std::lround(float(prior.sky)*.54f));
+        const int edge=std::max(std::abs(g.x),std::abs(g.z));
+        if(edge<=24||edge>=52)assert(q.rgb==prior.rgb&&q.sky==prior.sky);
+        const auto cell=groveSamples.emplace(std::make_pair(g.x,g.z),q);
+        if(!cell.second){assert(cell.first->second.rgb==q.rgb&&cell.first->second.sky==q.sky);++groveShared;continue;}
+        groveChanged+=q.rgb!=prior.rgb;groveSky+=q.sky!=prior.sky;groveExact+=q.rgb==prior.rgb&&q.sky==prior.sky;
+        for(unsigned c=0;c<3;++c)maxTint=std::max(maxTint,std::abs(int(q.rgb[c])-int(prior.rgb[c])));
+        maxLoss=std::max(maxLoss,int(prior.sky)-int(q.sky));
+    }
+    assert(groveSamples.size()==paletteSamples.size()&&groveChanged>80&&groveSky>60&&groveExact>750&&maxTint<=70&&maxLoss<=118);
+    for(unsigned i=0;i<backdrop_woodland::count;++i){
+        const auto p=backdrop_woodland::plot(i,true);
+        const auto at=woodland_floor::influence(p.x,p.z,true);
+        assert(at.litter>.55f&&at.skyLoss>.15f);
+        const auto uniform=woodland_floor::influence(p.x,p.z,false);
+        assert(uniform.litter==at.litter);
+    }
+    std::cout<<"Grove floor: "<<groveChanged<<" unique pigment and "<<groveSky<<" ambient changes, "<<groveExact<<" exact controls, "
+        <<groveShared<<" exact shared repeats; maximum RGB/sky delta "<<maxTint<<"/"<<maxLoss<<" PASS\n";
     // Optional static-generation timing; assertions and digests do not
     // depend on timing. Keep this outside the default CI runtime.
     if(argc==2){
