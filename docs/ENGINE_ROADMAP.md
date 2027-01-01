@@ -6262,3 +6262,92 @@ three of four neighboring comparisons are slower; keep the
 quality path opt-in pending further optimization and real-device
 validation. All frames exceed 8.33 ms; coverage 119/120 queries,
 no physical-device performance claim.
+
+### Continuous four-tap directional shadow filtering
+
+The previous High filter averaged four nearest-depth taps at fixed
+offsets. As a receiver moved across the map, visibility changed
+in discrete quarter steps, producing conspicuous rectangular shade
+bands in close woodland views. The weighted variant chooses the
+four surrounding **texel centers**, corrects the receiver depth at
+the actual sample offset, then bilinearly interpolates the four
+binary visibility comparisons. It does not interpolate encoded
+depth. The receiver-plane gradient is evaluated once at the first
+center and incremented for its neighbors. Opaque world/terrain,
+actor, stone and grass use the same helper; the existing rock
+comparison uses it with a zero gradient and its original bias.
+Alpha-tested leaf cards retain their prior single tap.
+All existing shadow map dimensions, caster geometry, static
+cache, partial restore, lighting bounds, texture formats and
+sampling count remain unchanged. High fragment precision is
+required for reliable texel addressing; devices without it keep
+the original filter, as do lower quality tiers. The new support
+fits inside the existing conservative terrain coverage bounds.
+`--legacy-shadow-filter` selects the original default, and
+`--bilinear-shadow` enables the optional weighted comparison.
+
+A dedicated actual GLES readback evaluates the shared helper
+against a CPU reference on 12,288 samples of known 8×8 packed
+depths, including two nonzero receiver gradients and edges with
+clamped sampling. Definite comparisons match exactly. In 96
+pixels a tap lay within 0.00025 depth units of its receiver;
+the existing sampler precision can move the quantized threshold
+within that interval (18 pixels initially differed from an
+unqualified high-precision reference). The GPU results were
+inside their independently computed weighted minimum/maximum
+interval in every case, with no invalid samples. 11,027 pixels
+had fractional visibility, 900 fully dark and 361 fully lit.
+An existing no-highp fallback is explicitly exercised by the
+test shader if that precision is unavailable; here both actual
+GLES3 and forced GLES2 exposed highp. Directional shadow,
+static/dynamic reuse and partial-restore readbacks passed;
+the optional conservative coverage path passes 64 exact
+static/dynamic comparisons and an exact gameplay image.
+
+Normal and orbit gameplay captures change 12,669/7,165 pixels
+(8,550/4,803 over three RGB levels), primarily around shade
+boundaries. A temporary fixed-camera root view changes 20,300
+pixels (15,880 over three levels); the previously rectangular
+ground-shadow highlight bands become continuous transitions,
+with no added depth-map resolution or extra samples. The
+temporary camera cannot satisfy gameplay-camera smoke and is
+not shipped. Actual moving-camera normal/orbit, legacy,
+forced GLES2, Medium touch and SDL software touch passed.
+The weighted GLES3/GLES2 normal output is byte-identical
+(`12a5cdb70e9c7f394a3e0d4bc0bed2e07f018988089a93b9a197471f752f1930`).
+The legacy normal image exactly matches parent main
+(`f1105fc3591036da0ac1349e72aac0271b8f82e81847c30762f100205fb8a525`);
+Medium touch is also exact
+(`1388b28032e3559448c2fe9c637528e7eb690da4681a36d04e6f14f0e438f4f7`).
+The strict C++17 client was rebuilt; 36 unchanged prior
+UBSan native unit/asset cases reran, two asset copies and
+three direct client regression cases passed. JavaScript
+eight unit tests and isolated smoke also passed.
+
+The actual uncapped 960×600 software GLES3 route (30 warm-up and
+120 measured frames per run, VSync off) compared both orders:
+
+| Filter | Loop mean ms | Loop p50 ms | Loop p95 ms | GPU mean ms |
+|---|---:|---:|---:|---:|
+| Original | 44.614 | 40.713 | 68.755 | 43.961 |
+| Weighted | 45.825 | 37.167 | 86.626 | 44.710 |
+| Weighted | 45.336 | 42.004 | 58.277 | 44.677 |
+| Original | 57.818 | 53.251 | 94.465 | 57.143 |
+| Weighted | 64.005 | 59.094 | 100.769 | 62.121 |
+| Original | 42.767 | 39.675 | 71.536 | 42.233 |
+| Original | 40.314 | 37.470 | 54.374 | 39.930 |
+| Weighted | 58.516 | 56.926 | 82.047 | 56.854 |
+
+All submitted workload digests remain 726002799754149487; static
+vertices 1,103,115, spans/API draws 6,031/480, actor camera/light
+indices 2,952,120/2,952,120, grass, forest, caster and route counts
+unchanged. Final route x=0.000 z=4.300 yaw=0.733 defeated=1 in every
+run; 119/120 GPU queries. Despite identical sample counts, whole
+software loop averages are 46.378 vs 53.421 ms (mixed first group,
+slower weighted in the reverse group). A separate ABBA selected
+static-opaque-plus-rocks query measures 40.209/46.629/39.121/37.458
+ms respectively; full loop means 44.506/53.379/43.799/41.710 ms.
+Given the measured cost and lack of actual hardware timing, the
+smoother filter stays opt-in rather than degrading the default.
+These intervals are non-additive driver timings, not physical
+display results. All samples exceed 8.33 ms.

@@ -197,7 +197,7 @@ class Gpu {
     std::vector<DrawSpan> terrainBase,terrainVisible;
     GLint terrainPhoto{},terrainMeadow{},terrainCoverageEnabled{-1},terrainDynamicCoverage{-1};
     std::array<GLuint,2> terrainCoverage{};
-    bool terrainRejectRequested{},fastMeadowFrameRequested{};
+    bool terrainRejectRequested{},fastMeadowFrameRequested{},bilinearShadowRequested{};
     std::size_t terrainVertices{},terrainDraws{};
     struct ActorUniforms{GLint eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphere;} actorU{},barkU{},terrainU{};
     ActorUniforms actorOrUnified()const{
@@ -250,7 +250,10 @@ class Gpu {
     }
     GLuint link(const std::string& vertex,const std::string& fragment){
         GLuint vs=shader(GL_VERTEX_SHADER,vertex.c_str()),fs{};
-        try{fs=shader(GL_FRAGMENT_SHADER,fragment.c_str());}catch(...){gl.DeleteShader(vs);throw;}
+        try{
+            const auto source=bilinearShadowRequested?"#define AINCRAD_BILINEAR_SHADOW 1\n"+fragment:fragment;
+            fs=shader(GL_FRAGMENT_SHADER,source.c_str());
+        }catch(...){gl.DeleteShader(vs);throw;}
         GLuint p=gl.CreateProgram();gl.AttachShader(p,vs);gl.AttachShader(p,fs);
         gl.BindAttribLocation(p,0,"aPosition");gl.BindAttribLocation(p,1,"aNormal");
         gl.BindAttribLocation(p,2,"aColor");gl.BindAttribLocation(p,3,"aMaterial");
@@ -1107,7 +1110,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1119,7 +1122,7 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;rootContact=rootContactRequested;fineGrass=fineGrassRequested&&curvedGrass;seamlessGrass=seamlessGrassRequested&&naturalMeadow;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;rootContact=rootContactRequested;fineGrass=fineGrassRequested&&curvedGrass;seamlessGrass=seamlessGrassRequested&&naturalMeadow;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;bilinearShadowRequested=bilinearShadow;
         if(splitMaterials){
             try{
                 actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
@@ -3559,6 +3562,83 @@ public:
         }
         gl.Uniform1i(detail,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         return valid&&check();
+    }
+    bool weightedShadowSmoke(){
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        // The same four-tap helper shipped in every receiving shader;
+        // known packed depths include both sub-texel transition and
+        // receiver-plane correction. No scene texture or saved image.
+        const std::string fragment=std::string(bilinearShadowRequested?"":"#define AINCRAD_BILINEAR_SHADOW 1\n")+
+            shaders::precision+"uniform sampler2D uShadowMap;uniform vec2 uShadowTexel,uGrad;\n"+
+            shaders::packedShadowTap+shaders::weightedShadow+
+            R"GLSL(void main(){
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+                float v=weightedShadow(gl_FragCoord.xy/64.0,.502,uGrad);
+                gl_FragColor=vec4(v,1.0,0.0,1.0);
+#else
+                gl_FragColor=vec4(0.0,0.0,0.0,1.0);
+#endif
+            })GLSL";
+        const GLuint test=link(shaders::fullscreenVertex,fragment);
+        GLuint tex{};gl.GenTextures(1,&tex);gl.ActiveTexture(GL_TEXTURE2);gl.BindTexture(GL_TEXTURE_2D,tex);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        std::array<unsigned char,8*8*4> data{};
+        for(unsigned y=0;y<8;y++)for(unsigned x=0;x<8;x++){
+            const auto i=(y*8+x)*4;
+            data[i]=static_cast<unsigned char>(105u+(x*19u+y*7u)%43u);
+            data[i+1]=static_cast<unsigned char>((x*53u+y*29u)%255u);
+            data[i+3]=255;
+        }
+        gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,8,8,0,GL_RGBA,GL_UNSIGNED_BYTE,data.data());
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);gl.Disable(GL_DEPTH_TEST);
+        gl.UseProgram(test);gl.Uniform1i(gl.GetUniformLocation(test,"uShadowMap"),2);
+        gl.Uniform2f(gl.GetUniformLocation(test,"uShadowTexel"),.125f,.125f);
+        const auto grad=gl.GetUniformLocation(test,"uGrad");
+        unsigned samples=0,maxError=0,partial=0,dark=0,lit=0,ambiguous=0,invalid=0;
+        bool supported=true;
+        for(const auto g:{std::array<float,2>{0.f,0.f},{.14f,-.08f},{-.18f,.11f}}){
+            gl.Uniform2f(grad,g[0],g[1]);fullscreen(test);
+            std::array<unsigned char,64*64*4> pixels{};
+            gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+            if(pixels[1]!=255){supported=false;break;}
+            for(int y=0;y<64;y++)for(int x=0;x<64;x++){
+                const float u=(float(x)+.5f)/64.f,v=(float(y)+.5f)/64.f;
+                const float qx=u*8.f-.5f,qy=v*8.f-.5f;
+                const int ix=int(std::floor(qx)),iy=int(std::floor(qy));
+                const float fx=qx-ix,fy=qy-iy;
+                float expected=0.f,minimum=0.f,maximum=0.f;
+                for(int dy=0;dy<2;dy++)for(int dx=0;dx<2;dx++){
+                    const auto ti=(std::clamp(iy+dy,0,7)*8+std::clamp(ix+dx,0,7))*4;
+                    const float depth=float(data[ti])/255.f+float(data[ti+1])/(255.f*255.f);
+                    const float receiver=.502f+g[0]*(float(dx)-fx)*.125f+g[1]*(float(dy)-fy)*.125f;
+                    const float weight=(dx?fx:1.f-fx)*(dy?fy:1.f-fy);
+                    if(depth>=receiver)expected+=weight;
+                    // The production sampler retains its existing
+                    // default precision. A comparison within half a
+                    // binary16 ULP near .5 can legitimately flip on
+                    // implementations with 16-bit sampler results.
+                    constexpr float compareTolerance=.00025f;
+                    if(depth>receiver+compareTolerance)minimum+=weight;
+                    if(depth>=receiver-compareTolerance)maximum+=weight;
+                }
+                const auto actual=pixels[(y*64+x)*4];
+                const unsigned err=unsigned(std::abs(int(actual)-int(std::lround(expected*255.f))));
+                if(minimum==maximum)maxError=std::max(maxError,err);
+                else ++ambiguous;
+                if(int(actual)<std::lround(minimum*255.f)-2||int(actual)>std::lround(maximum*255.f)+2)++invalid;
+                ++samples;partial+=actual>0&&actual<255;dark+=actual==0;lit+=actual==255;
+            }
+        }
+        gl.UseProgram(program);gl.DeleteProgram(test);gl.DeleteTextures(1,&tex);
+        gl.ActiveTexture(GL_TEXTURE2);gl.BindTexture(GL_TEXTURE_2D,shadowTexture);gl.ActiveTexture(GL_TEXTURE0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
+        if(!supported){std::cout<<"Bilinear PCF: fragment highp unavailable, using legacy comparison\n";return check();}
+        std::cout<<"Bilinear PCF: "<<samples<<" packed-depth samples; partial/dark/lit="<<partial<<"/"<<dark<<"/"<<lit
+            <<"; definite max error="<<maxError<<"; ambiguous/invalid="<<ambiguous<<"/"<<invalid<<"\n";
+        return samples==3*4096&&maxError<=2&&ambiguous<200&&invalid==0&&partial>1000&&dark>100&&lit>100&&check();
     }
     bool shadowSmoke(){
         cacheValid=false;begin(64,64);

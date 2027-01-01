@@ -49,12 +49,31 @@ varying mediump vec4 vMaterial;
     vDepth=z;
 }
 )GLSL";}
-inline constexpr const char* shadowSampling=R"GLSL(float shadowTap(vec2 uv,float receiver){
+inline constexpr const char* packedShadowTap=R"GLSL(float shadowTap(vec2 uv,float receiver){
     vec2 encodedDepth=texture2D(uShadowMap,uv).rg;
     float depth=encodedDepth.r+encodedDepth.g/255.0;
     return step(receiver,depth);
 }
-float shadowVisibility(vec3 n,vec3 L,float slope){
+)GLSL";
+inline constexpr const char* weightedShadow=R"GLSL(
+#if defined(AINCRAD_BILINEAR_SHADOW) && defined(GL_FRAGMENT_PRECISION_HIGH)
+// Compare the four nearest texel centers, then interpolate visibility,
+// never encoded depth. Receiver-plane correction follows each actual
+// tap. The support is contained in the legacy conservative PCF region.
+float weightedShadow(vec2 uv,float receiver,vec2 grad){
+    vec2 f=fract(uv/uShadowTexel-.5);
+    vec2 a=-f*uShadowTexel;
+    vec2 dx=vec2(uShadowTexel.x,0.0),dy=vec2(0.0,uShadowTexel.y);
+    float r=receiver+dot(grad,a);
+    vec2 dz=grad*uShadowTexel;
+    vec2 p=uv+a;
+    float low=mix(shadowTap(p,r),shadowTap(p+dx,r+dz.x),f.x);
+    float high=mix(shadowTap(p+dy,r+dz.y),shadowTap(p+dx+dy,r+dz.x+dz.y),f.x);
+    return mix(low,high,f.y);
+}
+#endif
+)GLSL";
+inline constexpr const char* shadowSampling=R"GLSL(float shadowVisibility(vec3 n,vec3 L,float slope){
     if(uShadowQuality==0||slope<.045)return 1.0;
     if(vShadow.z<=0.0||vShadow.z>=1.0||vShadow.x<=0.0||vShadow.x>=1.0||vShadow.y<=0.0||vShadow.y>=1.0)return 1.0;
 #if defined(AINCRAD_TERRAIN_REJECT) && defined(GL_FRAGMENT_PRECISION_HIGH)
@@ -77,11 +96,15 @@ float shadowVisibility(vec3 n,vec3 L,float slope){
     vec2 o=uShadowTexel*.75;
     float visibility;
     if(uShadowQuality==2){
+#if defined(AINCRAD_BILINEAR_SHADOW) && defined(GL_FRAGMENT_PRECISION_HIGH)
+        visibility=weightedShadow(vShadow.xy,receiver,grad);
+#else
         vec2 a=vec2(-o.x,-o.y),b=vec2(o.x,-o.y),c=vec2(-o.x,o.y),d=o;
         visibility=.25*(shadowTap(vShadow.xy+a,receiver+dot(grad,a))
                        +shadowTap(vShadow.xy+b,receiver+dot(grad,b))
                        +shadowTap(vShadow.xy+c,receiver+dot(grad,c))
                        +shadowTap(vShadow.xy+d,receiver+dot(grad,d)));
+#endif
     }else visibility=shadowTap(vShadow.xy,receiver);
     float edge=max(abs(vShadow.x-.5),abs(vShadow.y-.5));
     return mix(visibility,1.0,smoothstep(.45,.50,edge));
@@ -209,7 +232,7 @@ varying highp vec3 vShadow;
 #else
 varying mediump vec3 vShadow;
 #endif
-)GLSL"+shadowSampling+R"GLSL(#ifndef AINCRAD_ACTORS_ONLY
+)GLSL"+packedShadowTap+weightedShadow+shadowSampling+R"GLSL(#ifndef AINCRAD_ACTORS_ONLY
 // World-planar UVs are authored from the dominant geometric normal axis.
 // Project the sampled height gradient onto the actual surface plane.
 // No derivative extension, extra vertex attributes or tangent seams required.
@@ -760,7 +783,7 @@ uniform mediump vec3 uEye;
 varying mediump vec4 vColor;
 varying mediump vec3 vNormal,vPosition;
 varying mediump float vDepth;
-)GLSL"+lightVarying+shadowSampling+aerialPerspective+(weather?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+R"GLSL(void main(){
+)GLSL"+lightVarying+packedShadowTap+weightedShadow+shadowSampling+aerialPerspective+(weather?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-.42,.82,-.27));
     float sun=max(dot(n,L),0.0),visibility=shadowVisibility(n,L,sun);
     float direct=sun*visibility,roughness=.82,occlusion=1.0;
@@ -873,7 +896,7 @@ varying mediump float vDepth;
 #ifdef AINCRAD_BLADE_LIGHT
 varying mediump vec3 vBladeSun;
 #endif
-)GLSL"+lightVarying+R"GLSL(float tap(vec2 p,float receiver){
+)GLSL"+lightVarying+packedShadowTap+weightedShadow+R"GLSL(float tap(vec2 p,float receiver){
     vec2 d=texture2D(uShadowMap,p).rg;
     return step(receiver,d.r+d.g/255.0);
 }
@@ -885,9 +908,13 @@ float visibility(vec3 L){
     vec2 o=uShadowTexel*.75;
     float v;
     if(uShadowQuality==2){
+#if defined(AINCRAD_BILINEAR_SHADOW) && defined(GL_FRAGMENT_PRECISION_HIGH)
+        v=weightedShadow(vShadow.xy,receiver,grad);
+#else
         vec2 a=vec2(-o.x,-o.y),b=vec2(o.x,-o.y),c=vec2(-o.x,o.y),d=o;
         v=.25*(tap(vShadow.xy+a,receiver+dot(grad,a))+tap(vShadow.xy+b,receiver+dot(grad,b))+
             tap(vShadow.xy+c,receiver+dot(grad,c))+tap(vShadow.xy+d,receiver+dot(grad,d)));
+#endif
     }else v=tap(vShadow.xy,receiver);
     return mix(v,1.0,smoothstep(.45,.50,max(abs(vShadow.x-.5),abs(vShadow.y-.5))));
 }
@@ -1087,7 +1114,7 @@ uniform mediump vec2 uShadowTexel;
 varying mediump vec3 vNormal,vTangent,vPoint;
 varying mediump vec2 vUv;
 varying mediump float vHand,vDepth;
-)GLSL"+lightVarying+R"GLSL(float tap(vec2 uv,float receiver){
+)GLSL"+lightVarying+packedShadowTap+weightedShadow+R"GLSL(float tap(vec2 uv,float receiver){
     vec2 d=texture2D(uShadowMap,uv).rg;return step(receiver,d.r+d.g/255.0);
 }
 )GLSL"+aerialPerspective+R"GLSL(void main(){
@@ -1095,9 +1122,15 @@ varying mediump float vHand,vDepth;
     float slope=max(dot(N,L),0.0),visibility=1.0;
     if(uShadowQuality!=0&&slope>.045&&vShadow.z>0.0&&vShadow.z<1.0&&vShadow.x>0.0&&vShadow.x<1.0&&vShadow.y>0.0&&vShadow.y<1.0){
         float receiver=vShadow.z-(.0012+.0015*(1.0-slope));
-        vec2 o=uShadowTexel*.7;
-        visibility=.25*(tap(vShadow.xy+o,receiver)+tap(vShadow.xy-o,receiver)+
-            tap(vShadow.xy+vec2(o.x,-o.y),receiver)+tap(vShadow.xy+vec2(-o.x,o.y),receiver));
+#if defined(AINCRAD_BILINEAR_SHADOW) && defined(GL_FRAGMENT_PRECISION_HIGH)
+        if(uShadowQuality==2)visibility=weightedShadow(vShadow.xy,receiver,vec2(0.0));
+        else
+#endif
+        {
+            vec2 o=uShadowTexel*.7;
+            visibility=.25*(tap(vShadow.xy+o,receiver)+tap(vShadow.xy-o,receiver)+
+                tap(vShadow.xy+vec2(o.x,-o.y),receiver)+tap(vShadow.xy+vec2(-o.x,o.y),receiver));
+        }
         visibility=mix(visibility,1.0,smoothstep(.45,.50,max(abs(vShadow.x-.5),abs(vShadow.y-.5))));
     }
     vec4 base=texture2D(uRockColor,vUv);
