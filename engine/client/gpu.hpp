@@ -165,10 +165,10 @@ class Gpu {
     GLuint grassProgram{},grassTufts[2]{},grassStream[2]{};
     std::array<GLsizei,2> grassVertices{};
     std::array<std::uint64_t,2> uploadedGrassRevision{UINT64_MAX,UINT64_MAX};
-    struct GrassUniforms{GLint eye,right,up,forward,projection,wind,shadowQuality,shadowTexel,atmosphere,meadow;} grassU{};
+    struct GrassUniforms{GLint eye,right,up,forward,projection,wind,shadowQuality,shadowTexel,atmosphere,meadow,sky;} grassU{};
     dense_grass::Field grassField;
     dense_grass::Selection grassSelection;
-    bool grassReady{},activeDense{},grassLighting{},curvedGrass{true};
+    bool grassReady{},activeDense{},grassLighting{},curvedGrass{true},woodlandSky{};
     std::size_t grassDraws{},grassInstances{},grassTriangles{},grassBytes{},grassUploads{},grassReuses{};
     GLuint stoneProgram{},stoneTextures[2]{};
     struct StoneUniforms{GLint eye,right,up,forward,projection,tier,shadow,shadowTexel,atmosphere;} stoneU{};
@@ -784,21 +784,34 @@ class Gpu {
     void initDense(){
         if(!gl.DrawInstanced||!gl.Divisor)return;
         try{
-            grassField=dense_grass::makeField(naturalMeadow);
+            grassField=dense_grass::makeField(naturalMeadow,woodlandSky);
             if(!dense_grass::validField(grassField))throw std::runtime_error("Invalid dense grass field");
             grassSelection.initialize(grassField.instances.size());
-            try{
-                grassProgram=link(shaders::grassVertex(grassLighting),shaders::grassFragment(grassLighting));
-            }catch(const std::exception& e){
-                if(!grassLighting)throw;
-                std::cerr<<"Optional blade light fallback: "<<e.what()<<"\n";grassLighting=false;
+            const auto buildGrass=[&]{
+                try{
+                    grassProgram=link(shaders::grassVertex(grassLighting,woodlandSky),shaders::grassFragment(grassLighting,woodlandSky));
+                }catch(const std::exception& e){
+                    if(!grassLighting)throw;
+                    std::cerr<<"Optional blade light fallback: "<<e.what()<<"\n";grassLighting=false;
+                    for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+                    grassProgram=link(shaders::grassVertex(false,woodlandSky),shaders::grassFragment(false,woodlandSky));
+                }
+            };
+            const bool requestedLighting=grassLighting;
+            try{buildGrass();}
+            catch(const std::exception& e){
+                if(!woodlandSky)throw;
+                // Preserve dense geometry even if this optional shader
+                // is rejected. The original RGB-only path ignores alpha.
+                std::cerr<<"Optional woodland sky fallback: "<<e.what()<<"\n";
+                woodlandSky=false;grassLighting=requestedLighting;
                 for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
-                grassProgram=link(shaders::grassVertex(),shaders::grassFragment());
+                buildGrass();
             }
             gl.UseProgram(grassProgram);
             const auto location=[&](const char* name){return gl.GetUniformLocation(grassProgram,name);};
             grassU={location("uEye"),location("uRight"),location("uUp"),location("uForward"),location("uProjection"),
-                location("uWind"),location("uShadowQuality"),location("uShadowTexel"),location("uAtmosphere"),location("uPhotoMeadow")};
+                location("uWind"),location("uShadowQuality"),location("uShadowTexel"),location("uAtmosphere"),location("uPhotoMeadow"),location("uGrassSky")};
             gl.Uniform1i(location("uShadowMap"),2);
             gl.GenBuffers(2,grassTufts);gl.GenBuffers(2,grassStream);
             for(unsigned i=0;i<2;i++){
@@ -838,7 +851,7 @@ class Gpu {
         for(unsigned i=1;i<4;i++)gl.Divisor(i,0);
     }
     template<class Camera>
-    void drawDense(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,float wind,int atmosphere,bool cache){
+    void drawDense(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,float wind,int atmosphere,bool cache,bool sky){
         dense_grass::select(grassField,frustum,cullPoint(cam.eye),sceneHeight,culling,grassSelection);
         gl.UseProgram(grassProgram);
         gl.Uniform3f(grassU.eye,cam.eye.x,cam.eye.y,cam.eye.z);
@@ -849,7 +862,7 @@ class Gpu {
         gl.Uniform1f(grassU.wind,wind);
         gl.Uniform1i(grassU.shadowQuality,activeShadow);
         gl.Uniform2f(grassU.shadowTexel,1.f/std::max(1,shadowSize),1.f/std::max(1,shadowSize));
-        gl.Uniform1i(grassU.atmosphere,atmosphere);gl.Uniform1i(grassU.meadow,activeMeadow);
+        gl.Uniform1i(grassU.atmosphere,atmosphere);gl.Uniform1i(grassU.meadow,activeMeadow);gl.Uniform1i(grassU.sky,woodlandSky&&sky);
         for(unsigned i=0;i<2;i++){
             const auto& list=grassSelection.visible[i];
             if(list.empty())continue;
@@ -1034,7 +1047,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1046,7 +1059,7 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;
         if(splitMaterials){
             try{
                 actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
@@ -1570,7 +1583,7 @@ public:
         }else{drawDynamic(dynamic.size(),indices);submittedActors=indices.empty()?dynamic.size():indices.size();drawsActors=actorApiDraws=1;}
         if(actorProgram)gl.UseProgram(program);
         timer.stage(GpuPass::DenseGrass);
-        if(activeDense)drawDense(cam,frustum,sceneHeight,culling,windPhase,aerialMode,grassCache);
+        if(activeDense)drawDense(cam,frustum,sceneHeight,culling,windPhase,aerialMode,grassCache,relief);
         timer.stage(GpuPass::LeavesFerns);
         if(leafCards&&leafReady&&detailed)drawLeaves(cam,frustum,culling,multi,aerialMode);
         if(activeFern)drawFerns(cam,frustum,sceneHeight,culling,lod,aerialMode);
@@ -1747,19 +1760,19 @@ public:
     bool grassLightSmoke(){
         if(!grassReady||!grassLighting)return false;
         begin(96,96);if(!scaledTarget(96,96))return false;
-        const GLuint reference=link(shaders::grassVertex(),shaders::grassFragment());
+        const GLuint reference=link(shaders::grassVertex(false,woodlandSky),shaders::grassFragment(false,woodlandSky));
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
         using Image=std::array<unsigned char,96*96*4>;
-        const auto render=[&](GLuint p,bool lit,unsigned tier,float angle,float wind,int meadow){
+        const auto render=[&](GLuint p,bool lit,unsigned tier,float angle,float wind,int meadow,std::uint8_t sky=255,bool enabled=false){
             gl.UseProgram(p);const auto loc=[&](const char* n){return gl.GetUniformLocation(p,n);};
             gl.Uniform3f(loc("uEye"),0,.30f,0);gl.Uniform3f(loc("uRight"),1,0,0);
             gl.Uniform3f(loc("uUp"),0,1,0);gl.Uniform3f(loc("uForward"),0,0,1);gl.Uniform2f(loc("uProjection"),1.72f,1.72f);
             gl.Uniform1f(loc("uWind"),wind);gl.Uniform1i(loc("uShadowQuality"),0);
-            gl.Uniform1i(loc("uShadowMap"),2);gl.Uniform1i(loc("uAtmosphere"),0);gl.Uniform1i(loc("uPhotoMeadow"),meadow);
+            gl.Uniform1i(loc("uShadowMap"),2);gl.Uniform1i(loc("uAtmosphere"),0);gl.Uniform1i(loc("uPhotoMeadow"),meadow);gl.Uniform1i(loc("uGrassSky"),enabled);
             const std::vector<dense_grass::Instance> sample{
-                {-.48f,0,1.30f,std::cos(angle),std::sin(angle),.70f,.85f,106,145,62,255},
-                {.48f,0,1.60f,std::cos(angle+.72f),std::sin(angle+.72f),.66f,.92f,106,145,62,255}
+                {-.48f,0,1.30f,std::cos(angle),std::sin(angle),.70f,.85f,106,145,62,sky},
+                {.48f,0,1.60f,std::cos(angle+.72f),std::sin(angle+.72f),.66f,.92f,106,145,62,sky}
             };
             gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
             grassBatch(tier,sample,true,lit);
@@ -1775,12 +1788,29 @@ public:
                     std::abs(int(old[i])-int(lit[i]))>3);
             }
         }
+        unsigned skyChanged=0,skyInvalid=0,skyControls=0;
+        if(woodlandSky)for(bool lit:{false,true})for(unsigned tier:{0u,1u}){
+            const GLuint p=lit?grassProgram:reference;
+            const auto base=render(p,lit,tier,.73f,0.f,1,255,true);
+            const auto shade=render(p,lit,tier,.73f,0.f,1,118,true);
+            const auto disabled=render(p,lit,tier,.73f,0.f,1,118,false);
+            const auto normal=render(p,lit,tier,.73f,0.f,1,255,false);
+            skyControls+=(disabled==base&&normal==base);
+            for(unsigned k=0;k<base.size();k+=4){
+                const bool a=base[k]||base[k+1]||base[k+2],b=shade[k]||shade[k+1]||shade[k+2];
+                skyInvalid+=a!=b||base[k+3]!=shade[k+3];
+                unsigned delta=0;
+                for(unsigned c=0;c<3;c++){skyInvalid+=shade[k+c]>base[k+c];delta+=unsigned(std::max(0,int(base[k+c])-int(shade[k+c])));}
+                skyChanged+=a&&delta>3;
+            }
+        }
         gl.UseProgram(program);gl.DeleteProgram(reference);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
         gl.Disable(GL_DEPTH_TEST);attributes(15);
         const bool clean=check();
         std::cout<<"Grass blade light A/B: covered="<<covered<<"; color changed="<<changed
             <<"; silhouette differences="<<maskDiff<<"; clean="<<clean<<"\n";
-        return covered>1000&&changed>covered/5&&maskDiff==0&&clean;
+        std::cout<<"Grass sky occlusion: changed="<<skyChanged<<"; invalid="<<skyInvalid<<"; exact controls="<<skyControls<<"\n";
+        return covered>1000&&changed>covered/5&&maskDiff==0&&(!woodlandSky||(skyChanged>300&&skyInvalid==0&&skyControls==4))&&clean;
     }
     bool scannedRockSmoke(){
         if(!rockReady)return false;

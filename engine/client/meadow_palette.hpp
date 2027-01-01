@@ -59,4 +59,49 @@ inline Tuft tuft(float x,float z,flora::Rgb color){
 // Explicit shared coordinates for a flat grid. Outer edges are exactly
 // the legacy 48 m square; fine cells never change elevation.
 inline constexpr std::array<float,8> columns{3.6f,4.6f,6.f,9.f,12.f,16.f,20.f,24.f};
+// Broad, static sky occlusion from the nearby woodland canopy and root
+// zone. The radial envelope is an artistic approximation of overhead
+// cover, not a directional shadow or a replacement for the live map.
+// Fade at both the road and the playable boundary; no new terrain faces.
+inline std::uint8_t sky(float x,float z){
+    const float fade=boundary(x,z)*landscape::smooth((std::abs(x)-3.6f)/4.f);
+    float blocked=0.f;
+    for(unsigned i=0;i<11;i++){
+        const auto a=tree(i);
+        const float dx=x-a.x,dz=z-a.z;
+        const float d2=(dx*dx+dz*dz)/(a.scale*a.scale);
+        const float canopy=.46f*(1.f-landscape::smooth(d2/31.f));
+        const float roots=.13f*(1.f-landscape::smooth(d2/4.f));
+        blocked=std::max(blocked,canopy+roots);
+    }
+    return std::uint8_t(std::round(255.f*(1.f-blocked*fade)));
+}
+// Grass uses the same triangulated, quantized vertex field as the
+// opaque ground. No independently sampled dark rings, seam or new
+// per-instance data: the existing color alpha holds this factor.
+inline std::uint8_t interpolatedSky(float x,float z){
+    const float ax=std::abs(x);
+    if(ax<=columns.front()||ax>=columns.back()||std::abs(z)>=24.f)return 255;
+    const auto it=std::upper_bound(columns.begin(),columns.end(),ax);
+    const float sign=x<0.f?-1.f:1.f;
+    const float x0=std::min(sign*it[-1],sign*(*it)),x1=std::max(sign*it[-1],sign*(*it));
+    const float z0=std::floor(z*.25f)*4.f;
+    const float u=(x-x0)/(x1-x0),v=(z-z0)*.25f;
+    // Bake the same 208 vertex values once; all 11,035 tuft lookups
+    // are four byte reads rather than repeated canopy evaluations.
+    static const auto grid=[]{
+        std::array<std::array<std::array<std::uint8_t,13>,columns.size()>,2> values{};
+        for(unsigned side=0;side<2;side++)for(unsigned col=0;col<columns.size();col++)
+            for(unsigned row=0;row<13;row++)
+                values[side][col][row]=sky((side?1.f:-1.f)*columns[col],-24.f+4.f*float(row));
+        return values;
+    }();
+    const unsigned high=unsigned(it-columns.begin()),low=high-1;
+    const unsigned side=x>=0.f?1u:0u,left=side?low:high,right=side?high:low;
+    const unsigned row=unsigned((z0+24.f)*.25f);
+    const float a=grid[side][left][row],b=grid[side][right][row],
+        c=grid[side][right][row+1],d=grid[side][left][row+1];
+    const float value=u>=v?a*(1.f-u)+b*(u-v)+c*v:a*(1.f-v)+c*u+d*(v-u);
+    return std::uint8_t(std::clamp(std::round(value),0.f,255.f));
+}
 } // namespace aincrad_render::meadow_palette

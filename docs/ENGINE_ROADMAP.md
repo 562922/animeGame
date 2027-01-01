@@ -5056,3 +5056,64 @@ Clean native Release CMake build explicitly compiled the SDL2 client
 and all test targets with the verified matching SDL2 2.32.4 adapter.
 All 40 CTests passed (2.29 s), including the expanded forest test,
 input queue and runtime asset copy checks.
+
+### Grounded woodland ambient light
+
+The first-field woodland now attenuates ambient sky beneath its eleven
+existing tree anchors. A bounded original canopy/root approximation fades
+to full sky at the paved road and the exact 48 m field boundary. This is
+not simulated global illumination, a directional cast shadow or new
+collision. All ground positions, slopes, material colors and directional
+shadow maps are unchanged. The high meadow carries the factor in the
+existing opaque Grass vertex alpha. Every dense tuft obtains the same
+quantized triangular interpolation from a 208-byte cached grid, using
+the existing instance color alpha (32 bytes/instance, unchanged). A
+packed RGB+sky varying attenuates only the ambient lobe of both blade
+shader variants. No new geometry, texture lookups, passes or per-instance
+upload bytes; the small shader arithmetic and startup bake are measured
+rather than assumed cost-free. The low/medium meshes, SDL fallback,
+legacy meadow and untextured paths remain unmodified. The RGB-only
+blade shader remains available if the optional compiled path fails.
+Use `--legacy-woodland-sky` for the original rendering or
+`--woodland-sky` to enable the default feature explicitly.
+
+The CPU regression verifies the exact mesh diagonal on both sides of
+the field, boundary/grid seams and unchanged patch topology, transforms,
+RGB and bounds; 7,280 of 11,035 tufts receive a nontrivial sky factor
+(minimum 138, mean 220.34 of 255). The actual GPU blade readback covers
+both template tiers and both lighting variants; 2,332 covered pixels
+are darker, no coverage/alpha change or brightened pixels, four exact
+disabled controls. The existing terrain readback establishes that the
+same alpha affects ambient, not direct light or other materials.
+
+Actual 960x600 GLES3 and forced GLES2 smoke captures match across
+backends; the explicit legacy capture is byte-identical to the prior
+main (SHA-256 a4495a217fbb8c28bdbc4019040ec13f0d33d72f0fd5c1804d03e8905fff4762).
+High default changes 28,367 pixels by more than three RGB levels.
+The medium touch capture is also byte-identical to the prior build.
+Clean native Release CMake compiles the SDL client and all 40 tests
+pass (2.04 s). The strict UBSan dense-grass check and eight JS unit
+tests/isolated smoke pass.
+
+A warmed 30-field generation sample, repeated in alternating order,
+shows original 2.72–3.10 ms versus sky 3.10–3.45 ms per field;
+this is a bounded startup-only cost on the test host.
+
+Same-host uncapped 960x600 Mesa llvmpipe ABBA, 60 warm-up/240
+measured frames each:
+
+| Mode | Mean loop ms | GPU query mean ms |
+|---|---:|---:|
+| Original | 33.173 | 32.176 |
+| Sky | 36.309 | 35.414 |
+| Sky | 30.556 | 29.631 |
+| Original | 33.996 | 32.925 |
+
+All four routes have equal submitted-count digest 574601944808059608,
+actor indices, final state, 2,460 peak grass instances, 22,777 peak
+grass triangles, two peak grass draws and 9,918,048 total instance
+upload bytes. Each has 239/240 GPU queries. The averages are effectively
+tied relative to host variation; no demonstrated full-frame speedup.
+Every measured frame exceeds 8.33 ms, and this is not physical 120 FPS
+qualification. The bounded visual improvement does not expand the world
+or change game state.

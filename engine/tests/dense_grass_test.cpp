@@ -80,7 +80,7 @@ int main(){
         const Point scaled=flora::unit({r.x*h,r.y*w-r.x*dx-r.z*dz,r.z*h});
         const Point delta=reference-scaled;assert(flora::dot(delta,delta)<1e-11f);
     }
-    const auto field=makeField(),again=makeField();assert(validField(field)&&validField(again));
+    const auto field=makeField(),again=makeField(),occluded=makeField(true,true),uncolored=makeField(false,true);assert(validField(field)&&validField(again));
     const auto legacy=makeField(false);
     assert(validField(legacy)&&legacy.instances.size()==field.instances.size());
     unsigned changed=0,vergeShortened=0;
@@ -97,6 +97,40 @@ int main(){
         assert(a.first==b.first&&a.low==b.low&&a.high==b.high);
     }
     using namespace meadow_palette;
+    assert(validField(occluded)&&validField(uncolored)&&occluded.instances.size()==field.instances.size());
+    unsigned skyChanges=0,minSky=255;double skySum=0;
+    for(unsigned i=0;i<field.instances.size();++i){
+        const auto& a=field.instances[i];auto b=occluded.instances[i];
+        assert(b.a==interpolatedSky(b.x,b.z)&&b.a>=104&&uncolored.instances[i].a==255);
+        skyChanges+=b.a<255;minSky=std::min(minSky,unsigned(b.a));skySum+=b.a;
+        b.a=255;
+        assert(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.cs==b.cs&&a.sn==b.sn&&a.width==b.width&&a.height==b.height&&a.r==b.r&&a.g==b.g&&a.b==b.b&&a.a==b.a);
+    }
+    assert(skyChanges>field.instances.size()/6&&minSky<180);
+    for(unsigned i=0;i<field.patches.size();++i){
+        const auto& a=field.patches[i];const auto& b=occluded.patches[i];
+        assert(a.first==b.first&&a.low==b.low&&a.high==b.high&&
+               a.bounds.lo.x==b.bounds.lo.x&&a.bounds.lo.y==b.bounds.lo.y&&a.bounds.lo.z==b.bounds.lo.z&&
+               a.bounds.hi.x==b.bounds.hi.x&&a.bounds.hi.y==b.bounds.hi.y&&a.bounds.hi.z==b.bounds.hi.z);
+    }
+    for(float sign:{-1.f,1.f})for(float x:columns)for(int z=-24;z<=24;z+=4)
+        assert(interpolatedSky(sign*x,float(z))==sky(sign*x,float(z)));
+    // Independent barycentric check on both sides of the actual (a,c)
+    // mesh diagonal, including mirrored west columns and exact seams.
+    for(float sign:{-1.f,1.f})for(unsigned i=0;i+1<columns.size();++i)
+        for(int row=-24;row<24;row+=4){
+            const float lo=std::min(sign*columns[i],sign*columns[i+1]),hi=std::max(sign*columns[i],sign*columns[i+1]);
+            for(float f:{.15f,.43f,.81f})for(float g:{.11f,.43f,.87f}){
+                const float a=sky(lo,float(row)),b=sky(hi,float(row)),c=sky(hi,float(row+4)),d=sky(lo,float(row+4));
+                const float expected=f>=g?a+(b-a)*f+(c-b)*g:a+(c-d)*f+(d-a)*g;
+                assert(std::abs(int(interpolatedSky(lo+(hi-lo)*f,float(row)+4.f*g))-int(std::round(expected)))<=1);
+            }
+        }
+    for(float sign:{-1.f,1.f})for(float x:columns)for(float z:{-20.31f,-6.4f,3.1f,18.7f})
+        assert(std::abs(int(interpolatedSky(sign*x-.0001f,z))-int(interpolatedSky(sign*x+.0001f,z)))<=1);
+    for(int a=-24;a<=24;a++)assert(sky(3.6f,float(a))==255&&sky(-3.6f,float(a))==255&&
+        sky(24.f,float(a))==255&&sky(-24.f,float(a))==255&&sky(float(a),24.f)==255&&sky(float(a),-24.f)==255);
+    std::cout<<"Woodland sky factor: "<<skyChanges<<" changed of "<<field.instances.size()<<", minimum "<<minSky<<", mean "<<skySum/field.instances.size()<<"\n";
     for(int a=-24;a<=24;a++){
         assert(ground(float(a),24.f)==base&&ground(float(a),-24.f)==base);
         assert(ground(24.f,float(a))==base&&ground(-24.f,float(a))==base);

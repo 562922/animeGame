@@ -627,8 +627,8 @@ vec3 reliefNormal(vec3 n,float material){
     }
 #endif
 #ifndef AINCRAD_ACTORS_ONLY
-    // Static scenic Grass alone carries sky visibility in vertex alpha.
-    // It is opaque in every pass, and alpha=1 preserves the flat field,
+    // Static scenic and meadow Grass carry sky visibility in vertex alpha.
+    // It is opaque in every pass, and alpha=1 preserves open ground,
     // lower tiers and legacy static backdrop. The direct lobe and
     // shadow-map lookup remain untouched; no added texture or geometry.
     if(uDetail==2&&grassSurface)occlusion*=vColor.a;
@@ -761,7 +761,7 @@ varying mediump float vDepth;
 // Compact instanced opaque foliage. Only the shared tuft geometry is
 // per-vertex; the four standard attributes carry local position, origin,
 // rotation/size and normalized per-instance color. No material sampling.
-inline std::string grassVertex(bool lighting=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+R"GLSL(attribute vec3 aPosition;
+inline std::string grassVertex(bool lighting=false,bool sky=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+(sky?"#define AINCRAD_GRASS_SKY 1\n":"")+R"GLSL(attribute vec3 aPosition;
 attribute vec3 aNormal;
 attribute vec4 aColor;
 attribute vec4 aMaterial;
@@ -773,7 +773,14 @@ uniform mediump vec3 uEye,uRight,uUp,uForward;
 uniform mediump vec2 uProjection;
 uniform mediump float uWind;
 uniform mediump int uPhotoMeadow;
+#ifdef AINCRAD_GRASS_SKY
+uniform mediump int uGrassSky;
+varying mediump vec4 vGrass;
+#define GRASS_RGB vGrass.rgb
+#else
 varying mediump vec3 vGrass;
+#define GRASS_RGB vGrass
+#endif
 varying mediump float vDepth;
 )GLSL"+lightVarying+lightCoordinates+R"GLSL(void main(){
     vec2 local=aPosition.xz*aColor.z;
@@ -783,8 +790,11 @@ varying mediump float vDepth;
     vec2 wind=vec2(.042*sin(wave),.022*cos(wave))*bend;
     vec3 p=aNormal+vec3(rotated.x+wind.x,aPosition.y*aColor.w,rotated.y+wind.y);
     vShadow=lightCoordinates(p);
-    vGrass=aMaterial.rgb*mix(.60,1.13,clamp(aPosition.y,0.0,1.0));
-    if(uPhotoMeadow>0)vGrass*=vec3(.83,.87,.80);
+#ifdef AINCRAD_GRASS_SKY
+    vGrass.a=uGrassSky!=0?aMaterial.a:1.0;
+#endif
+    GRASS_RGB=aMaterial.rgb*mix(.60,1.13,clamp(aPosition.y,0.0,1.0));
+    if(uPhotoMeadow>0)GRASS_RGB*=vec3(.83,.87,.80);
 #ifdef AINCRAD_BLADE_LIGHT
     // Inverse scale and yaw transform the blade normal. The y derivative
     // of the same quadratic wind shear tilts the normal with the tip.
@@ -801,7 +811,7 @@ varying mediump float vDepth;
     float transmit=.20*(1.0-incidence);
     vBladeSun=direct*vec3(.94,.85,.64)+transmit*vec3(.32,.55,.12);
     float tip=smoothstep(.48,.95,aPosition.y);
-    vGrass*=aInstance.w*mix(vec3(.98,1.00,.98),vec3(1.06,1.02,.86),tip);
+    GRASS_RGB*=aInstance.w*mix(vec3(.98,1.00,.98),vec3(1.06,1.02,.86),tip);
 #endif
     vec3 d=p-uEye;float z=dot(d,uForward);
     const float n=.42,f=180.0;
@@ -809,10 +819,18 @@ varying mediump float vDepth;
         (f+n)/(f-n)*z-2.0*f*n/(f-n),z);
     vDepth=z;
 })GLSL";}
-inline std::string grassFragment(bool lighting=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+precision+R"GLSL(uniform sampler2D uShadowMap;
+inline std::string grassFragment(bool lighting=false,bool sky=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+(sky?"#define AINCRAD_GRASS_SKY 1\n":"")+precision+R"GLSL(uniform sampler2D uShadowMap;
 uniform mediump int uShadowQuality,uAtmosphere;
 uniform mediump vec2 uShadowTexel;
+#ifdef AINCRAD_GRASS_SKY
+varying mediump vec4 vGrass;
+#define GRASS_RGB vGrass.rgb
+#define GRASS_AMBIENT (vec3(.42,.53,.65)*vGrass.a)
+#else
 varying mediump vec3 vGrass;
+#define GRASS_RGB vGrass
+#define GRASS_AMBIENT vec3(.42,.53,.65)
+#endif
 varying mediump float vDepth;
 #ifdef AINCRAD_BLADE_LIGHT
 varying mediump vec3 vBladeSun;
@@ -837,16 +855,16 @@ float visibility(vec3 L){
 }
 )GLSL"+aerialPerspective+R"GLSL(void main(){
     vec3 L=normalize(vec3(-.42,.82,-.27));
-    vec3 base=vGrass*vGrass;
+    vec3 base=GRASS_RGB*GRASS_RGB;
 #ifdef AINCRAD_BLADE_LIGHT
     // Interpolated directional leaf response; preserve the existing
     // shadow lookup and root-to-tip pigment.
-    vec3 srgb=sqrt(max(base*(vec3(.42,.53,.65)+visibility(L)*vBladeSun),vec3(0.0)));
+    vec3 srgb=sqrt(max(base*(GRASS_AMBIENT+visibility(L)*vBladeSun),vec3(0.0)));
 #else
     float direct=L.y*visibility(L);
     // Leaf roots and tips have original tonal variation; a softly
     // upward diffuse normal avoids metallic specular and extra samplers.
-    vec3 srgb=sqrt(max(base*(vec3(.42,.53,.65)+direct*vec3(.94,.85,.64)),vec3(0.0)));
+    vec3 srgb=sqrt(max(base*(GRASS_AMBIENT+direct*vec3(.94,.85,.64)),vec3(0.0)));
 #endif
     gl_FragColor=vec4(applyAerial(srgb,vDepth,uAtmosphere),1.0);
 })GLSL";}
