@@ -162,7 +162,7 @@ class Gpu {
     std::size_t forestImpostors{};
     std::size_t forestInstances{},forestTriangles{},forestDraws{},forestBytes{};
     std::size_t leafVertices{},leafDraws{};
-    bool leafReady{},leafPhotoReady{};
+    bool leafReady{},leafPhotoReady{},fineLeafReady{},fineLeafRequested{};
     GLuint grassProgram{},grassTufts[2]{},grassStream[2]{};
     std::array<GLsizei,2> grassVertices{};
     std::array<std::uint64_t,2> uploadedGrassRevision{UINT64_MAX,UINT64_MAX};
@@ -781,7 +781,7 @@ class Gpu {
         if(leafMesh&&gl.DeleteBuffers)gl.DeleteBuffers(1,&leafMesh);
         if(leafTexture&&gl.DeleteTextures)gl.DeleteTextures(1,&leafTexture);
         if(leafProgram&&gl.DeleteProgram)gl.DeleteProgram(leafProgram);
-        leafProgram=leafMesh=leafTexture=0;leafReady=leafPhotoReady=false;leafRanges.clear();
+        leafProgram=leafMesh=leafTexture=0;leafReady=leafPhotoReady=fineLeafReady=false;leafRanges.clear();
     }
     void initLeaves(const std::vector<Vertex>& mesh,const std::vector<leaf_cards::Object>& ranges,const leaf_cards::Image* photo){
         if(mesh.empty())return;
@@ -810,7 +810,11 @@ class Gpu {
                 }
                 return ok;
             };
-            leafPhotoReady=photo&&uploadMips(leaf_cards::mipChain(*photo,true));
+            if(photo&&fineLeafRequested){
+                if(const auto fine=leaf_cards::finePhotoSpray(*photo))
+                    fineLeafReady=uploadMips(leaf_cards::mipChain(*fine,true));
+            }
+            leafPhotoReady=fineLeafReady||(photo&&uploadMips(leaf_cards::mipChain(*photo,true)));
             if(!leafPhotoReady&&!uploadMips(leaf_cards::mipChain()))throw std::runtime_error("Leaf texture initialization failed");
             gl.Uniform1i(loc("uPhotoLeaf"),leafPhotoReady?1:0);
             gl.GenBuffers(1,&leafMesh);upload(leafMesh,mesh,GL_STATIC_DRAW);
@@ -1110,7 +1114,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1122,7 +1126,7 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;rootContact=rootContactRequested;fineGrass=fineGrassRequested&&curvedGrass;seamlessGrass=seamlessGrassRequested&&naturalMeadow;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;bilinearShadowRequested=bilinearShadow;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;rootContact=rootContactRequested;fineGrass=fineGrassRequested&&curvedGrass;seamlessGrass=seamlessGrassRequested&&naturalMeadow;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;bilinearShadowRequested=bilinearShadow;fineLeafRequested=fineLeaf;
         if(splitMaterials){
             try{
                 actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
@@ -1678,6 +1682,7 @@ public:
     std::size_t leafCardDraws()const{return leafDraws;}
     bool leafCardAvailable()const{return leafReady;}
     bool photoLeafAvailable()const{return leafPhotoReady;}
+    bool fineLeafAvailable()const{return fineLeafReady;}
     bool airyCanopyAvailable()const{return airyReady;}
     bool airyCanopyActive()const{return activeAiry;}
     bool distantForestAvailable()const{return forestReady;}

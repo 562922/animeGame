@@ -6351,3 +6351,91 @@ Given the measured cost and lack of actual hardware timing, the
 smoother filter stays opt-in rather than degrading the default.
 These intervals are non-additive driver timings, not physical
 display results. All samples exceed 8.33 ms.
+
+### Finer canopy leaf scale without an increased render budget
+
+The existing local CC0 photo leaf spray can be recomposed at startup
+into four smaller, offset and rotated clusters (about half the
+original linear leaf-image scale), rather than increasing billboard
+count, texture resolution or crown geometry. Source RGB and cutout
+come exclusively from the validated local Tree Small 02 derivative;
+sampling and overlap composition use alpha-weighted color, followed
+by the existing transparent RGB dilation and bounded coverage
+correction. The source image remains unchanged. This is a new original
+spray arrangement, not a new tree asset or a copied game texture.
+The composed image replaces, rather than supplements, the original
+256×256 image. Nine explicit mip levels retain the same 349,524
+bytes of texture storage. The existing card mesh, bounds, placement,
+shader, sampling count, shadow proxies, and every other material or
+gameplay system remain exact. Lower tiers still omit the leaf cards.
+`--legacy-leaf-spray` selects the original photo; a missing or
+invalid photo and failed composition/upload retain the prior
+fallback paths.
+
+The strict UBSan photo-leaf test validates deterministic source-only
+composition, invalid-size fallback, identical allocation/mip count,
+and the original 22,206 covered texels versus 22,200 (difference
+only six pixels), distributed 5,692/5,469/5,353/5,686 in the four
+quadrants. All mips at least 8×8 remain within 5 percentage points
+of original coverage. The actual GPU cutout test proves depth/order
+and both covered/transparent areas continue to work. A local
+12-iteration CPU diagnostic measured 0.667 ms original mip creation
+versus 8.116 ms composition plus mips amid other QA work; this is
+bounded startup-only work, not a per-frame cost or physical device
+benchmark.
+
+Normal and orbit High captures differ from the prior atlas in
+32,641/51,747 pixels (27,593/42,428 above three RGB levels), limited
+to visible tree foliage in the upper 240/234 rows. A temporary
+fixed-camera canopy close comparison changes 142,462 pixels
+(121,252 above three levels) in the upper 223 rows only; individual
+leaves visibly shrink, avoiding the previous oversized broad leaf
+billboard appearance. All ground, lighting, actor and shadow pixels
+below are exact. The temporary fixed camera is for visual QA only
+and cannot satisfy moving-camera gameplay smoke; it is not shipped.
+The actual normal/legacy, forced GLES2, and orbit entry paths pass.
+Actual High GLES3/GLES2 match exactly
+(`86e638451ee0d8b036e57c369265941e8219b56facba2714d3ba118d5bd16ea5`);
+the original atlas matches prior main
+(`f1105fc3591036da0ac1349e72aac0271b8f82e81847c30762f100205fb8a525`).
+Medium touch remains exactly
+`1388b28032e3559448c2fe9c637528e7eb690da4681a36d04e6f14f0e438f4f7`;
+with the photo deliberately unavailable, the new and original flags
+produce the same procedural fallback
+(`24319f84661d5c40d9b1d0f513f959c6bd3365becbf5e68e074e5e9f37e11998`).
+SDL software touch passed. The strict C++17 client, updated UBSan
+photo-leaf test and 35 unchanged previous native unit/asset cases
+passed, as did two copied asset comparisons and three direct client
+regressions (actor cache, input edges, actor mesh benchmark).
+All eight JavaScript unit tests and isolated JS smoke passed.
+
+Offscreen Mesa llvmpipe GLES3 960×600 fixed-route ABBA and reverse
+(30 warm-up, 120 measured, VSync off, uncapped):
+
+| Atlas | Loop mean ms | Loop p50 ms | Loop p95 ms | GPU mean ms |
+|---|---:|---:|---:|---:|
+| Original | 37.512 | 35.823 | 50.718 | 37.116 |
+| Fine | 44.262 | 40.659 | 65.366 | 43.619 |
+| Fine | 39.896 | 36.801 | 58.296 | 39.394 |
+| Original | 42.610 | 38.457 | 65.371 | 41.887 |
+| Fine | 37.048 | 34.833 | 54.330 | 36.523 |
+| Original | 57.811 | 61.106 | 83.707 | 56.654 |
+| Original | 46.602 | 43.885 | 58.082 | 45.723 |
+| Fine | 40.533 | 37.367 | 62.675 | 40.024 |
+
+Identical submitted-count digest 726002799754149487, static vertices
+1,103,115, spans/API 6,031/480, camera/light actor indices
+2,952,120/2,952,120, peak opaque tree vertices 12,768, peak leaf
+vertices/draws 5,220/1, all other vegetation/caster/route workloads
+unchanged. Fine atlas averaged 40.435 versus 46.134 ms across these
+runs, but the host load varied widely; do not claim a stable
+speedup. A separate selected leaves+ferns GPU interval ABBA means
+1.378/1.435/2.003/3.097 ms, medians .616/.478/.444/1.583 ms.
+The whole-loop means in those four runs were
+37.449/30.888/35.844/58.054 ms. Same 119/120 query coverage and
+final route x=0.000 z=4.300 yaw=0.733 defeated=1; intervals are
+non-additive software-driver timings. The fine atlas is enabled
+by default because it visibly improves leaf scale at equal
+texture/draw/geometry budgets and these checks show no consistent
+performance regression. All full-loop samples still exceed 8.33 ms;
+no physical 120 FPS or AAA-fidelity claim.

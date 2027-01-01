@@ -96,6 +96,73 @@ inline void dilateRgb(Image& image){
         if(i+n<pixels)copy(i+n);
     }
 }
+// Recompose the authorized local photo spray into four small rotated
+// sprays at the original texture resolution. The shape, color and cutout
+// come only from the existing asset; no downloaded or generated texture
+// is required. Alpha-weighted filtering/over composition avoids dark
+// transparent edges. This makes broadleaf scale finer without changing
+// the number, bounds or projected area of the real foliage cards.
+inline std::optional<Image> finePhotoSpray(const Image& source){
+    if(source.size!=photoSize||source.rgba.size()!=photoBytes)return std::nullopt;
+    const float sourceCoverage=float(coverage(source))/float(photoSize*photoSize);
+    if(sourceCoverage<.18f||sourceCoverage>.58f)return std::nullopt;
+    struct Placed{float x,y,scale,angle;};
+    constexpr std::array<Placed,4> sprays{{
+        {.282f,.251f,.505f,.52f},{.735f,.300f,.495f,-1.40f},
+        {.248f,.742f,.490f,2.17f},{.719f,.716f,.505f,-2.68f}
+    }};
+    std::array<float,sprays.size()> co{},si{};
+    for(unsigned i=0;i<sprays.size();i++){co[i]=std::cos(sprays[i].angle);si[i]=std::sin(sprays[i].angle);}
+    const auto sample=[&](float x,float y){
+        std::array<float,4> color{};
+        const float tx=x*photoSize-.5f,ty=y*photoSize-.5f;
+        if(tx<=-1.f||tx>=photoSize||ty<=-1.f||ty>=photoSize)return color;
+        const int ix=int(std::floor(tx)),iy=int(std::floor(ty));
+        const float fx=tx-ix,fy=ty-iy;
+        for(int dy=0;dy<2;dy++)for(int dx=0;dx<2;dx++){
+            const int xx=ix+dx,yy=iy+dy;
+            if(xx<0||xx>=photoSize||yy<0||yy>=photoSize)continue;
+            const auto i=std::size_t((yy*photoSize+xx)*4);
+            const float w=(dx?fx:1.f-fx)*(dy?fy:1.f-fy)*source.rgba[i+3]/255.f;
+            for(unsigned c=0;c<3;c++)color[c]+=source.rgba[i+c]*w;
+            color[3]+=w;
+        }
+        return color;
+    };
+    Image dest{photoSize,std::vector<std::uint8_t>(photoBytes)};
+    for(int y=0;y<photoSize;y++)for(int x=0;x<photoSize;x++){
+        const float u=(x+.5f)/photoSize,v=(y+.5f)/photoSize;
+        std::array<float,4> rgba{};
+        for(unsigned j=0;j<sprays.size();j++){
+            const auto p=sprays[j];const float dx=(u-p.x)/p.scale,dy=(v-p.y)/p.scale;
+            const auto a=sample(.5f+co[j]*dx+si[j]*dy,.5f-si[j]*dx+co[j]*dy);
+            for(unsigned c=0;c<4;c++)rgba[c]=a[c]+rgba[c]*(1.f-a[3]);
+        }
+        const auto i=std::size_t((y*photoSize+x)*4);
+        if(rgba[3]>1e-6f)for(unsigned c=0;c<3;c++)
+            dest.rgba[i+c]=std::uint8_t(std::clamp(std::round(rgba[c]/rgba[3]),0.f,255.f));
+        dest.rgba[i+3]=std::uint8_t(std::clamp(std::round(rgba[3]*255.f),0.f,255.f));
+    }
+    const auto rawCoverage=float(coverage(dest))/float(photoSize*photoSize);
+    if(std::abs(rawCoverage-sourceCoverage)>.06f)return std::nullopt;
+    // Match the existing cutout occupancy as closely as possible while
+    // retaining the finer silhouette. Clamp the allowed adjustment
+    // so a malformed texture never creates solid transparent regions.
+    std::array<unsigned,256> hist{};
+    for(std::size_t i=3;i<dest.rgba.size();i+=4)++hist[dest.rgba[i]];
+    unsigned count=0,threshold=128;float best=1.f;
+    for(int t=255;t>=96;t--){
+        count+=hist[unsigned(t)];
+        if(t>160)continue;
+        const float error=std::abs(float(count)/float(photoSize*photoSize)-sourceCoverage);
+        if(error<best){best=error;threshold=unsigned(t);}
+    }
+    if(best>.015f)return std::nullopt;
+    for(std::size_t i=3;i<dest.rgba.size();i+=4)
+        dest.rgba[i]=std::uint8_t(std::min(255u,(128u*dest.rgba[i]+threshold/2)/threshold));
+    dilateRgb(dest);
+    return dest;
+}
 inline std::vector<Image> mipChain(Image source= spray(),bool photographic=false){
     if(source.size<=0||source.size>photoSize||(source.size&(source.size-1))||
         source.rgba.size()!=std::size_t(source.size)*source.size*4)return {};

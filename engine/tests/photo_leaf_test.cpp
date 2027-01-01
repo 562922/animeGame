@@ -14,6 +14,26 @@ int main(int argc,char** argv){
         assert(m.size==photoSize>>i&&m.rgba==again[i].rgba);
         if(m.size>=8)assert(std::abs(double(coverage(m))/(m.size*m.size)-cv)<.05);
     }
+    const auto fine=finePhotoSpray(*im),fineAgain=finePhotoSpray(*im);
+    assert(fine&&fineAgain&&fine->size==photoSize&&fine->rgba.size()==photoBytes&&fine->rgba==fineAgain->rgba&&fine->rgba!=im->rgba);
+    assert(!finePhotoSpray(Image{128,std::vector<std::uint8_t>(128*128*4)})&&!finePhotoSpray(Image{photoSize,{}}));
+    const float fineCoverage=float(coverage(*fine))/float(photoSize*photoSize);
+    assert(std::abs(fineCoverage-float(cv))<.015f);
+    const auto fineMips=mipChain(*fine,true);
+    assert(fineMips.size()==mips.size());
+    std::array<unsigned,4> quadrants{};
+    for(int y=0;y<photoSize;y++)for(int x=0;x<photoSize;x++){
+        const auto i=std::size_t((y*photoSize+x)*4);
+        if(fine->rgba[i+3]>=128)++quadrants[(y>=photoSize/2?2u:0u)+(x>=photoSize/2?1u:0u)];
+    }
+    for(auto q:quadrants)assert(q>4000&&q<7200);
+    for(std::size_t i=0;i<fineMips.size();i++){
+        const auto& m=fineMips[i];assert(m.size==mips[i].size&&m.rgba.size()==mips[i].rgba.size());
+        if(m.size>=8)assert(std::abs(double(coverage(m))/(m.size*m.size)-cv)<.05);
+    }
+    std::cout<<"Fine photo spray coverage "<<coverage(*im)<<" -> "<<coverage(*fine)<<"; four quadrant counts ";
+    for(auto q:quadrants)std::cout<<q<<" ";
+    std::cout<<"; deterministic, same texture/mip allocation PASS\n";
     Image small{4,std::vector<std::uint8_t>(64,0)};
     small.rgba[0]=81;small.rgba[1]=101;small.rgba[2]=57;small.rgba[3]=255;
     dilateRgb(small);

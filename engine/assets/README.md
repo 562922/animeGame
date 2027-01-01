@@ -162,7 +162,12 @@ copy of the entire source atlas. The engine constructs explicit
 alpha-coverage-preserving photo mips with alpha-weighted RGB and nearest
 nonzero source color for transparent texels. Procedural leaf generation
 remains independent. No source normal or ARM map is used in this
-small albedo/alpha payload.
+small albedo/alpha payload. The finer in-engine High leaf treatment
+recomposes this exact authorized local spray into four rotated, slightly
+staggered copies, with alpha-weighted resampling and a bounded cutout
+coverage correction. It keeps the original 256×256 texture allocation
+and explicitly falls back to the prior spray. No new image file,
+external source, or texture download is added.
 
 Reproduce using the exact two source maps, Pillow, NumPy and SciPy:
 
