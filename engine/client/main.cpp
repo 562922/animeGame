@@ -671,6 +671,65 @@ public:
         if(std::isfinite(longitudinal)&&longitudinal>.001f)
             sculptImpl<true>(shape,anchor,material,axes,longitudinal);
     }
+    // A cloven hoof has solid toe walls, a flat sole, a tapered
+    // coronet and a visible central cleft. Fit both mirrored toes
+    // to the existing foot anchor rather than attaching two balls.
+    static Sculpt makeBoarToe(bool full,bool right){
+        constexpr unsigned sectors=6;
+        constexpr std::array<std::array<float,2>,sectors> outline{{
+            {.005f,-.034f},{.038f,-.045f},{.061f,-.003f},
+            {.057f,.074f},{.030f,.106f},{.005f,.085f}
+        }};
+        struct HoofRing{float y,width,depth,taper,tilt;Color paint;};
+        constexpr std::array<HoofRing,3> rings{{
+            {-.09f,.90f,.92f,.020f,0.f,{43,35,28,255}},
+            {-.072f,1.f,1.f,.020f,0.f,{49,39,31,255}},
+            {.045f,.70f,.61f,-.016f,.016f,{67,52,41,255}}
+        }};
+        Sculpt out;
+        const unsigned rows=full?3u:2u;
+        const auto position=[&](unsigned row,unsigned j){
+            const auto& r=rings[row==0?0:row+3-rows];
+            const auto p=outline[j];
+            const float x=.030f+(p[0]-.030f)*r.width;
+            const float z=r.taper+(p[1]-.020f)*r.depth;
+            return Vec3{right?x:-x,r.y-r.tilt*(p[1]-.020f)/.086f,z};
+        };
+        const auto add=[&](Vec3 p,Color color){
+            out.v.push_back({p,{0,0,0},color,{std::clamp((std::abs(p.x)-.004f)/.058f,0.f,1.f),
+                std::clamp((p.z+.046f)/.152f,0.f,1.f)}});
+        };
+        for(unsigned row=0;row<rows;++row)for(unsigned j=0;j<sectors;++j)
+            add(position(row,j),rings[row==0?0:row+3-rows].paint);
+        // Duplicate the cap boundary for a crisp flat sole and coronet
+        // normal while keeping the geometric boundary welded exactly.
+        for(unsigned end:{0u,rows-1})for(unsigned j=0;j<sectors;++j)
+            add(position(end,j),end==0?Color{35,29,24,255}:rings.back().paint);
+        const auto face=[&](unsigned a,unsigned b,unsigned c){
+            if(!right)std::swap(b,c);
+            out.f.push_back({a,b,c});
+            const auto n=cross(out.v[c].p-out.v[a].p,out.v[b].p-out.v[a].p);
+            for(unsigned i:{a,b,c})out.v[i].n=out.v[i].n+n;
+        };
+        for(unsigned row=0;row+1<rows;++row)for(unsigned j=0;j<sectors;++j){
+            const unsigned a=row*sectors+j,b=row*sectors+(j+1)%sectors;
+            face(a,b,a+sectors);face(b,b+sectors,a+sectors);
+        }
+        const unsigned bottom=rows*sectors,top=bottom+sectors;
+        for(unsigned j=1;j+1<sectors;++j){
+            face(bottom,bottom+j+1,bottom+j);
+            face(top,top+j,top+j+1);
+        }
+        for(auto& v:out.v)v.n=norm(v.n);
+        return out;
+    }
+    void boarHoof(Vec3 foot){
+        static const std::array<Sculpt,4> toes{{makeBoarToe(false,false),makeBoarToe(false,true),
+            makeBoarToe(true,false),makeBoarToe(true,true)}};
+        const unsigned first=detailed?2u:0u;
+        sculpt(toes[first],foot,Surface::Leather);
+        sculpt(toes[first+1],foot,Surface::Leather);
+    }
     // Keep one source of the exact head profile used by both the actor
     // and the once-generated conforming eye patches.
     void boarHead(float bob,Color fur,Surface coat,bool natural){
@@ -1889,7 +1948,7 @@ void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool de
     }
 }
 template<class Mesh>
-void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true,bool cache=true,bool fullGeometry=true,bool cuppedEars=true,bool recessedSnout=true,bool attachedEyes=true){
+void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true,bool cache=true,bool fullGeometry=true,bool cuppedEars=true,bool recessedSnout=true,bool attachedEyes=true,bool clovenHooves=true){
     const auto& pose=enemy.pose;
     const float scale=enemy.maxHp>40?1.32f:1.f;
     const Color fur=enemy.maxHp>40?Color{111,72,59,255}:Color{85,72,57,255};
@@ -1978,7 +2037,8 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,b
         const Vec3 foot{side*.27f,.09f+std::max(0.f,step)*.055f,front*.39f+step*.21f};
         m.fittedLimb(shoulder,knee,.109f,.133f,fur,coat,.55f);
         m.fittedLimb(knee,foot,.061f,.071f,shade(fur,.70f),coat,.72f);
-        for(float toe:{-.028f,.028f})m.oval(foot+Vec3{toe,-.020f,.016f},{.034f,.068f,.090f},dark,Surface::Leather);
+        if(detailed&&natural&&clovenHooves)m.boarHoof(foot);
+        else for(float toe:{-.028f,.028f})m.oval(foot+Vec3{toe,-.020f,.016f},{.034f,.068f,.090f},dark,Surface::Leather);
     }
     m.fittedLimb({0,.67f+bob,-.75f},{0,.53f+bob,-.95f},.043f,.040f,dark,coat,.34f);
 }
@@ -3760,6 +3820,123 @@ bool attachedBoarEyeSmoke(){
         <<" camera/caster poses, exact other expanded attrs; full -80 triangles/-114 vertices per boar PASS\n";
     return poses==16;
 }
+bool clovenBoarHoofSmoke(){
+    using namespace aincrad_render;
+    const auto eq=[](Vec3 a,Vec3 b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+    unsigned contacts=0,stanceSamples=0;
+    for(bool full:{false,true}){
+        const auto left=ModelBuilder::makeBoarToe(full,false),right=ModelBuilder::makeBoarToe(full,true);
+        const unsigned rows=full?3u:2u,base=rows*6u;
+        for(const auto* toe:{&left,&right}){
+            const float side=toe==&right?1.f:-1.f;
+            if(toe->v.size()!=base+12||toe->f.size()!=(full?32u:20u))return false;
+            for(unsigned i=0;i<toe->v.size();++i){
+                const auto& a=toe->v[i];const auto& b=(toe==&left?right:left).v[i];
+                if(!std::isfinite(dot(a.p,a.p))||std::abs(dot(a.n,a.n)-1.f)>.002f||
+                    side*a.p.x<.004f||side*a.p.x>.062f||a.p.y<-.09f||a.p.y>.058f||
+                    a.p.z<-.074f||a.p.z>.1061f||!eq(a.p,{-b.p.x,b.p.y,b.p.z})||
+                    !eq(a.n,{-b.n.x,b.n.y,b.n.z})||a.uv!=b.uv)return false;
+            }
+            // Sole and coronet have distinct lighting normals but
+            // share the original perimeter positions exactly.
+            const auto weld=[&](unsigned i){return i<base?i:i<base+6?i-base:i-base-6+base-6;};
+            for(unsigned j=0;j<6;++j){
+                if(!eq(toe->v[j].p,toe->v[base+j].p)||
+                   !eq(toe->v[base-6+j].p,toe->v[base+6+j].p)||
+                   toe->v[j].p.y!=-.09f||toe->v[base+j].n.y>-.999f)return false;
+            }
+            std::map<std::pair<unsigned,unsigned>,std::pair<int,int>> edges;
+            for(const auto& f:toe->f){
+                for(unsigned a:f)if(a>=toe->v.size())return false;
+                const auto& a=toe->v[f[0]];const auto& b=toe->v[f[1]];const auto& c=toe->v[f[2]];
+                const auto n=cross(c.p-a.p,b.p-a.p);
+                if(dot(n,a.n)<=0||dot(n,b.n)<=0||dot(n,c.n)<=0)return false;
+                for(unsigned j=0;j<3;++j){
+                    const unsigned x=weld(f[j]),y=weld(f[(j+1)%3]);
+                    if(x==y)return false;
+                    auto& e=edges[std::minmax(x,y)];++e.first;e.second+=x<y?1:-1;
+                }
+            }
+            if(base+toe->f.size()!=edges.size()+2)return false;
+            for(const auto& e:edges)if(e.second.first!=2||e.second.second!=0)return false;
+            // Use actual lower-leg tessellation and the existing motion
+            // envelope to check that the top cap stays attached.
+            for(unsigned k=0;k<32;++k)for(float front:{-1.f,1.f})for(float stride:{0.f,.5f,1.f}){
+                const float step=std::sin(k*poseTau/32.f)*stride,bob=.022f*std::abs(step);
+                const Vec3 foot{0,.09f+std::max(0.f,step)*.055f,front*.39f+step*.21f};
+                const Vec3 knee{0,.30f+bob,front*.38f+step*.09f-front*.055f};
+                IndexedMesh shin;
+                ModelBuilder builder(shin,{0,0},0.f,1.f,full);
+                builder.fittedLimb(knee-foot,{0,0,0},.061f,.071f,{60,48,35,255},Surface::Fur,.72f);
+                unsigned inside=0;
+                for(const auto& f:toe->f){
+                    if(*std::min_element(f.begin(),f.end())<base+6)continue;
+                    const auto a=toe->v[f[0]].p,b=toe->v[f[1]].p,c=toe->v[f[2]].p;
+                    for(unsigned i=0;i<=4;++i)for(unsigned j=0;j<=4-i;++j){
+                        const auto p=(a*float(i)+b*float(j)+c*float(4-i-j))*.25f;
+                        const auto hit=ModelBuilder::boarSideX(shin,p.y,p.z,side);
+                        if(hit&&*hit>side*p.x+.001f)++inside;
+                    }
+                }
+                if(!inside)return false;
+                ++contacts;
+                for(float scale:{1.f,1.32f}){
+                    const float y=(foot.y+toe->v[0].p.y)*scale;
+                    if(y<0.f||std::abs(y-(std::max(0.f,step)*.055f)*scale)>1e-6f)return false;
+                    ++stanceSamples;
+                }
+            }
+        }
+    }
+    unsigned poses=0;
+    IndexedMesh old,modern,cached;
+    std::vector<Triangle> cpu,prior;
+    for(bool detailed:{false,true})for(bool natural:{false,true})for(bool full:{false,true})
+        for(unsigned k=0;k<8;++k){
+            const DrawEnemy e{{-3.f,5.f},{k*poseTau/8.f,k*.4f,k%2?1.f:.4f,1.f},k%2?60u:40u,true};
+            old.clear();modern.clear();cached.clear();cpu.clear();prior.clear();
+            boarModel(old,e,detailed,natural,true,full,true,true,true,false);
+            boarModel(prior,e,detailed,natural,true,full,true,true,true,false);
+            boarModel(modern,e,detailed,natural,false,full,true,true,true,true);
+            boarModel(cached,e,detailed,natural,true,full,true,true,true,true);
+            boarModel(cpu,e,detailed,natural,true,full,true,true,true,true);
+            if(!validModelMesh(modern)||!validModelMesh(cpu)||!sameActorVertices(modern,cached)||
+                cpu.size()*3!=modern.indices.size()||prior.size()*3!=old.indices.size())return false;
+            if(!detailed||!natural){
+                if(!sameActorVertices(old,modern)||!sameActorTriangles(prior,cpu))return false;
+                continue;
+            }
+            if(cpu.size()+(full?128:32)!=prior.size()||
+                modern.vertices.size()+(full?120:32)!=old.vertices.size())return false;
+            std::size_t before=0,after=0;unsigned changed=0;
+            while(before<old.indices.size()&&after<modern.indices.size()){
+                bool equal=true;
+                for(unsigned j=0;j<3;++j){
+                    const auto& a=old.vertices[old.indices[before+j]];
+                    const auto& b=modern.vertices[modern.indices[after+j]];
+                    if(std::memcmp(&a,&b,sizeof(a))!=0)equal=false;
+                }
+                if(equal){before+=3;after+=3;}
+                else{
+                    before+=3*(full?96u:48u);after+=3*(full?64u:40u);
+                    if(++changed>4)return false;
+                }
+            }
+            if(changed!=4||before!=old.indices.size()||after!=modern.indices.size())return false;
+            for(std::size_t i=0;i<cpu.size();++i){
+                const auto& t=cpu[i];
+                const std::array<Vec3,3> ps{t.a,t.b,t.c};
+                for(unsigned j=0;j<3;++j){
+                    const auto& v=modern.vertices[modern.indices[3*i+j]];
+                    if(!eq(ps[j],{v.x,v.y,v.z}))return false;
+                }
+            }
+            ++poses;
+        }
+    std::cout<<"Cloven boar hooves: "<<contacts<<" actual shin/top contact poses, "<<stanceSamples
+        <<" sole checks, "<<poses<<" camera/caster poses; full -128 triangles/-120 vertices per boar PASS\n";
+    return poses==16;
+}
 bool adaptiveActorSmoke(){
     using namespace aincrad_render;
     IndexedMesh scene,light,reference,compact;
@@ -5162,7 +5339,7 @@ int main(int argc,char** argv){
     };
     if(bench.frames){const int result=runBenchmark(app,w,r,gpu.get(),bench,swapSetResult);cleanup();return result;}
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
-    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(staticRangeSmoke(app.renderScratch.highTerrain)&&curbMeshSmoke()&&wornRoadMeshSmoke()&&woodlandContactMeshSmoke()&&fittedVambracePoseSmoke()&&fittedPauldronPoseSmoke()&&fittedTassetPoseSmoke()&&fittedGlovePoseSmoke()&&fittedBootPoseSmoke()&&torsoRigPoseSmoke()&&articulatedArmPoseSmoke()&&contactGaitPoseSmoke()&&cuirassPoseSmoke()&&paddedJacketSmoke()&&craftedPoseSmoke()&&cuppedBoarEarSmoke()&&recessedBoarSnoutSmoke()&&attachedBoarEyeSmoke()&&adaptiveActorSmoke()&&actorWorldCacheSmoke(app.renderScratch,app.importedHead?&*app.importedHead:nullptr,app.compactHead?&*app.compactHead:nullptr)&&(!app.importedHead||(humanEyeTagSmoke(*app.importedHead)&&importedHeadPoseSmoke(*app.importedHead)&&riggedHeadEnvelopeSmoke(*app.importedHead)))&&(!app.compactHead||(humanEyeTagSmoke(*app.compactHead)&&importedHeadPoseSmoke(*app.compactHead)&&riggedHeadEnvelopeSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(staticRangeSmoke(app.renderScratch.highTerrain)&&curbMeshSmoke()&&wornRoadMeshSmoke()&&woodlandContactMeshSmoke()&&fittedVambracePoseSmoke()&&fittedPauldronPoseSmoke()&&fittedTassetPoseSmoke()&&fittedGlovePoseSmoke()&&fittedBootPoseSmoke()&&torsoRigPoseSmoke()&&articulatedArmPoseSmoke()&&contactGaitPoseSmoke()&&cuirassPoseSmoke()&&paddedJacketSmoke()&&craftedPoseSmoke()&&cuppedBoarEarSmoke()&&recessedBoarSnoutSmoke()&&attachedBoarEyeSmoke()&&clovenBoarHoofSmoke()&&adaptiveActorSmoke()&&actorWorldCacheSmoke(app.renderScratch,app.importedHead?&*app.importedHead:nullptr,app.compactHead?&*app.compactHead:nullptr)&&(!app.importedHead||(humanEyeTagSmoke(*app.importedHead)&&importedHeadPoseSmoke(*app.importedHead)&&riggedHeadEnvelopeSmoke(*app.importedHead)))&&(!app.compactHead||(humanEyeTagSmoke(*app.compactHead)&&importedHeadPoseSmoke(*app.compactHead)&&riggedHeadEnvelopeSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
     bool motionTrace=true;unsigned smoothSamples=0,turnSamples=0;float previousPresentedZ=0,previousPresentedYaw=0;
     while(app.running){
         const int scripted=motionSmoke?frame/2:frame;

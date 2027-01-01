@@ -6838,3 +6838,91 @@ mesh CPU 2.885 vs 2.598 ms. Timing varies substantially
 with the host; the lower submission cost and visual correction
 are established, but not a hardware FPS increase. All 960
 measured frames remain above the 8.33 ms budget.
+
+### Original cloven hooves with closed load-bearing soles
+
+The natural detailed animal previously used two rounded
+ellipsoids for every hoof. Each hoof now consists of two
+mirrored closed wedge-shaped toes with tapered coronets,
+a flat load-bearing sole, a cleft, and a separate normal
+on the sole and coronet caps. Full detail includes the
+small lower-wall bevel; compact detail uses the same
+outline and anchor without that intermediate ring. Both
+retain the original animated foot position, leg pose,
+heading and size. This is a presentation improvement,
+not a new locomotion simulation or a claim of planted
+gait on all terrain.
+
+Each full toe uses 30 vertices and 32 triangles, versus
+45 and 48 previously; compact uses 24 and 20, versus
+28 and 24. With eight toes per animal, full saves 120
+vertices and 128 triangles and compact saves 32 of each.
+Three-boar full/compact actor samples fall 7,809 -> 7,425
+and 5,946 -> 5,850. Actual compact human-head High
+actor smoke sample falls 8,013 -> 7,629 triangles.
+
+A direct test verifies mirrored positions and normals,
+closed welded caps, oppositely incident edges, finite
+outward winding, the toe cleft and the original local
+clearance envelope. It probes 768 actual shin/coronet
+contact combinations across 32 phase positions, fore/
+hind, three stride values, two tessellations and both
+toes, and 1,536 sole-height checks across both animal
+sizes. The sole bottom reaches y=0 at rest and matches
+the existing swing lift; it does not claim measured
+foot planting during translation. Sixteen actual detailed
+pose/tier comparisons preserve every other expanded
+attribute, lower presets and legacy boars exactly; CPU/
+indexed positions and profile-cache parity pass.
+
+Strict C++17, 36 unchanged UBSan native unit/asset checks,
+two asset copies, eight JavaScript tests and JavaScript
+smoke passed. Actual High GLES3 smoke passed with
+image SHA `f9047581f3ab10c71f1e110b88ea833d0a5cd0c2f88a1ba8d4e9245aa91d2c49`.
+Normal High image has 309 changed pixels; the same temporary
+fixed close-camera probe used for the preceding face
+revisions (not shipped; camera-dependent smoke criterion
+not qualified there) changes 2,282 pixels, confined to
+x=467..638, y=344..428. Visual review shows shaped split
+toe walls and flattened hoof bases rather than two balls.
+This is a small visual correction, not final animal
+fidelity. Actual fixed-length quadruped articulation
+and distance-based contact gait remain follow-up work.
+
+Forced GLES2 produced the exact same High image. Orbit
+passed with 189 changed pixels; Medium touch, legacy-boar
+High and SDL software touch passed and are exactly the
+prior images (`1388b28032e3559448c2fe9c637528e7eb690da4681a36d04e6f14f0e438f4f7`,
+`339da88399dfeb0bed3dfc7194c62d6b16e558d262edc3eace34be80ec525f4e`,
+`b2843e516a2c5f374ec6bb91798029b1863c704e197b137e5bd0e92bad82d80a`).
+All three direct client regressions passed, including the
+headless mesh benchmark at 6,280 vertices and 22,275
+indices for the High sample.
+
+Measured 960×600 uncapped llvmpipe route, A=old hoof
+ellipsoids and B=cloven hooves, 30 warmed and 120 measured
+frames in ABBA and reverse order:
+
+| Run | Loop mean / p50 / p95 ms | Render query mean ms |
+|---|---:|---:|
+| A | 64.610 / 63.092 / 89.918 | 63.113 |
+| B | 34.605 / 33.060 / 43.047 | 34.217 |
+| B | 44.394 / 32.914 / 102.826 | 42.996 |
+| A | 40.448 / 36.507 / 67.751 | 40.025 |
+| B | 41.690 / 36.560 / 64.865 | 41.168 |
+| A | 50.387 / 43.134 / 98.609 | 49.311 |
+| A | 44.563 / 41.126 / 65.004 | 43.599 |
+| B | 39.585 / 36.757 / 58.411 | 38.975 |
+
+Camera/light references each fall 2,733,672 -> 2,607,720
+(-4.61%); other scene workloads and final simulation state
+x=0 z=4.300 yaw=.733 defeated=1 remain unchanged. A and B
+consistently repeat respective workload digests
+11062133910077073507 and 7208347505245228131, with
+119/120 queries completed on all eight runs. Loop means
+average 50.002 vs 40.069 ms, query 49.012 vs
+39.339, mesh CPU 2.901 vs 2.527 ms. Host
+variation is substantial, and the experiment cannot
+establish physical hardware FPS or a reliable speedup.
+All 960 measured frames exceed the 8.33 ms target.
+Keep the visually improved, smaller authored geometry.
