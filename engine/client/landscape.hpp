@@ -24,7 +24,7 @@ inline float valueNoise(float x,float z,std::uint32_t seed){
     const float u=smooth(x-ix),v=smooth(z-iz);
     return mix(mix(value(ix,iz),value(ix+1,iz),u),mix(value(ix,iz+1),value(ix+1,iz+1),u),v);
 }
-inline float height(float x,float z){
+inline float legacyHeight(float x,float z){
     if(!std::isfinite(x)||!std::isfinite(z))return 0;
     x=std::clamp(x,-160.f,160.f);z=std::clamp(z,-160.f,160.f);
     const float edge=std::max(std::abs(x),std::abs(z))-playable;
@@ -40,6 +40,37 @@ inline float height(float x,float z){
     const float rolling=1.15f+4.8f*a+1.75f*b+.65f*valueNoise(x*.13f,z*.13f,721);
     const float far=smooth((edge-30.f)/90.f)*(4.5f+11.f*crest*crest+8.f*c+2.f*b);
     return smooth(edge/24.f)*rolling+far;
+}
+// A broad original outer watershed, shaped from oblique ridge bands
+// with asymmetric flanks and weathered saddle breaks. Each band tapers
+// in both directions; the near field and its transition remain the
+// original terrain. The common height and triangulated-ground queries
+// ensure the static mesh, tree/rock placement and all render paths agree.
+inline float ridgeBand(float x,float z,float cx,float cz,float dx,float dz,
+                       float length,float windward,float lee,float lift){
+    const float u=(x-cx)*dx+(z-cz)*dz,v=-(x-cx)*dz+(z-cz)*dx;
+    const float bend=7.f*std::sin(u*.043f)+3.f*std::sin(u*.085f+.65f);
+    const float side=v-bend;
+    const float along=smooth(1.f-std::abs(u)/length);
+    const float flank=smooth(1.f-std::abs(side)/(side<0.f?windward:lee));
+    const float notch=.72f+.28f*valueNoise(u*.060f,0.f,6139);
+    return lift*along*flank*notch;
+}
+inline float height(float x,float z){
+    const float previous=legacyHeight(x,z);
+    if(!std::isfinite(x)||!std::isfinite(z))return previous;
+    x=std::clamp(x,-160.f,160.f);z=std::clamp(z,-160.f,160.f);
+    const float edge=std::max(std::abs(x),std::abs(z))-playable;
+    if(edge<=36.f)return previous;
+    const float ridge=std::max({
+        ridgeBand(x,z,-60.f,105.f,.9396926f,.3420201f,115.f,56.f,74.f,35.f),
+        ridgeBand(x,z,102.f,44.f,.3420201f,.9396926f,120.f,64.f,47.f,37.f),
+        ridgeBand(x,z,34.f,-114.f,.9063078f,-.4226183f,129.f,57.f,77.f,34.f),
+        ridgeBand(x,z,-112.f,-25.f,.4226183f,.9063078f,106.f,51.f,64.f,32.f)
+    });
+    const float foothill=previous*.62f;
+    const float target=foothill+ridge;
+    return mix(previous,target,smooth((edge-36.f)/35.f));
 }
 inline flora::Point normal(float x,float z){
     constexpr float h=.5f;

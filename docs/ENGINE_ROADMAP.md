@@ -5985,3 +5985,79 @@ path (8ed1a54c078e41f644ba3ef022b41a3601042dc028bcb18a1520b0bf185932f9
 and dbd18f3ca7fef92ea7f1c7314dbfa206194036165743b3d9ff87c38f70543cca).
 SDL touch passes. Asset-backed regression checks 665 complete
 mesh/range payloads and both independent imported-head tiers.
+
+### Original outer watershed silhouette
+
+The existing 288 m wide scenic backdrop now has four oblique,
+tapered ridge bands with asymmetrical flanks, curved spines and
+weathered saddle variation. These are original non-playable art,
+not a change to the canonical floor registry or to the 48×48 m
+playable square. The previous height function stays exact within
+60 m of the origin; a smooth envelope blends into the outer bands
+over the next 35 m. The stitched 2,088 triangle mesh and its 1,104
+unique grid samples are unchanged. The same common height and
+triangulated-ground queries still feed both quality tiers, fallback
+rendering, vegetation roots, scattered terrain props and distant
+forest placement. No new per-frame geometry generation or shader
+stage is introduced.
+
+The strict UBSan landscape test verifies 608 exactly preserved
+near-field heights, 315 outer samples displaced by more than 2 m,
+peak 27.99→42.22 m, shared edges, continuous ring and envelope joins,
+unit normals, actual triangle interpolation and deterministic sky
+and material samples. The valley sky factor now averages 189.22
+of 255 (minimum 119); the regression retains a minimum mean of
+185 to allow that intentional visual change. The distant forest
+tests still verify deterministic roots on the exact triangulated
+surface and conservative transformed bounds across both tree types.
+All 41 Release CTests (3.39 s), eight JS unit tests and isolated JS
+smoke pass.
+
+Actual controlled 960×600 normal and orbit captures increase the
+distant ridge silhouette without altering the foreground: 28,152
+and 51,202 pixels respectively differ by more than three RGB
+values, and neither image changes that threshold in its lower
+300 rows. The new normal GLES3 and forced GLES2 images agree
+byte-for-byte; the orbit agrees with culling disabled. This is a
+measured visual change within the existing scenic footprint, not
+a new traversable region or a claim of physical 120 FPS.
+
+Actual identical 240-frame route, software GLES offscreen:
+static submitted vertex sum 1,928,463→1,921,422 (-0.37%);
+static spans/API draws 10,208/860→10,838/860. Distant forest
+peak instances 57→52, peak triangles 1,212→1,394, peak API
+draws remain four, total instance bytes 56,184→38,376, peak
+impostors 53→49. Near actor, grass, fern, rock, canopy,
+shadow workloads and final simulation state match exactly.
+Submitted count digest 15119168481949482003→16734382550157456304.
+Normal GLES3/ES2 and uncull orbit captures pass, as do
+GPU and software SDL touch smoke.
+
+Uncapped 960×600 llvmpipe, 60 warm-up/240 measured frames,
+ABBA and reverse:
+
+| Mode | Mean loop ms | Mesh CPU mean ms | GPU query mean ms |
+|---|---:|---:|---:|
+| Old hills | 37.011 | 1.890 | 36.073 |
+| Watershed | 37.640 | 1.860 | 36.472 |
+| Watershed | 34.750 | 2.208 | 33.345 |
+| Old hills | 50.967 | 1.154 | 49.528 |
+| Watershed | 35.878 | 2.055 | 34.880 |
+| Old hills | 34.488 | 1.935 | 33.491 |
+| Old hills | 35.428 | 1.952 | 34.292 |
+| Watershed | 39.199 | 1.964 | 38.034 |
+
+Mean across runs trends 39.474→36.867 ms but median of run
+means 36.219→36.759 ms and reverse order are unfavorable;
+the old run with 50.967 ms is a noisy outlier. Mesh mean
+1.733→2.022 ms is worse. Keep the ridge for improved original
+scenic silhouette, unchanged mesh size, lower static vertex sum
+and unchanged API draw count, **not** for a claimed whole-frame
+speedup. All samples exceed 8.33 ms, with 239/240 GPU query
+coverage, and real-device cadence is still unverified.
+
+An isolated static-build run with horizon shading and the existing
+sample cache measured old 27.38/42.18 ms versus new 46.15/49.69 ms
+per build. The additional height evaluations therefore have a
+modest one-time startup cost in this host measurement; the cache
+still evaluates 1,104 unique samples instead of 6,264 per build.

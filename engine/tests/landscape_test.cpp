@@ -38,7 +38,7 @@ int main(int argc,char** argv){
     assert(mesh.size()==2088&&repeat.size()==mesh.size());
     using Edge=std::pair<std::pair<int,int>,std::pair<int,int>>;
     std::map<Edge,unsigned> edges;
-    double areaSum=0;float peak=0;
+    double areaSum=0;float peak=0,oldPeak=0;unsigned newRidgeSamples=0,nearSamples=0;
     std::set<std::pair<int,int>> paletteSamples;
     SampleCache oldCache(false),newCache(true),skyCache(true,true);
     unsigned changed=0,steepCount=0,gentleCount=0,skyChanged=0,minSky=255;
@@ -75,6 +75,11 @@ int main(int argc,char** argv){
             if(std::max(std::abs(a.x),std::abs(a.z))==playable)
                 assert(eroded.rgb==u.rgb);
             if(paletteSamples.insert({a.x,a.z}).second){
+                const auto priorHeight=legacyHeight(float(a.x),float(a.z));
+                oldPeak=std::max(oldPeak,priorHeight);
+                if(std::max(std::abs(a.x),std::abs(a.z))<=60){
+                    assert(priorHeight==u.p.y);++nearSamples;
+                }else newRidgeSamples+=std::abs(priorHeight-u.p.y)>2.f;
                 changed+=eroded.rgb!=u.rgb;skyChanged+=sky.sky!=255;minSky=std::min(minSky,unsigned(sky.sky));skyTotal+=sky.sky;
                 const double chroma=double(eroded.rgb[1])-eroded.rgb[0];
                 if(u.n.y<.84f){++steepCount;steepChroma+=chroma;}
@@ -115,7 +120,19 @@ int main(int argc,char** argv){
             assert(std::abs(f(.0001f)-f(-.0001f))<.001f);
         }
     }
-    assert(peak>22.f);
+    assert(peak>38.f&&peak<55.f&&peak>oldPeak+10.f);
+    assert(nearSamples>500&&newRidgeSamples>100);
+    // The ridge envelope fades smoothly from the exact prior near field,
+    // without a discontinuity. Sampling root heights on either side
+    // still lands on the stitched mesh rather than an analytic surface.
+    for(float side:{-1.f,1.f})for(int j=-59;j<=59;j++){
+        for(bool axis:{false,true}){
+            auto eval=[&](float d){return axis?height(side*(60.f+d),float(j)):height(float(j),side*(60.f+d));};
+            assert(std::abs(eval(.001f)-eval(-.001f))<.005f);
+        }
+    }
+    std::cout<<"Outer watershed: "<<nearSamples<<" exact near-field samples, "<<newRidgeSamples
+        <<" materially reshaped outer samples; old/new peak "<<oldPeak<<"/"<<peak<<" m PASS\n";
     assert(oldCache.evaluations==paletteSamples.size()&&newCache.evaluations==paletteSamples.size()&&skyCache.evaluations==paletteSamples.size());
     assert(paletteSamples.size()==1104&&changed>900&&steepCount>20&&gentleCount>200);
     assert(steepChroma/steepCount+8.<gentleChroma/gentleCount);
@@ -132,7 +149,7 @@ int main(int argc,char** argv){
     const float closed=horizonOcclusion(0,0,0,{0,1,0},bowl,144);
     const float open=horizonOcclusion(0,0,0,{0,1,0},ridge,144);
     assert(flat==0&&tilted<1e-12f&&open==0&&closed>.3f&&closed<.5f);
-    assert(skyChanged>850&&minSky>=100&&minSky<140&&skyTotal/paletteSamples.size()>190);
+    assert(skyChanged>850&&minSky>=100&&minSky<140&&skyTotal/paletteSamples.size()>185);
     std::cout<<"Baked sky visibility "<<skyChanged<<"/"<<paletteSamples.size()<<" changed, range "<<minSky
         <<"/255, mean "<<skyTotal/paletteSamples.size()<<"; flat/tilted/ridge/bowl obstruction "<<flat<<"/"
         <<tilted<<"/"<<open<<"/"<<closed<<"; exact geometry, alpha seam and cache PASS\n";
