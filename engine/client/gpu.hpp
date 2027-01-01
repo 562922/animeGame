@@ -169,7 +169,7 @@ class Gpu {
     struct GrassUniforms{GLint eye,right,up,forward,projection,wind,shadowQuality,shadowTexel,atmosphere,meadow,sky;} grassU{};
     dense_grass::Field grassField;
     dense_grass::Selection grassSelection;
-    bool grassReady{},activeDense{},grassLighting{},curvedGrass{true},woodlandSky{},fineGrass{},seamlessGrass{};
+    bool grassReady{},activeDense{},grassLighting{},curvedGrass{true},woodlandSky{},rootContact{true},fineGrass{},seamlessGrass{};
     std::size_t grassDraws{},grassInstances{},grassTriangles{},grassBytes{},grassUploads{},grassReuses{};
     GLuint stoneProgram{},stoneTextures[2]{};
     struct StoneUniforms{GLint eye,right,up,forward,projection,tier,shadow,shadowTexel,atmosphere;} stoneU{};
@@ -844,7 +844,7 @@ class Gpu {
     void initDense(){
         if(!gl.DrawInstanced||!gl.Divisor)return;
         try{
-            grassField=dense_grass::makeField(naturalMeadow,woodlandSky,seamlessGrass);
+            grassField=dense_grass::makeField(naturalMeadow,woodlandSky,seamlessGrass,rootContact);
             if(!dense_grass::validField(grassField))throw std::runtime_error("Invalid dense grass field");
             grassSelection.initialize(grassField.instances.size());
             const auto buildGrass=[&]{
@@ -1107,7 +1107,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1119,7 +1119,7 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;fineGrass=fineGrassRequested&&curvedGrass;seamlessGrass=seamlessGrassRequested&&naturalMeadow;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;rootContact=rootContactRequested;fineGrass=fineGrassRequested&&curvedGrass;seamlessGrass=seamlessGrassRequested&&naturalMeadow;terrainRejectRequested=terrainShadowReject;fastMeadowFrameRequested=fastMeadowFrame;
         if(splitMaterials){
             try{
                 actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));

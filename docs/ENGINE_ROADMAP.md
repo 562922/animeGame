@@ -6182,3 +6182,83 @@ Whole-loop means vary substantially even between identical builds;
 the mixed comparisons do not establish a reliable speed change.
 All samples exceed 8.33 ms, and no physical GPU or display timing
 is claimed.
+
+### Original woodland root-contact terrain
+
+The coarse flat meadow grid sampled tree-containing cells only at
+their distant corners. This flattened the existing sky-occlusion
+field around real trunk bases. The optional High contact path refines only eleven cells
+containing the existing nearby tree anchors. Each uses its four
+unchanged boundary corners, four inner-ring samples and the actual
+root coordinate. Twelve positively wound triangles replace the
+two old faces per cell. The surrounding mesh, field boundary, road,
+height, tree placement, collision and simulation stay exact.
+Muted brown soil/litter colors blend into the existing meadow
+palette at the ring and root. The existing quantized sky alpha is
+sampled on the new surface rather than adding a new shadow texture.
+All 11,035 dense tuft anchors, sizes, colors and LOD prefixes are
+unchanged; only the shared ambient alpha changes in refined cells.
+The same triangle barycentric interpolation is used when packing
+tuft alpha, so grass and ground retain their contact alignment.
+The coarse field remains the default after the measured performance
+comparison below. `--woodland-contact` enables the refinement,
+`--legacy-woodland-contact` explicitly disables it, and
+`--legacy-woodland-sky` still disables the broader sky field.
+
+The native unit test verifies 11 root coordinates, full old cell
+areas, positive winding, independent triangle centroid interpolation,
+and exact shared edge samples (within quantization). Anchor sky
+reductions total 516 byte levels compared with the coarse field.
+1,081 existing inset-layout and 1,085 default seamless-layout tuft
+alphas change, with all other instance attributes exact; on the
+inset layout, 9,949 samples outside the refined cells are exact.
+The real static-mesh smoke verifies 22 -> 132 local triangles,
+all other terrain/road/caster geometry exact, and lower/disabled
+paths identical. No new texture, per-frame sampling, passes, or
+grass geometry. Startup uses the existing cached coarse grid and
+eleven cached root patches.
+
+The actual 960×600 High gameplay normal/orbit samples differ from
+legacy in 2,707/6,849 pixels (1,337/4,193 above three color levels).
+A temporary fixed-camera root closeup showed a more continuous
+litter/ambient contact around the trunk, with 123,390 pixels changed
+(61,516 above three levels). The QA camera was not shipped; its
+fixed view does not meet the moving-camera gameplay smoke
+assertions, so those close captures are visual comparisons only.
+The unmodified shipping camera passed normal, orbit, legacy, forced
+GLES2, Medium touch and SDL software touch smoke. GLES3/GLES2 High
+captures agree exactly (`4ad1b646141211e9b3ae5b2785b669cff4084b5fbd25ca3e49d4e4d74ec9eb5d`);
+legacy contact matches previous main
+(`f1105fc3591036da0ac1349e72aac0271b8f82e81847c30762f100205fb8a525`),
+and Medium touch is also byte-exact to previous main.
+The strict C++17 client and revised UBSan dense-grass test pass;
+35 unchanged prior native unit/asset cases reran successfully,
+two copied asset comparisons and three direct client regressions
+passed. Eight JavaScript tests and isolated JS smoke pass.
+
+Paired offscreen Mesa llvmpipe GLES3 960×600 fixed-route measurements,
+30 warm-up and 120 measured frames, uncapped with VSync off:
+
+| Mode | Loop mean ms | Loop p50 ms | Loop p95 ms | GPU mean ms |
+|---|---:|---:|---:|---:|
+| Coarse | 70.535 | 62.969 | 117.127 | 69.060 |
+| Contact | 84.944 | 70.579 | 165.485 | 83.186 |
+| Contact | 59.918 | 39.861 | 133.459 | 58.211 |
+| Coarse | 54.037 | 44.957 | 94.875 | 53.091 |
+| Contact | 69.785 | 64.400 | 121.968 | 68.587 |
+| Coarse | 57.175 | 54.640 | 88.599 | 56.288 |
+| Coarse | 61.064 | 54.588 | 102.190 | 60.042 |
+| Contact | 56.526 | 53.717 | 78.464 | 55.687 |
+
+Static submitted vertices rise from 1,103,115 to 1,121,616
+(+1.68%), spans/API draws from 6,031/480 to 6,033/480; terrain
+specialization peak vertices 3,384 -> 3,624. All actor index
+counts, grass geometry/instance/upload counts, shadow/caster
+workloads, and route final x=0.000 z=4.300 yaw=0.733 defeated=1
+are identical. Submitted digest 726002799754149487 ->
+370536949403650976. Timing is noisy, but compared across both
+orders, the contact route averages 67.793 vs 60.703 ms and
+three of four neighboring comparisons are slower; keep the
+quality path opt-in pending further optimization and real-device
+validation. All frames exceed 8.33 ms; coverage 119/120 queries,
+no physical-device performance claim.

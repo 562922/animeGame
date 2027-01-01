@@ -117,6 +117,7 @@ int main(){
     }
     const auto field=makeField(),again=makeField(),occluded=makeField(true,true),uncolored=makeField(false,true);assert(validField(field)&&validField(again));
     const auto legacy=makeField(false);
+    const auto coarseOccluded=makeField(true,true,false,false);
     assert(validField(legacy)&&legacy.instances.size()==field.instances.size());
     unsigned changed=0,vergeShortened=0;
     for(std::size_t i=0;i<field.instances.size();i++){
@@ -175,9 +176,56 @@ int main(){
             for(float f:{.15f,.43f,.81f})for(float g:{.11f,.43f,.87f}){
                 const float a=sky(lo,float(row)),b=sky(hi,float(row)),c=sky(hi,float(row+4)),d=sky(lo,float(row+4));
                 const float expected=f>=g?a+(b-a)*f+(c-b)*g:a+(c-d)*f+(d-a)*g;
-                assert(std::abs(int(interpolatedSky(lo+(hi-lo)*f,float(row)+4.f*g))-int(std::round(expected)))<=1);
+                assert(std::abs(int(interpolatedSky(lo+(hi-lo)*f,float(row)+4.f*g,false))-int(std::round(expected)))<=1);
             }
         }
+    // Eleven independent refined cells exactly match the shared coarse
+    // boundary and cover their full old area. Compare every actual
+    // triangle centroid and the instance stream, not just anchor samples.
+    unsigned changedRoots=0,affectedTufts=0,exactTufts=0,rootSkyReduction=0;
+    for(unsigned k=0;k<contactCells().size();k++){
+        const auto& cell=contactCells()[k];const auto root=tree(k);
+        assert(contactCell(cell.x0,cell.z0)==&cell);
+        assert(cell.samples[8].p.x==root.x&&cell.samples[8].p.z==root.z);
+        assert(contactSky(cell,root.x,root.z)==sky(root.x,root.z));
+        const auto coarse=interpolatedSky(root.x,root.z,false);
+        assert(coarse>cell.samples[8].sky);
+        rootSkyReduction+=coarse-cell.samples[8].sky;
+        changedRoots+=cell.samples[8].rgb!=ground(root.x,root.z);
+        for(unsigned j=0;j<4;j++){
+            const auto& a=cell.samples[j];
+            assert(a.rgb==ground(a.p.x,a.p.z)&&a.sky==sky(a.p.x,a.p.z));
+        }
+        float area=0.f;
+        for(const auto& f:contactFaces){
+            const auto& a=cell.samples[f[0]];const auto& b=cell.samples[f[1]];const auto& c=cell.samples[f[2]];
+            const float doubleArea=cross2(a.p,b.p,c.p);
+            assert(doubleArea>0.f);
+            area+=.5f*doubleArea;
+            const float x=(a.p.x+b.p.x+c.p.x)/3.f,z=(a.p.z+b.p.z+c.p.z)/3.f;
+            const auto expected=std::round((float(a.sky)+b.sky+c.sky)/3.f);
+            assert(std::abs(int(interpolatedSky(x,z))-int(expected))<=1);
+        }
+        assert(std::abs(area-(cell.x1-cell.x0)*(cell.z1-cell.z0))<1e-4f);
+        for(float t:{0.f,.13f,.31f,.66f,.89f,1.f}){
+            for(const auto p:std::array<ContactPoint,4>{{
+                    {landscape::mix(cell.x0,cell.x1,t),cell.z0},{cell.x1,landscape::mix(cell.z0,cell.z1,t)},
+                    {landscape::mix(cell.x0,cell.x1,t),cell.z1},{cell.x0,landscape::mix(cell.z0,cell.z1,t)}}})
+                assert(std::abs(int(contactSky(cell,p.x,p.z))-int(interpolatedSky(p.x,p.z,false)))<=1);
+        }
+    }
+    assert(changedRoots==11&&rootSkyReduction>100);
+    for(unsigned i=0;i<occluded.instances.size();i++){
+        const auto& a=occluded.instances[i];const auto& b=coarseOccluded.instances[i];
+        assert(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.width==b.width&&a.height==b.height&&a.r==b.r&&a.g==b.g&&a.b==b.b&&a.cs==b.cs&&a.sn==b.sn);
+        const auto inside=std::find_if(contactCells().begin(),contactCells().end(),[&](const auto& cell){
+            return a.x>cell.x0&&a.x<cell.x1&&a.z>cell.z0&&a.z<cell.z1;});
+        if(inside==contactCells().end()){assert(a.a==b.a);++exactTufts;}
+        else affectedTufts+=a.a!=b.a;
+    }
+    assert(affectedTufts>100&&exactTufts>9000);
+    std::cout<<"Root contact: 11 local cells, root sky reduction sum "<<rootSkyReduction
+        <<"; "<<affectedTufts<<" changed tuft alphas, "<<exactTufts<<" exact outside; triangle/edge parity PASS\n";
     for(float sign:{-1.f,1.f})for(float x:columns)for(float z:{-20.31f,-6.4f,3.1f,18.7f})
         assert(std::abs(int(interpolatedSky(sign*x-.0001f,z))-int(interpolatedSky(sign*x+.0001f,z)))<=1);
     for(int a=-24;a<=24;a++)assert(sky(3.6f,float(a))==255&&sky(-3.6f,float(a))==255&&
@@ -212,10 +260,10 @@ int main(){
         }
     }
     const auto seamless=makeField(true,true,true),seamlessAgain=makeField(true,true,true),
-        legacySeamless=makeField(false,true,true);
-    assert(validField(seamless)&&validField(seamlessAgain)&&validField(legacySeamless));
+        legacySeamless=makeField(false,true,true),coarseSeamless=makeField(true,true,true,false);
+    assert(validField(seamless)&&validField(seamlessAgain)&&validField(legacySeamless)&&validField(coarseSeamless));
     assert(seamless.instances.size()==occluded.instances.size());
-    unsigned legacySeamRoots=0,newSeamRoots=0,shifted=0;
+    unsigned legacySeamRoots=0,newSeamRoots=0,shifted=0,seamContactChanged=0;
     const auto onSeam=[](const Instance& i){
         float distance=100.f;
         for(int k=1;k<6;++k)distance=std::min(distance,std::abs(std::abs(i.x)-(4.05f+3.2f*k)));
@@ -235,6 +283,10 @@ int main(){
                     x.r==y.r&&x.g==y.g&&x.b==y.b&&x.a==y.a;
             };
             assert(sameInstance(a,b)&&sameInstance(legacy,uncoloredOriginal));
+            auto coarse=coarseSeamless.instances[i];
+            assert(coarse.a==interpolatedSky(a.x,a.z,false));
+            seamContactChanged+=coarse.a!=a.a;
+            coarse.a=a.a;assert(sameInstance(a,coarse));
             assert(a.cs==c.cs&&a.sn==c.sn&&a.y==c.y&&a.a==interpolatedSky(a.x,a.z));
             legacySeamRoots+=onSeam(c);newSeamRoots+=onSeam(a);
             shifted+=a.x!=c.x||a.z!=c.z;
@@ -248,6 +300,8 @@ int main(){
             }
         }
     }
+    assert(seamContactChanged>100);
+    std::cout<<"Seamless root contact: "<<seamContactChanged<<" alpha-only changes; exact anchors, dimensions and colors PASS\n";
     assert(legacySeamRoots==0&&newSeamRoots>seamless.instances.size()/10&&shifted==seamless.instances.size());
     std::cout<<"Seamless High meadow: "<<shifted<<" relocated roots, interior seam strip roots "<<legacySeamRoots<<" -> "<<newSeamRoots
         <<"; same anchor count/order/tier prefixes, safe boundary and conservative bounds PASS\n";

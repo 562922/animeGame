@@ -129,7 +129,7 @@ inline CullPoint transformed(const Instance& i,Point p){
     return {i.x+i.width*(i.cs*p.x+i.sn*p.z),i.y+i.height*p.y,i.z+i.width*(-i.sn*p.x+i.cs*p.z)};
 }
 inline void addInstance(Field& f,Patch& patch,float x0,float x1,float z0,float z1,unsigned cell,unsigned sub,std::uint32_t seed,bool natural,bool woodlandSky,bool seamless=false,
-                        float left=.32f,float right=.32f,float bottom=.32f,float top=.32f){
+                        float left=.32f,float right=.32f,float bottom=.32f,float top=.32f,bool rootContact=true){
     const auto h=seed+cell*409u+sub*71u;
     constexpr float inset=.32f;
     // Old patches independently leave .64 m of empty ground along
@@ -161,7 +161,7 @@ inline void addInstance(Field& f,Patch& patch,float x0,float x1,float z0,float z
     }
     if(natural){const auto t=meadow_palette::tuft(i.x,i.z,{i.r,i.g,i.b});
         i.width*=t.width;i.height*=t.height;i.r=t.color[0];i.g=t.color[1];i.b=t.color[2];
-        if(woodlandSky)i.a=meadow_palette::interpolatedSky(i.x,i.z);
+        if(woodlandSky)i.a=meadow_palette::interpolatedSky(i.x,i.z,rootContact);
     }
     f.instances.push_back(i);
     if(seamless){
@@ -208,7 +208,7 @@ inline void addInstance(Field& f,Patch& patch,float x0,float x1,float z0,float z
         patch.bounds.include({i.x-r,i.y,i.z-r});patch.bounds.include({i.x+r,i.y+i.height,i.z+r});
     }
 }
-inline Field makeField(bool natural=true,bool woodlandSky=false,bool seamless=false){
+inline Field makeField(bool natural=true,bool woodlandSky=false,bool seamless=false,bool rootContact=true){
     seamless=seamless&&natural;
     Field f;f.patches.reserve(patchCount);f.instances.reserve(patchCount*maxHigh);
     for(int sign:{-1,1})for(int ix=0;ix<6;ix++)for(int iz=0;iz<12;iz++){
@@ -227,7 +227,7 @@ inline Field makeField(bool natural=true,bool woodlandSky=false,bool seamless=fa
         for(unsigned c=0;c<cells;c++){
             if(c&&random(seed+c*313u+17)>density)continue;
             preferred[c]=int(hash(seed+c*313u)%4u);
-            addInstance(f,p,x0,x1,z0,z1,c,unsigned(preferred[c]),seed,natural,woodlandSky,seamless,left,right,bottom,top);
+            addInstance(f,p,x0,x1,z0,z1,c,unsigned(preferred[c]),seed,natural,woodlandSky,seamless,left,right,bottom,top,rootContact);
         }
         p.low=f.instances.size()-p.first;
         std::array<unsigned,maxHigh-maxLow> extras{};unsigned extraCount=0;
@@ -242,7 +242,7 @@ inline Field makeField(bool natural=true,bool woodlandSky=false,bool seamless=fa
             const auto ha=hash(seed+a*971u+173),hb=hash(seed+b*971u+173);
             return ha==hb?a<b:ha<hb;
         });
-        for(unsigned i=0;i<extraCount;i++)addInstance(f,p,x0,x1,z0,z1,extras[i]/4,extras[i]%4,seed,natural,woodlandSky,seamless,left,right,bottom,top);
+        for(unsigned i=0;i<extraCount;i++)addInstance(f,p,x0,x1,z0,z1,extras[i]/4,extras[i]%4,seed,natural,woodlandSky,seamless,left,right,bottom,top,rootContact);
         p.high=f.instances.size()-p.first;
         if(!seamless)p.lodBounds=p.bounds;
         f.patches.push_back(p);

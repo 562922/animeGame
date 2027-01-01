@@ -87,7 +87,7 @@ inline constexpr std::array<float,8> columns{3.6f,4.6f,6.f,9.f,12.f,16.f,20.f,24
 // Broad, static sky occlusion from the nearby woodland canopy and root
 // zone. The radial envelope is an artistic approximation of overhead
 // cover, not a directional shadow or a replacement for the live map.
-// Fade at both the road and the playable boundary; no new terrain faces.
+// Fade at both the road and the playable boundary.
 inline std::uint8_t sky(float x,float z){
     const float fade=boundary(x,z)*landscape::smooth((std::abs(x)-3.6f)/4.f);
     float blocked=0.f;
@@ -101,19 +101,83 @@ inline std::uint8_t sky(float x,float z){
     }
     return std::uint8_t(std::round(255.f*(1.f-blocked*fade)));
 }
+// Local root-contact cells reuse the four existing corner samples.
+// Only eleven tree-containing cells receive an inner ring and root
+// sample; neighboring edges remain the exact old two-vertex edge.
+// No ground-height, collision, texture or per-frame shader change.
+struct ContactPoint{float x,z;};
+struct ContactSample{ContactPoint p;flora::Rgb rgb;std::uint8_t sky;};
+struct ContactCell{
+    std::array<ContactSample,9> samples{};
+    float x0{},x1{},z0{},z1{};
+};
+inline constexpr std::array<std::array<unsigned,3>,12> contactFaces{{
+    {{0,1,5}},{{0,5,4}},{{1,2,6}},{{1,6,5}},
+    {{2,3,7}},{{2,7,6}},{{3,0,4}},{{3,4,7}},
+    {{4,5,8}},{{5,6,8}},{{6,7,8}},{{7,4,8}}
+}};
+inline const std::array<ContactCell,11>& contactCells(){
+    static const auto cells=[]{
+        std::array<ContactCell,11> result{};
+        for(unsigned i=0;i<result.size();i++){
+            const auto t=tree(i);auto& c=result[i];
+            const auto it=std::upper_bound(columns.begin(),columns.end(),std::abs(t.x));
+            const float sign=t.x<0.f?-1.f:1.f;
+            c.x0=std::min(sign*it[-1],sign*(*it));c.x1=std::max(sign*it[-1],sign*(*it));
+            c.z0=std::floor(t.z*.25f)*4.f;c.z1=c.z0+4.f;
+            const std::array<ContactPoint,4> corners{{{c.x0,c.z0},{c.x1,c.z0},{c.x1,c.z1},{c.x0,c.z1}}};
+            const auto sample=[](ContactPoint p,float litter){
+                auto rgb=ground(p.x,p.z);
+                constexpr std::array<float,3> rootSoil{81.f,75.f,46.f};
+                for(unsigned k=0;k<3;k++)rgb[k]=std::uint8_t(std::round(landscape::mix(rgb[k],rootSoil[k],litter)));
+                return ContactSample{p,rgb,sky(p.x,p.z)};
+            };
+            for(unsigned j=0;j<4;j++){
+                c.samples[j]=sample(corners[j],0.f);
+                // Fixed fractional ring inside the cell: the four
+                // corner-to-root segments set continuous contact extent.
+                const ContactPoint q{landscape::mix(t.x,corners[j].x,.34f),
+                    landscape::mix(t.z,corners[j].z,.34f)};
+                c.samples[j+4]=sample(q,.26f);
+            }
+            c.samples[8]=sample({t.x,t.z},.67f);
+        }
+        return result;
+    }();
+    return cells;
+}
+inline const ContactCell* contactCell(float x0,float z0)noexcept{
+    for(const auto& c:contactCells())if(c.x0==x0&&c.z0==z0)return &c;
+    return nullptr;
+}
+inline float cross2(ContactPoint a,ContactPoint b,ContactPoint c)noexcept{
+    return (b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x);
+}
+inline std::uint8_t contactSky(const ContactCell& c,float x,float z)noexcept{
+    const ContactPoint p{x,z};
+    for(const auto& f:contactFaces){
+        const auto& a=c.samples[f[0]];const auto& b=c.samples[f[1]];const auto& d=c.samples[f[2]];
+        const float area=cross2(a.p,b.p,d.p);
+        const float wa=cross2(p,b.p,d.p)/area,wb=cross2(a.p,p,d.p)/area,wc=1.f-wa-wb;
+        if(wa>=-1e-5f&&wb>=-1e-5f&&wc>=-1e-5f)
+            return std::uint8_t(std::clamp(std::round(wa*a.sky+wb*b.sky+wc*d.sky),0.f,255.f));
+    }
+    return 255; // outside the patch; finite interior always selects one face
+}
 // Grass uses the same triangulated, quantized vertex field as the
 // opaque ground. No independently sampled dark rings, seam or new
 // per-instance data: the existing color alpha holds this factor.
-inline std::uint8_t interpolatedSky(float x,float z){
+inline std::uint8_t interpolatedSky(float x,float z,bool contact=true){
     const float ax=std::abs(x);
     if(ax<=columns.front()||ax>=columns.back()||std::abs(z)>=24.f)return 255;
     const auto it=std::upper_bound(columns.begin(),columns.end(),ax);
     const float sign=x<0.f?-1.f:1.f;
     const float x0=std::min(sign*it[-1],sign*(*it)),x1=std::max(sign*it[-1],sign*(*it));
     const float z0=std::floor(z*.25f)*4.f;
+    if(contact)if(const auto* root=contactCell(x0,z0))return contactSky(*root,x,z);
     const float u=(x-x0)/(x1-x0),v=(z-z0)*.25f;
-    // Bake the same 208 vertex values once; all 11,035 tuft lookups
-    // are four byte reads rather than repeated canopy evaluations.
+    // Bake the same 208 coarse vertex values once. Ordinary cells
+    // use four byte reads; contact cells use cached ring samples.
     static const auto grid=[]{
         std::array<std::array<std::array<std::uint8_t,13>,columns.size()>,2> values{};
         for(unsigned side=0;side<2;side++)for(unsigned col=0;col<columns.size();col++)
