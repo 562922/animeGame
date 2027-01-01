@@ -6120,3 +6120,65 @@ running QA). This is startup-only work with the same 1,104 cached
 samples, not a reliable startup speedup; it does not execute per frame.
 The `--legacy-hill-palette` High capture also matches prior main
 byte-for-byte (`2ce9cf1653f1a4463aa38fe89856134a80d608ed2eae27b2885ad4180f44ca55`).
+
+### Original padded under-jacket and rolled neckline
+
+The High crafted character now wears an original fitted woven
+under-jacket with a folded, asymmetric raised fabric collar, replacing
+the solid capped torso profile. Six ten-sector rings join in one
+surface; the front of the neckline sits lower than the back, and the
+last inward ring forms a real open hem. The underlying garment follows
+the existing upper-body rig while the head keeps its attached
+counter-rotation. It has separate living and fallen tints, matching UV
+seams and shared normals. The lower body, armor, weapons, head asset,
+gait, collision and combat mechanics are not changed. Lower detail and
+the non-crafted player continue through the prior exact profile path.
+
+The original seven-ring profile submitted 77 vertices and 100 faces;
+the padded mesh uses 66 vertices and the same 100 faces. Both life
+variants are cached once; no added render pass, texture or shader.
+Mesh validation checks exact UV seam, matching geometry in both life
+states, bounded aperture and inward rolled lip, finite unit normals
+and positively wound nondegenerate faces. The existing actual client
+pose-grid, rig, CPU/index parity, imported-head and cache checks pass.
+At 960×600 High the normal gameplay frame changes 85 pixels (81
+above three RGB levels), localized to the 14×11-pixel upper garment
+and neck. The raised woven collar is visible in the capture, not a
+new player silhouette or a new source-derived costume. At this
+ordinary distance the change is necessarily small; it is not a
+major visual-fidelity milestone.
+
+The actual High GLES3 and forced GLES2 captures agree byte-for-byte
+(`f1105fc3591036da0ac1349e72aac0271b8f82e81847c30762f100205fb8a525`).
+Medium touch remains byte-identical to prior main
+(`1388b28032e3559448c2fe9c637528e7eb690da4681a36d04e6f14f0e438f4f7`).
+Software SDL touch passed. The strict C++17 client was rebuilt; 36
+unchanged native test/asset cases from the previously UBSan-compiled
+parent were rerun, two asset-copy comparisons passed, and all three
+direct client regressions (mesh benchmark, actor cache, input edges)
+passed. Eight JS unit tests and isolated JS smoke passed. No CTest
+claim is made on this host.
+
+Paired offscreen Mesa llvmpipe GLES3 960×600 route, 30 warm-up and
+120 measured frames, uncapped and VSync disabled:
+
+| Mode | Loop mean ms | Loop p50 ms | Loop p95 ms | GPU mean ms |
+|---|---:|---:|---:|---:|
+| Prior | 62.847 | 53.669 | 140.474 | 61.922 |
+| Jacket | 69.833 | 62.275 | 118.757 | 68.750 |
+| Jacket | 87.234 | 79.226 | 146.868 | 85.107 |
+| Prior | 87.656 | 81.846 | 135.684 | 86.549 |
+| Jacket | 67.309 | 56.947 | 120.929 | 65.998 |
+| Prior | 90.170 | 85.810 | 141.327 | 89.216 |
+| Prior | 82.241 | 70.518 | 155.137 | 80.744 |
+| Jacket | 91.857 | 88.567 | 136.471 | 90.737 |
+
+Each run has the same submitted-count digest 726002799754149487,
+camera/light index sums 2,952,120/2,952,120, 1,103,115 static
+vertices, 6,031 spans and 480 API draws, route x=0.000 z=4.300
+yaw=0.733 defeated=1, and 119/120 GPU query coverage. Retained
+player-chunk mesh capacity decreases from 167,952 to 167,336 bytes.
+Whole-loop means vary substantially even between identical builds;
+the mixed comparisons do not establish a reliable speed change.
+All samples exceed 8.33 ms, and no physical GPU or display timing
+is claimed.

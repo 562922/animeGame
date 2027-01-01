@@ -661,6 +661,50 @@ public:
         if(std::isfinite(longitudinal)&&longitudinal>.001f)
             sculptImpl<true>(shape,anchor,material,axes,longitudinal);
     }
+    // Original folded padded under-jacket. Its raised neckline has an
+    // inward-facing rolled hem rather than a solid disc intersecting the
+    // head. Lower rings tuck inside the existing armor and belt.
+    static Sculpt makePaddedJacket(Color cloth){
+        constexpr unsigned sectors=10,rows=6;
+        struct ClothRing{float y,x,z,offset,fold,dip;float tint;};
+        constexpr std::array<ClothRing,rows> rings{{
+            {.985f,.171f,.119f,0.f,0.f,0.f,.90f},
+            {1.19f,.193f,.134f,.005f,.004f,.87f,.94f},
+            {1.400f,.234f,.130f,0.f,.003f,1.f,1.f},
+            {1.482f,.112f,.104f,-.021f,.005f,.16f,.93f},
+            {1.549f,.099f,.098f,-.023f,.003f,.98f,1.14f},
+            {1.544f,.075f,.080f,-.024f,.002f,.98f,.82f}
+        }};
+        const auto position=[&](unsigned row,unsigned j){
+            const auto& r=rings[row];
+            const float a=aincrad_render::poseTau*float(j%sectors)/sectors;
+            const float co=std::cos(a),si=std::sin(a);
+            const float fold=r.fold*std::cos(5.f*a+.4f*float(row));
+            return Vec3{(r.x+fold)*co,r.y-r.dip*.021f*si,
+                r.offset+(r.z+fold)*si};
+        };
+        Sculpt out;
+        for(unsigned row=0;row<rows;row++)for(unsigned j=0;j<=sectors;j++){
+            const auto p=position(row,j);
+            const auto tangent=position(row,j+1)-position(row,j+sectors-1);
+            const auto lo=row?norm(p-position(row-1,j)):norm(position(row+1,j)-p);
+            const auto hi=row+1<rows?norm(position(row+1,j)-p):lo;
+            const auto n=norm(cross(lo+hi,tangent));
+            const float a=aincrad_render::poseTau*float(j%sectors)/sectors;
+            const float tint=rings[row].tint*(1.f+.055f*std::cos(5.f*a+.4f*float(row)));
+            out.v.push_back({p,n,shade(cloth,tint),{float(j)/sectors,(rings[row].y-rings.front().y)/(rings[4].y-rings.front().y)}});
+        }
+        for(unsigned row=0;row+1<rows;row++)for(unsigned j=0;j<sectors;j++){
+            const unsigned a=row*(sectors+1)+j,b=a+1,d=a+sectors+1,c=d+1;
+            out.f.push_back({a,b,c});out.f.push_back({a,c,d});
+        }
+        return out;
+    }
+    void paddedJacket(float bob,bool alive,Surface woven){
+        static const auto living=makePaddedJacket({54,73,83,255});
+        static const auto fallen=makePaddedJacket({101,101,103,255});
+        sculpt(alive?living:fallen,{0,bob,0},woven);
+    }
     // Original shoes. The perimeter describes an actual rounded toe,
     // narrow heel and broad ball, rather than an elongated ellipse.
     // A flat sole, bevel, vamp and ankle opening fit the gait's existing
@@ -1501,7 +1545,8 @@ void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool de
         }
     }
     m.profile({0,bob,0},{},trousers,woven,{{.81f,0,0,0},{.88f,.185f,.13f,0},{.99f,.197f,.137f,0},{1.08f,.16f,.125f,0},{1.12f,0,0,0}});
-    upper.profile({0,bob,0},{},cloth,woven,{{.96f,0,0,0},{1.01f,.174f,.12f,0},{1.13f,.177f,.127f,0},
+    if(detailed&&crafted)upper.paddedJacket(bob,snapshot.life==Life::Alive,woven);
+    else upper.profile({0,bob,0},{},cloth,woven,{{.96f,0,0,0},{1.01f,.174f,.12f,0},{1.13f,.177f,.127f,0},
         {1.29f,.224f,.148f,.008f},{1.40f,.239f,.132f,0},{1.48f,.135f,.088f,0},{1.52f,0,0,0}});
     // Fitted chest/back and overlapping lower armor bands, with a belt.
     const bool sculptArmor=detailed&&crafted&&fittedCuirass;
@@ -2925,6 +2970,41 @@ bool cuirassPoseSmoke(){
         else if(topology!=ai.indices)return false;
     }
     std::cout<<"Fitted cuirass: 238 local vertices, 384 triangles, eight poses; 24 fewer triangles; seam/winding, CPU/index parity and other materials/legacy/lower tiers exact\n";
+    return true;
+}
+bool paddedJacketSmoke(){
+    const auto living=ModelBuilder::makePaddedJacket({54,73,83,255});
+    const auto fallen=ModelBuilder::makePaddedJacket({101,101,103,255});
+    constexpr unsigned stride=11;
+    if(living.v.size()!=66||living.f.size()!=100||living.f!=fallen.f||living.v.size()!=fallen.v.size())return false;
+    for(unsigned i=0;i<living.v.size();i++){
+        const auto& a=living.v[i];const auto& b=fallen.v[i];
+        if(dot(a.p-b.p,a.p-b.p)!=0.f||dot(a.n-b.n,a.n-b.n)!=0.f||a.uv!=b.uv||
+            std::abs(dot(a.n,a.n)-1.f)>.002f||a.uv[0]<0.f||a.uv[0]>1.f||a.uv[1]<0.f||a.uv[1]>1.f||
+            a.color.r==b.color.r||a.color.a!=255||b.color.a!=255)return false;
+    }
+    for(unsigned row=0;row<6;row++){
+        const auto& a=living.v[row*stride];const auto& b=living.v[row*stride+10];
+        if(dot(a.p-b.p,a.p-b.p)!=0.f||dot(a.n-b.n,a.n-b.n)!=0.f||
+            a.uv[0]!=0.f||b.uv[0]!=1.f||a.uv[1]!=b.uv[1])return false;
+    }
+    for(const auto& f:living.f){
+        const auto& a=living.v[f[0]];const auto& b=living.v[f[1]];const auto& c=living.v[f[2]];
+        const auto n=cross(c.p-a.p,b.p-a.p);
+        if(dot(n,n)<=1e-14f||dot(n,a.n+b.n+c.n)<=0.f)return false;
+    }
+    // The final ring is inside the rolled lip and remains a real
+    // aperture in every angular station, including the UV seam.
+    for(unsigned j=0;j<stride;j++){
+        const auto& outer=living.v[4*stride+j].p;
+        const auto& inner=living.v[5*stride+j].p;
+        const Vec3 center{0,inner.y,-.024f};
+        const Vec3 radial{inner.x,0,inner.z-center.z};
+        const Vec3 outerRadial{outer.x,0,outer.z-center.z};
+        if(inner.y<1.52f||inner.y>1.57f||dot(radial,radial)<.0045f||
+           dot(radial,radial)>=dot(outerRadial,outerRadial)||inner.y>=outer.y)return false;
+    }
+    std::cout<<"Padded jacket: 66 vertices, 100 triangles, exact seam, open rolled hem, two life tints\n";
     return true;
 }
 bool craftedPoseSmoke(){
@@ -4535,7 +4615,7 @@ int main(int argc,char** argv){
     };
     if(bench.frames){const int result=runBenchmark(app,w,r,gpu.get(),bench,swapSetResult);cleanup();return result;}
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
-    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(staticRangeSmoke(app.renderScratch.highTerrain)&&curbMeshSmoke()&&wornRoadMeshSmoke()&&fittedVambracePoseSmoke()&&fittedPauldronPoseSmoke()&&fittedTassetPoseSmoke()&&fittedGlovePoseSmoke()&&fittedBootPoseSmoke()&&torsoRigPoseSmoke()&&articulatedArmPoseSmoke()&&contactGaitPoseSmoke()&&cuirassPoseSmoke()&&craftedPoseSmoke()&&adaptiveActorSmoke()&&actorWorldCacheSmoke(app.renderScratch,app.importedHead?&*app.importedHead:nullptr,app.compactHead?&*app.compactHead:nullptr)&&(!app.importedHead||(humanEyeTagSmoke(*app.importedHead)&&importedHeadPoseSmoke(*app.importedHead)&&riggedHeadEnvelopeSmoke(*app.importedHead)))&&(!app.compactHead||(humanEyeTagSmoke(*app.compactHead)&&importedHeadPoseSmoke(*app.compactHead)&&riggedHeadEnvelopeSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(staticRangeSmoke(app.renderScratch.highTerrain)&&curbMeshSmoke()&&wornRoadMeshSmoke()&&fittedVambracePoseSmoke()&&fittedPauldronPoseSmoke()&&fittedTassetPoseSmoke()&&fittedGlovePoseSmoke()&&fittedBootPoseSmoke()&&torsoRigPoseSmoke()&&articulatedArmPoseSmoke()&&contactGaitPoseSmoke()&&cuirassPoseSmoke()&&paddedJacketSmoke()&&craftedPoseSmoke()&&adaptiveActorSmoke()&&actorWorldCacheSmoke(app.renderScratch,app.importedHead?&*app.importedHead:nullptr,app.compactHead?&*app.compactHead:nullptr)&&(!app.importedHead||(humanEyeTagSmoke(*app.importedHead)&&importedHeadPoseSmoke(*app.importedHead)&&riggedHeadEnvelopeSmoke(*app.importedHead)))&&(!app.compactHead||(humanEyeTagSmoke(*app.compactHead)&&importedHeadPoseSmoke(*app.compactHead)&&riggedHeadEnvelopeSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
     bool motionTrace=true;unsigned smoothSamples=0,turnSamples=0;float previousPresentedZ=0,previousPresentedYaw=0;
     while(app.running){
         const int scripted=motionSmoke?frame/2:frame;
