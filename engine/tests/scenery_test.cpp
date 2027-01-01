@@ -1,4 +1,5 @@
 #include "../client/scenery.hpp"
+#include "../client/understory.hpp"
 #include <cassert>
 #include <iostream>
 #include <map>
@@ -122,6 +123,56 @@ int main(){
     for(unsigned n:families)assert(n>=6);
     std::cout<<"Original wildflower families cream/gold/violet: "<<families[0]<<"/"<<families[1]<<"/"<<families[2]
         <<"; all 72 refined blooms preserve anchors and caster policy; legacy/refined high scenery="<<legacyTotal<<"/"<<total[1]<<"\n";
+    const auto scrub=understory::patches(),repeatScrub=understory::patches();
+    assert(scrub.size()==understory::patchCount&&scrub.size()==repeatScrub.size());
+    unsigned roots=0,raised=0,seatSamples=0;float closest=100.f,maxRimGap=-1.f;
+    for(unsigned i=0;i<scrub.size();++i){
+        const auto& p=scrub[i];const auto& q=repeatScrub[i];
+        assert(p.x==q.x&&p.z==q.z&&p.scale==q.scale&&p.seed==q.seed);
+        for(unsigned j=0;j<i;++j)assert(std::hypot(p.x-scrub[j].x,p.z-scrub[j].z)>=
+            1.4f*(p.scale+scrub[j].scale)+1.4f-.00001f);
+        const auto m=understory::mesh(p),n=understory::mesh(q);
+        assert(m.size()==understory::facesPerPatch&&m.size()==n.size());
+        for(unsigned j=0;j<m.size();++j){
+            const auto& f=m[j];const auto& g=n[j];
+            const auto normal=cross(f.points[2]-f.points[0],f.points[1]-f.points[0]);
+            assert(dot(normal,normal)>1e-8f&&f.surface==Surface::Foliage&&!f.castsShadow&&f.smooth);
+            assert(f.color==g.color&&f.uv==g.uv);
+            for(unsigned k=0;k<3;++k){
+                const auto low=f.points[k],next=f.points[(k+1)%3];
+                if(low.y<landscape::ground(low.x,low.z)&&next.y<landscape::ground(next.x,next.z)){
+                    for(unsigned b=1;b<8;++b){
+                        const auto sample=low*(1.f-float(b)/8.f)+next*(float(b)/8.f);
+                        const float delta=sample.y-landscape::ground(sample.x,sample.z);
+                        assert(delta<0.f&&delta>-.12f);maxRimGap=std::max(maxRimGap,delta);++seatSamples;
+                    }
+                }
+                const auto pos=f.points[k],same=g.points[k],direction=f.normals[k];
+                assert(pos.x==same.x&&pos.y==same.y&&pos.z==same.z);
+                assert(std::abs(dot(direction,direction)-1.f)<.001f&&dot(normal,direction)>-.015f);
+                assert(std::isfinite(f.uv[k][0])&&std::isfinite(f.uv[k][1]));
+                const float edge=std::max(std::abs(pos.x),std::abs(pos.z));
+                closest=std::min(closest,edge);
+                assert(edge>26.f&&edge<42.f&&std::abs(pos.x)>5.8f);
+                const float gap=pos.y-landscape::ground(pos.x,pos.z);
+                assert(gap>=-.046f&&gap<1.8f);
+                if(gap<0.f){assert(std::abs(gap+.045f)<.00001f);++roots;}
+                else {assert(gap>.05f);++raised;}
+                for(const auto& rock:a)if(rock.kind==Kind::Boulder)
+                    assert(std::hypot(pos.x-rock.x,pos.z-rock.z)>rock.scale*2.f);
+                for(unsigned l=0;l<backdrop_woodland::count;++l){
+                    const auto tree=backdrop_woodland::plot(l,true);
+                    assert(std::hypot(pos.x-tree.x,pos.z-tree.z)>tree.scale*.95f);
+                }
+            }
+        }
+    }
+    assert(roots==scrub.size()*understory::lobes*understory::sides*3&&
+        raised==scrub.size()*understory::facesPerPatch*3-roots);
+    assert(seatSamples==scrub.size()*understory::lobes*understory::sides*7);
+    std::cout<<"Understory: "<<scrub.size()<<" original scenic patches, "<<roots<<" seated basal corners, "
+        <<raised<<" elevated corners, "<<seatSamples<<" rim samples (max gap "<<maxRimGap
+        <<" m), boundary clearance "<<closest<<" m, rock/tree clearance and repeatability PASS\n";
     assert(casters[0]<casters[1]&&casters[1]<total[1]);
     std::cout<<"Deterministic scenery, road/boundary clearance, material/caster policy, normals and budgets PASS: "<<total[0]<<"/"<<total[1]<<" faces, "<<casters[0]<<"/"<<casters[1]<<" casters\n";
 }
