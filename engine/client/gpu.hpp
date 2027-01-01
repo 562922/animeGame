@@ -113,7 +113,7 @@ struct Gl {
 class Gpu {
     Gl gl;
     GpuTimer timer;
-    GLuint program{},shadowProgram{},skyProgram{},blitProgram{},uiProgram{},quad{},treeMesh{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
+    GLuint program{},shadowProgram{},skyProgram{},blitProgram{},edgeResolveProgram{},uiProgram{},quad{},treeMesh{},staticMeshes[2]{},shadowMeshes[2]{},stream{},indexStream{},ui{},framebuffer{},color{},depth{},materialTexture{},defaultFramebuffer{};
     GLuint shadowFramebuffer{},shadowTexture{},shadowDepth{},reliefTextures[2]{},canopyTexture{},cloudTexture{},volumeCloudTexture{},photoTextures[2]{},meadowTextures[2]{};
     int shadowSize{},activeShadow{},activePhoto{},activeMeadow{},activeSky{};
     bool volumeCloudReady{},volumeCloudRequested{true};
@@ -233,7 +233,8 @@ class Gpu {
     GLint skyRight{},skyUp{},skyForward{},skyProjection{},skyQuality{};
     unsigned activeAttributes{};
     int screenW{},screenH{},targetW{},targetH{};
-    bool scaleApplied{};
+    bool scaleApplied{},edgeResolveActive{};
+    GLint edgeTexel{},edgeOutputTexel{};
     struct UiVertex{float x,y;Uint8 r,g,b,a;};
     static_assert(sizeof(UiVertex)==12,"Expected compact 12-byte overlay vertex");
     std::vector<UiVertex> overlay;
@@ -1067,6 +1068,15 @@ class Gpu {
     void fullscreen(GLuint p){
         gl.UseProgram(p);bindPosition(quad,2,2*sizeof(float));gl.DrawArrays(GL_TRIANGLES,0,6);
     }
+    void resolveColor(bool edge,int sourceW,int sourceH,int outputW,int outputH){
+        const GLuint p=edge?edgeResolveProgram:blitProgram;
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,color);
+        if(edge){
+            gl.UseProgram(p);gl.Uniform2f(edgeTexel,1.f/sourceW,1.f/sourceH);
+            gl.Uniform2f(edgeOutputTexel,1.f/outputW,1.f/outputH);
+        }
+        fullscreen(p);gl.BindTexture(GL_TEXTURE_2D,0);
+    }
     bool scaledTarget(int w,int h){
         if(w==targetW&&h==targetH&&framebuffer)return true;
         if(!framebuffer){gl.GenFramebuffers(1,&framebuffer);gl.GenTextures(1,&color);gl.GenRenderbuffers(1,&depth);}
@@ -1232,9 +1242,9 @@ public:
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(1,&volumeCloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
         if(gl.DeleteRenderbuffers){gl.DeleteRenderbuffers(1,&depth);gl.DeleteRenderbuffers(1,&shadowDepth);}
-        if(gl.DeleteProgram)for(GLuint p:{program,actorProgram,shadowProgram,skyProgram,blitProgram,uiProgram})if(p)gl.DeleteProgram(p);
+        if(gl.DeleteProgram)for(GLuint p:{program,actorProgram,shadowProgram,skyProgram,blitProgram,edgeResolveProgram,uiProgram})if(p)gl.DeleteProgram(p);
         packedCasterFailed=false;casterTraffic={};uploadedIndices.clear();cachedCasterIndices.clear();cachedCasterPositions.clear();
-        program=actorProgram=shadowProgram=skyProgram=blitProgram=uiProgram=stream=indexStream=ui=quad=treeMesh=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
+        program=actorProgram=shadowProgram=skyProgram=blitProgram=edgeResolveProgram=uiProgram=stream=indexStream=ui=quad=treeMesh=framebuffer=color=depth=materialTexture=staticMeshes[0]=staticMeshes[1]=0;
         shadowFramebuffer=shadowTexture=shadowDepth=shadowMeshes[0]=shadowMeshes[1]=reliefTextures[0]=reliefTextures[1]=canopyTexture=cloudTexture=volumeCloudTexture=0;volumeCloudReady=false;activeSky=0;shadowSize=0;cacheValid=false;photoTextures[0]=photoTextures[1]=0;photoReady=false;activePhoto=0;meadowTextures[0]=meadowTextures[1]=0;meadowReady=false;activeMeadow=0;
     }
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
@@ -1626,7 +1636,7 @@ public:
     }
     void begin(int w,int h){
         terrainVertices=terrainDraws=0;
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;activeSky=0;activeShadow=0;activePhoto=0;activeMeadow=0;activeStone=0;activeBark=0;stoneVertices=stoneDraws=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;forestInstances=forestTriangles=forestDraws=forestBytes=forestImpostors=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;edgeResolveActive=false;activeSky=0;activeShadow=0;activePhoto=0;activeMeadow=0;activeStone=0;activeBark=0;stoneVertices=stoneDraws=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;forestInstances=forestTriangles=forestDraws=forestBytes=forestImpostors=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -1681,7 +1691,8 @@ public:
         if(casterOverride){upload(stream,dynamic,GL_STREAM_DRAW);uploadTopology(indices);}
         gl.UseProgram(program);activeShadow=shadowLevel;gl.Uniform1i(shadowQuality,shadowLevel);gl.Uniform1i(atmosphereEnabled,aerialMode);
         const int w=std::max(1,screenW*int(scale)/100),h=std::max(1,screenH*int(scale)/100);
-        scaleApplied=scale<100&&scaledTarget(w,h);
+        scaleApplied=(scale<100||(edgeResolveProgram&&textured))&&scaledTarget(w,h);
+        edgeResolveActive=scaleApplied&&edgeResolveProgram&&textured;
         if(scaleApplied){gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,w,h);}
         else gl.Viewport(0,0,screenW,screenH);
         gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
@@ -1794,7 +1805,7 @@ public:
             // by the blit; next frame clears depth before any scene draw.
             gl.transientDepth.finishScaledScene(true);
             gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
-            gl.BindTexture(GL_TEXTURE_2D,color);fullscreen(blitProgram);gl.BindTexture(GL_TEXTURE_2D,0);
+            resolveColor(edgeResolveActive,w,h,screenW,screenH);
         }
     }
     bool splitMaterialShaders()const{return actorProgram!=0;}
@@ -1866,6 +1877,26 @@ public:
     bool sceneDepthDiscardAvailable()const{return gl.transientDepth.available();}
     const char* sceneDepthDiscardPath()const{return gl.transientDepth.path();}
     std::uint64_t sceneDepthDiscards()const{return gl.transientDepth.count();}
+    void enableEdgeResolve(){
+        if(edgeResolveProgram)return;
+        try{
+            edgeResolveProgram=link(shaders::fullscreenVertex,shaders::edgeResolveFragment());
+            gl.UseProgram(edgeResolveProgram);
+            gl.Uniform1i(gl.GetUniformLocation(edgeResolveProgram,"uScene"),0);
+            edgeTexel=gl.GetUniformLocation(edgeResolveProgram,"uTexel");
+            edgeOutputTexel=gl.GetUniformLocation(edgeResolveProgram,"uOutputTexel");
+            if(edgeTexel<0||edgeOutputTexel<0||gl.GetError()!=GL_NO_ERROR)
+                throw std::runtime_error("Edge resolve uniforms unavailable");
+        }catch(const std::exception& e){
+            std::cerr<<"Optional edge resolve fallback: "<<e.what()<<"\n";
+            if(edgeResolveProgram)gl.DeleteProgram(edgeResolveProgram);
+            edgeResolveProgram=0;
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;++i){}
+        }
+        gl.UseProgram(program);
+    }
+    bool edgeResolveAvailable()const{return edgeResolveProgram!=0;}
+    bool edgeResolveUsed()const{return edgeResolveActive;}
     bool didScale()const{return scaleApplied;}
     int sceneWidth()const{return scaleApplied?targetW:screenW;}
     int sceneHeight()const{return scaleApplied?targetH:screenH;}
@@ -4415,6 +4446,76 @@ public:
         uploadedIndices.clear();
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         return a==b&&reuse&&key&&check();
+    }
+    // Actual NPOT GLES readback against a subpixel area reference. The
+    // source is immutable for each A/B, and the UI is drawn only afterward.
+    bool edgeResolveSmoke(){
+        if(!edgeResolveProgram)return false;
+        constexpr int w=71,h=59,ow=83,oh=67;
+        begin(w,h);if(!scaledTarget(w,h))return false;
+        std::vector<unsigned char> input(w*h*4),a,b;
+        const auto write=[&](auto sample){
+            for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+                const auto i=std::size_t((y*w+x)*4);
+                input[i]=input[i+1]=input[i+2]=sample(x,y);input[i+3]=255;
+            }
+            gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,color);
+            gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,input.data());
+            gl.BindTexture(GL_TEXTURE_2D,0);
+        };
+        const auto read=[&](bool edge,int dw,int dh,std::vector<unsigned char>& out){
+            gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,dw,dh);
+            gl.Disable(GL_DEPTH_TEST);gl.Disable(GL_BLEND);
+            resolveColor(edge,w,h,dw,dh);out.resize(std::size_t(dw*dh*4));
+            gl.ReadPixels(0,0,dw,dh,GL_RGBA,GL_UNSIGNED_BYTE,out.data());
+        };
+        unsigned controls=0,changed=0;bool ok=true;
+        const auto equal=[&](auto sample,bool scaled){
+            const auto compare=[&](bool scaledControl){
+                int maxDelta=0;unsigned differences=0;
+                for(std::size_t i=0;i<a.size();++i){
+                    const int d=std::abs(int(a[i])-int(b[i]));
+                    maxDelta=std::max(maxDelta,d);differences+=d!=0;
+                }
+                std::cout<<"Edge control "<<controls<<": "<<differences<<" channels, maximum "<<maxDelta<<"\n";
+                ok=ok&&maxDelta<=(scaledControl?1:0);++controls;
+            };
+            write(sample);read(false,w,h,a);read(true,w,h,b);compare(false);
+            if(scaled){read(false,ow,oh,a);read(true,ow,oh,b);compare(true);}
+        };
+        equal([](int,int){return 109;},true);
+        equal([](int x,int){return x<35?24:224;},true);
+        equal([](int,int y){return y<29?24:224;},true);
+        equal([](int x,int y){return (x+y)%2?24:224;},false);
+        equal([](int x,int y){return 85+(x+y)%12;},false);
+        double rawError=0,edgeError=0;
+        for(float slope:{-.45f,-1.f,-1.65f,.45f,1.f,1.65f})for(float phase:{.19f,.50f,.81f}){
+            const auto inside=[&](float x,float y){return (x-w*.5f)+slope*(y-h*.5f)>phase;};
+            write([&](int x,int y){return inside(x+.5f,y+.5f)?224:24;});
+            read(false,w,h,a);read(true,w,h,b);
+            for(int y=2;y<h-2;++y)for(int x=2;x<w-2;++x){
+                const auto i=std::size_t((y*w+x)*4);unsigned coverage=0;
+                for(int sy=0;sy<16;++sy)for(int sx=0;sx<16;++sx)
+                    coverage+=inside(x+(sx+.5f)/16.f,y+(sy+.5f)/16.f);
+                const double reference=24.+200.*coverage/256.;
+                const double da=a[i]-reference,db=b[i]-reference;
+                rawError+=da*da;edgeError+=db*db;
+                if(a[i]!=b[i])++changed;
+                ok=ok&&b[i]>=24&&b[i]<=224&&b[i+1]==b[i]&&b[i+2]==b[i]&&b[i+3]==255;
+            }
+        }
+        // Deliberately cover a filtered edge with an opaque overlay.
+        read(true,w,h,b);rect({30,24,11,11},{31,217,80,255});flush();
+        std::array<unsigned char,4> pixel{};
+        gl.ReadPixels(35,29,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel.data());
+        ok=ok&&pixel==std::array<unsigned char,4>{31,217,80,255};
+        overlay.clear();gl.UseProgram(program);
+        ok=ok&&changed>100&&edgeError<rawError*.88&&check();
+        std::cout<<"Edge resolve readback: "<<controls<<" identity controls, "<<changed
+            <<" relit edge samples; squared error "<<rawError<<" -> "<<edgeError
+            <<"; overlay "<<(pixel==std::array<unsigned char,4>{31,217,80,255})
+            <<"; "<<(ok?"PASS":"FAIL")<<"\n";
+        return ok;
     }
     bool uiSmoke(){
         begin(64,64);

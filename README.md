@@ -113,6 +113,15 @@ falls back to SDL's CPU projection path. Known software GL defaults to the
 medium preset unless a scale was explicitly requested. SDL fallback displays
 mesh colors without material textures. Use `--gpu` to require the GL path
 (including software GL for tests) or `--software` to force SDL software rendering. Use `--scale 70|85|100` to select the initial preset.
+Use `--edge-resolve` to opt into an experimental five-sample, edge-adaptive
+GLES resolve at high and medium detail; `--legacy-resolve` restores the
+default. It attenuates coherent diagonal staircase corners, preserves flat
+areas, straight aligned edges and fine alternating detail, and keeps the
+native-resolution HUD outside the filter. At 85% it replaces the existing
+linear blit; at 100% it requires a full-resolution color/depth target and
+an extra fullscreen draw. Low detail and the SDL fallback are unchanged.
+This is a spatial filter, not temporal AA or recovered subpixel geometry;
+physical-device cost and image quality are not yet validated.
 One original generated 256x256 RGBA texture packs periodic grass, gravel,
 stone masonry and bark patterns into separate channels, with mipmapping and
 repeat sampling. Per-face planar UVs, material IDs and roughness enable varied

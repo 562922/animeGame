@@ -1312,6 +1312,38 @@ inline std::string blitFragment(){return std::string(precision)+R"GLSL(uniform s
 varying mediump vec2 vUv;
 void main(){gl_FragColor=texture2D(uScene,vUv);}
 )GLSL";}
+// Resolve only coherent staircase corners. Straight edges, flat color and
+// alternating fine detail retain the original sample. Five reads, no history.
+inline std::string edgeResolveFragment(){return std::string(precision)+R"GLSL(uniform sampler2D uScene;
+uniform vec2 uTexel,uOutputTexel;
+float brightness(vec3 c){return dot(c,vec3(.25,.65,.10));}
+void main(){
+    vec2 uv=gl_FragCoord.xy*uOutputTexel;
+    vec4 center=texture2D(uScene,uv);
+    // Clamped border taps are not real neighboring samples.
+    if(uv.x<uTexel.x||uv.y<uTexel.y||uv.x>1.0-uTexel.x||uv.y>1.0-uTexel.y){
+        gl_FragColor=center;return;
+    }
+    vec3 e=texture2D(uScene,uv+vec2(uTexel.x,0.0)).rgb;
+    vec3 w=texture2D(uScene,uv-vec2(uTexel.x,0.0)).rgb;
+    vec3 n=texture2D(uScene,uv+vec2(0.0,uTexel.y)).rgb;
+    vec3 s=texture2D(uScene,uv-vec2(0.0,uTexel.y)).rgb;
+    float m=brightness(center.rgb);
+    vec2 dx=vec2(brightness(e),brightness(w))-m;
+    vec2 dy=vec2(brightness(n),brightness(s))-m;
+    bool east=abs(dx.x)>abs(dx.y),north=abs(dy.x)>abs(dy.y);
+    float x=east?dx.x:dx.y,y=north?dy.x:dy.y;
+    float weak=max(abs(east?dx.y:dx.x),abs(north?dy.y:dy.x));
+    float strong=min(abs(x),abs(y));
+    // A diagonal step has two adjacent similar samples on its far side,
+    // but the two opposing neighbors remain close to the center color.
+    float edge=step(0.0,x*y)*smoothstep(.055,.16,strong);
+    edge*=1.0-smoothstep(.25,.70,weak/max(strong,.001));
+    edge*=1.0-smoothstep(.35,.85,abs(x-y)/max(strong,.001));
+    vec3 across=.5*((east?e:w)+(north?n:s));
+    gl_FragColor=vec4(mix(center.rgb,across,.1875*edge),center.a);
+}
+)GLSL";}
 inline constexpr const char* uiVertex=R"GLSL(attribute vec2 aPosition;
 attribute vec4 aColor;
 varying mediump vec4 vColor;
