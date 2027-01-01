@@ -723,6 +723,74 @@ public:
         static const auto left=makeBoarEar(false),r=makeBoarEar(true);
         sculpt(right?r:left,{0,bob,0},coat);
     }
+    // Sculpt the mobile snout pad as one welded surface, rather than
+    // an ellipsoid with dark raised nostril ellipsoids. The two recessed
+    // six-sided bowls share an elevated central septum. Closed side and
+    // back faces blend into the existing muzzle, and the darker inner
+    // pigment follows the actual recess instead of floating above it.
+    static Sculpt makeBoarSnout(){
+        constexpr std::array<Vec3,6> outline{{
+            {0,.556f,1.161f},{.105f,.527f,1.176f},
+            {.145f,.457f,1.164f},{.104f,.392f,1.174f},
+            {0,.366f,1.162f},{0,.463f,1.197f}
+        }};
+        constexpr std::array<float,6> rimDepth{{1.194f,1.194f,1.189f,1.186f,1.188f,1.194f}};
+        const Vec3 center{.063f,.485f,1.193f};
+        Sculpt out;
+        const auto add=[&](Vec3 p,Color paint){
+            // The septum and rear poles are welded across both halves.
+            for(unsigned i=0;i<out.v.size();++i){
+                const auto q=out.v[i].p;
+                if(p.x==q.x&&p.y==q.y&&p.z==q.z)return i;
+            }
+            const auto i=unsigned(out.v.size());
+            out.v.push_back({p,{0,0,0},paint,{std::clamp((p.x+.145f)/.29f,0.f,1.f),std::clamp((p.y-.366f)/.190f,0.f,1.f)}});
+            return i;
+        };
+        for(float side:{1.f,-1.f}){
+            std::array<unsigned,6> faceRim{},socket{};
+            std::array<unsigned,5> back{};
+            for(unsigned j=0;j<outline.size();++j){
+                const auto p=outline[j];
+                faceRim[j]=add({side*p.x,p.y,p.z},{113,89,77,255});
+                const Vec3 v{side*(center.x+(p.x-center.x)*.32f),
+                    center.y+(p.y-center.y)*.23f,rimDepth[j]};
+                socket[j]=add(v,{87,64,54,255});
+            }
+            const unsigned floor=add({side*center.x,center.y,center.z-.023f},{36,26,22,255});
+            for(unsigned j=0;j<back.size();++j){
+                const auto p=outline[j];
+                back[j]=add({side*p.x*.82f,.46f+(p.y-.46f)*.82f,1.116f},{88,67,55,255});
+            }
+            const unsigned cap=add({0,.46f,1.104f},{86,65,54,255});
+            const auto face=[&](unsigned a,unsigned b,unsigned c){
+                if(side<0)std::swap(b,c);
+                out.f.push_back({a,b,c});
+                const auto normal=cross(out.v[c].p-out.v[a].p,out.v[b].p-out.v[a].p);
+                for(unsigned i:{a,b,c})out.v[i].n=out.v[i].n+normal;
+            };
+            for(unsigned j=0;j<outline.size();++j){
+                const unsigned k=(j+1)%outline.size();
+                face(faceRim[j],faceRim[k],socket[j]);
+                face(faceRim[k],socket[k],socket[j]);
+                face(socket[j],socket[k],floor);
+            }
+            // Only the outer four edges of either half border the side;
+            // the remaining two are the shared frontal septum.
+            for(unsigned j=0;j+1<back.size();++j){
+                const unsigned k=j+1;
+                face(faceRim[k],faceRim[j],back[j]);
+                face(back[j],back[k],faceRim[k]);
+                face(back[k],back[j],cap);
+            }
+        }
+        for(auto& v:out.v)v.n=norm(v.n);
+        return out;
+    }
+    void boarSnout(float bob){
+        static const auto shape=makeBoarSnout();
+        sculpt(shape,{0,bob,0},Surface::Leather);
+    }
     // Original folded padded under-jacket. Its raised neckline has an
     // inward-facing rolled hem rather than a solid disc intersecting the
     // head. Lower rings tuck inside the existing armor and belt.
@@ -1738,7 +1806,7 @@ void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool de
     }
 }
 template<class Mesh>
-void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true,bool cache=true,bool fullGeometry=true,bool cuppedEars=true){
+void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true,bool cache=true,bool fullGeometry=true,bool cuppedEars=true,bool recessedSnout=true){
     const auto& pose=enemy.pose;
     const float scale=enemy.maxHp>40?1.32f:1.f;
     const Color fur=enemy.maxHp>40?Color{111,72,59,255}:Color{85,72,57,255};
@@ -1755,13 +1823,15 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,b
     m.profile({0,.62f+bob,0},forward,shade(fur,.91f),coat,{{.33f,0,0,-.09f},{.48f,.27f,.30f,-.02f},
         {.65f,.265f,.282f,.01f},{.82f,.185f,.212f,.08f},{1.02f,.128f,.133f,.14f},
         {1.15f,.134f,.107f,.16f},{1.18f,0,0,.16f}},natural);
-    m.oval({0,.46f+bob,1.15f},{.145f,.103f,.045f},snout,Surface::Leather);
+    const bool sculptSnout=detailed&&natural&&recessedSnout;
+    if(sculptSnout)m.boarSnout(bob);
+    else m.oval({0,.46f+bob,1.15f},{.145f,.103f,.045f},snout,Surface::Leather);
     for(float side:{-1.f,1.f}){
         if(detailed){
             if(natural){
-                // Smaller eyes with a surrounding pigmented brow, a nostril
-                // sunk into the muzzle, and a soft ear with a darker inset.
-                m.oval({side*.063f,.485f+bob,1.188f},{.022f,.014f,.007f},dark,Surface::Flat);
+                // Smaller eyes with a surrounding pigmented brow and
+                // cupped ears. Only the prior snout uses separate nostrils.
+                if(!sculptSnout)m.oval({side*.063f,.485f+bob,1.188f},{.022f,.014f,.007f},dark,Surface::Flat);
                 m.oval({side*.234f,.758f+bob,.715f},{.035f,.028f,.032f},dark,coat);
                 m.oval({side*.260f,.759f+bob,.722f},{.013f,.014f,.017f},{22,17,12,255},Surface::Flat);
                 if(cuppedEars)m.boarEar(bob,side>0,coat);
@@ -3415,6 +3485,101 @@ bool cuppedBoarEarSmoke(){
     std::cout<<"Cupped boar ears: "<<poses<<" natural camera/caster poses, closed mirrored pinnae, CPU/index geometry; full -58 triangles/-64 vertices per boar PASS\n";
     return poses==16;
 }
+bool recessedBoarSnoutSmoke(){
+    using namespace aincrad_render;
+    const auto s=ModelBuilder::makeBoarSnout();
+    if(s.v.size()!=32||s.f.size()!=60)return false;
+    const auto eq=[](Vec3 a,Vec3 b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+    unsigned floorCount=0,septumCount=0;
+    for(unsigned i=0;i<s.v.size();++i){
+        const auto& a=s.v[i];
+        if(!std::isfinite(dot(a.p,a.p))||std::abs(dot(a.n,a.n)-1.f)>.002f||
+            std::abs(a.p.x)>.145f||a.p.y<.366f||a.p.y>.556f||a.p.z<1.104f||a.p.z>1.197f||
+            a.uv[0]<0.f||a.uv[0]>1.f||a.uv[1]<0.f||a.uv[1]>1.f)return false;
+        const auto mirror=std::find_if(s.v.begin(),s.v.end(),[&](const auto& b){
+            return eq(a.p,{-b.p.x,b.p.y,b.p.z});});
+        if(mirror==s.v.end()||std::abs(a.n.x+mirror->n.x)>1e-5f||
+            std::abs(a.n.y-mirror->n.y)>1e-5f||std::abs(a.n.z-mirror->n.z)>1e-5f||
+            std::abs(a.uv[0]+mirror->uv[0]-1.f)>1e-5f||a.uv[1]!=mirror->uv[1])return false;
+        // Both socket floors are recessed behind all six ring corners;
+        // the centerline stays a single, raised separator.
+        if(a.color.r==36){
+            unsigned incident=0;
+            for(const auto& f:s.f)if(std::find(f.begin(),f.end(),i)!=f.end()){
+                ++incident;
+                for(unsigned j:f)if(j!=i&&(s.v[j].p.z-a.p.z<.015f||s.v[j].p.x*a.p.x<=0.f))return false;
+            }
+            if(incident!=6||a.n.z<=0.f)return false;
+            ++floorCount;
+        }
+        if(a.p.x==0.f&&a.p.z==1.197f)++septumCount;
+    }
+    if(floorCount!=2||septumCount!=1)return false;
+    std::map<std::pair<unsigned,unsigned>,std::pair<int,int>> edges;
+    for(const auto& f:s.f){
+        for(unsigned a:f)if(a>=s.v.size())return false;
+        const auto& a=s.v[f[0]];const auto& b=s.v[f[1]];const auto& c=s.v[f[2]];
+        const auto n=cross(c.p-a.p,b.p-a.p);
+        if(dot(n,a.n)<=0||dot(n,b.n)<=0||dot(n,c.n)<=0)return false;
+        for(unsigned j=0;j<3;++j){
+            const unsigned x=f[j],y=f[(j+1)%3];
+            if(x==y)return false;
+            auto& e=edges[std::minmax(x,y)];++e.first;e.second+=x<y?1:-1;
+        }
+    }
+    if(edges.size()!=90)return false;
+    for(const auto& e:edges)if(e.second.first!=2||e.second.second!=0)return false;
+    unsigned poses=0;
+    IndexedMesh old,modern,cached;
+    std::vector<Triangle> cpu,prior;
+    for(bool detailed:{false,true})for(bool natural:{false,true})for(bool full:{false,true})
+        for(unsigned k=0;k<8;++k){
+            const DrawEnemy e{{-3.f,5.f},{k*poseTau/8.f,k*.4f,k%2?1.f:.4f,1.f},k%2?60u:40u,true};
+            old.clear();modern.clear();cached.clear();cpu.clear();prior.clear();
+            boarModel(old,e,detailed,natural,true,full,true,false);
+            boarModel(prior,e,detailed,natural,true,full,true,false);
+            boarModel(modern,e,detailed,natural,false,full,true,true);
+            boarModel(cached,e,detailed,natural,true,full,true,true);
+            boarModel(cpu,e,detailed,natural,true,full,true,true);
+            if(!validModelMesh(modern)||!validModelMesh(cpu)||!sameActorVertices(modern,cached)||
+                cpu.size()*3!=modern.indices.size()||prior.size()*3!=old.indices.size())return false;
+            if(!detailed||!natural){
+                if(!sameActorVertices(old,modern)||!sameActorTriangles(prior,cpu))return false;
+                continue;
+            }
+            if(cpu.size()+(full?84:12)!=prior.size()||
+                modern.vertices.size()+(full?103:52)!=old.vertices.size())return false;
+            // The first changed span replaces the muzzle oval, the
+            // next two delete the now redundant raised nostril ovals.
+            std::size_t before=0,after=0;unsigned changed=0;
+            while(before<old.indices.size()&&after<modern.indices.size()){
+                bool equal=true;
+                for(unsigned j=0;j<3;++j){
+                    const auto& a=old.vertices[old.indices[before+j]];
+                    const auto& b=modern.vertices[modern.indices[after+j]];
+                    if(std::memcmp(&a,&b,sizeof(a))!=0)equal=false;
+                }
+                if(equal){before+=3;after+=3;}
+                else{
+                    before+=3*(full?48u:24u);
+                    if(changed==0)after+=3*60u;
+                    if(++changed>3)return false;
+                }
+            }
+            if(changed!=3||before!=old.indices.size()||after!=modern.indices.size())return false;
+            for(std::size_t i=0;i<cpu.size();++i){
+                const auto& t=cpu[i];
+                const std::array<Vec3,3> ps{t.a,t.b,t.c};
+                for(unsigned j=0;j<3;++j){
+                    const auto& v=modern.vertices[modern.indices[3*i+j]];
+                    if(!eq(ps[j],{v.x,v.y,v.z}))return false;
+                }
+            }
+            ++poses;
+        }
+    std::cout<<"Recessed boar snout: "<<poses<<" camera/caster poses, two geometric nostril bowls, manifold seam, CPU/index geometry; full -84 triangles/-103 vertices per boar PASS\n";
+    return poses==16;
+}
 bool adaptiveActorSmoke(){
     using namespace aincrad_render;
     IndexedMesh scene,light,reference,compact;
@@ -4817,7 +4982,7 @@ int main(int argc,char** argv){
     };
     if(bench.frames){const int result=runBenchmark(app,w,r,gpu.get(),bench,swapSetResult);cleanup();return result;}
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
-    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(staticRangeSmoke(app.renderScratch.highTerrain)&&curbMeshSmoke()&&wornRoadMeshSmoke()&&woodlandContactMeshSmoke()&&fittedVambracePoseSmoke()&&fittedPauldronPoseSmoke()&&fittedTassetPoseSmoke()&&fittedGlovePoseSmoke()&&fittedBootPoseSmoke()&&torsoRigPoseSmoke()&&articulatedArmPoseSmoke()&&contactGaitPoseSmoke()&&cuirassPoseSmoke()&&paddedJacketSmoke()&&craftedPoseSmoke()&&cuppedBoarEarSmoke()&&adaptiveActorSmoke()&&actorWorldCacheSmoke(app.renderScratch,app.importedHead?&*app.importedHead:nullptr,app.compactHead?&*app.compactHead:nullptr)&&(!app.importedHead||(humanEyeTagSmoke(*app.importedHead)&&importedHeadPoseSmoke(*app.importedHead)&&riggedHeadEnvelopeSmoke(*app.importedHead)))&&(!app.compactHead||(humanEyeTagSmoke(*app.compactHead)&&importedHeadPoseSmoke(*app.compactHead)&&riggedHeadEnvelopeSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||(staticRangeSmoke(app.renderScratch.highTerrain)&&curbMeshSmoke()&&wornRoadMeshSmoke()&&woodlandContactMeshSmoke()&&fittedVambracePoseSmoke()&&fittedPauldronPoseSmoke()&&fittedTassetPoseSmoke()&&fittedGlovePoseSmoke()&&fittedBootPoseSmoke()&&torsoRigPoseSmoke()&&articulatedArmPoseSmoke()&&contactGaitPoseSmoke()&&cuirassPoseSmoke()&&paddedJacketSmoke()&&craftedPoseSmoke()&&cuppedBoarEarSmoke()&&recessedBoarSnoutSmoke()&&adaptiveActorSmoke()&&actorWorldCacheSmoke(app.renderScratch,app.importedHead?&*app.importedHead:nullptr,app.compactHead?&*app.compactHead:nullptr)&&(!app.importedHead||(humanEyeTagSmoke(*app.importedHead)&&importedHeadPoseSmoke(*app.importedHead)&&riggedHeadEnvelopeSmoke(*app.importedHead)))&&(!app.compactHead||(humanEyeTagSmoke(*app.compactHead)&&importedHeadPoseSmoke(*app.compactHead)&&riggedHeadEnvelopeSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
     bool motionTrace=true;unsigned smoothSamples=0,turnSamples=0;float previousPresentedZ=0,previousPresentedYaw=0;
     while(app.running){
         const int scripted=motionSmoke?frame/2:frame;

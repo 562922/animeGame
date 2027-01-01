@@ -6676,3 +6676,82 @@ render queries 64.718 vs 63.020 ms, and mesh CPU 2.687 vs
 speedup or regression on actual hardware. All complete routes
 remain above 8.33 ms; keep the smaller new authored geometry
 without claiming an FPS increase.
+
+### Original boar snout with geometric nostril recesses
+
+The detailed natural animal's pad is now one welded sculpt with
+a raised central septum, matched six-sector
+nostril bowls, separate side and rear surfaces and recess-specific
+pigment. The prior three overlapping ellipsoids (snout and two
+raised dark nostrils) are replaced by one closed 32-vertex,
+60-triangle mesh. Both bowls are actual depressions instead of
+dark objects protruding from the surface. The sculpt follows
+the same heading, bob and size as before. No gameplay or save
+state changes; other head/body features, ordinary Medium/Low
+and legacy boars are unchanged.
+
+Full camera detail saves 84 triangles and 103 vertices per
+boar (144/135 to 60/32); independently compact detailed geometry
+saves 12 triangles and 52 vertices (72/84 to 60/32).
+The three-boar full and compact actor totals are 8,301 -> 8,049
+and 6,018 -> 5,982 respectively. High compact-head actual
+smoke actor totals are 8,505 -> 8,253 triangles.
+
+Direct tests verify both recessed floors, the single septum,
+a closed manifold with 90 doubly incident oppositely directed
+edges, mirror symmetry, finite UVs and outward normals, two
+size classes across eight poses and both detailed tiers,
+cached/uncached equality, CPU/index positions and exact
+expanded GPU attributes except the three replaced or removed
+snout spans. Existing cupped-ear, adaptive actor, fixed caster,
+envelope and whole-world cache tests also pass. Strict C++17,
+36 existing UBSan native unit/asset tests, two copied head
+checks, three direct client commands, eight JavaScript tests
+and JavaScript smoke passed.
+
+Actual High GLES3 and forced GLES2 image SHA
+`fed4acaff31ecac420a4320cb163b9b0294474b31bb4781634eeeb98eb40d2f6`.
+The normal image differs from the preceding commit in 161
+pixels. A separate temporary fixed close-camera renderer
+probe (not shipped; normal camera-dependent smoke assertion
+intentionally not qualified by that probe) compared the same
+large boar in the actual scene: 4,512 changed pixels confined
+to x=430..522, y=316..383. Visual inspection shows recessed
+nostrils in place of two raised dark buttons. This is not a
+claim of photorealism; the probe also exposes remaining eye
+placement and facial silhouette deficiencies for later work.
+
+Orbit smoke also passed with 70 changed pixels. Medium touch,
+legacy-boar High, and software touch each matched the previous
+commit's corresponding image byte-for-byte:
+`1388b28032e3559448c2fe9c637528e7eb690da4681a36d04e6f14f0e438f4f7`,
+`339da88399dfeb0bed3dfc7194c62d6b16e558d262edc3eace34be80ec525f4e`,
+and `b2843e516a2c5f374ec6bb91798029b1863c704e197b137e5bd0e92bad82d80a`.
+
+Measured 960×600 uncapped offscreen llvmpipe route, A=previous
+geometry and B=recessed snout, 30 warm-up and 120 measured frames
+in ABBA and reverse order:
+
+| Run | Loop mean / p50 / p95 ms | Render query mean ms |
+|---|---:|---:|
+| A | 57.080 / 52.509 / 98.948 | 56.156 |
+| B | 51.432 / 48.907 / 73.579 | 50.479 |
+| B | 87.700 / 84.273 / 161.410 | 86.152 |
+| A | 72.276 / 68.644 / 115.132 | 70.886 |
+| B | 59.667 / 50.188 / 99.841 | 58.778 |
+| A | 94.559 / 79.341 / 195.977 | 92.177 |
+| A | 61.911 / 55.399 / 108.941 | 61.002 |
+| B | 72.946 / 64.157 / 114.019 | 71.862 |
+
+Camera/light actor reference totals each fall 2,895,048 ->
+2,812,392 (-2.86%); the other scene workloads and final state
+x=0 z=4.300 yaw=.733 defeated=1 remain unchanged. A and B
+repeat workload digests 10508553360964541267 and
+6218258207979479523 respectively, with 119/120 completed GPU
+queries on every run. Whole-loop means average 71.457 vs
+67.936 ms, query 70.055 vs 66.818 and mesh CPU
+2.476 vs 2.909 ms. Mixed timing under host variability
+does not establish physical-hardware speedup or regression;
+all complete frames remain beyond the 8.33 ms target.
+Retain the smaller authored mesh for its geometric improvement
+and reduced submission, not an FPS claim.
