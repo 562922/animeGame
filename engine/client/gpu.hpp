@@ -16,6 +16,7 @@
 #include "stone_facing.hpp"
 #include "terrain_spans.hpp"
 #include "shadow_restore.hpp"
+#include "shadow_coverage.hpp"
 #include "shaders.hpp"
 #include "gpu_timer.hpp"
 #include "transient_depth.hpp"
@@ -48,7 +49,7 @@ namespace aincrad_render {
  X(PFNGLCREATEPROGRAMPROC,CreateProgram) X(PFNGLATTACHSHADERPROC,AttachShader) X(PFNGLBINDATTRIBLOCATIONPROC,BindAttribLocation) \
  X(PFNGLLINKPROGRAMPROC,LinkProgram) X(PFNGLGETPROGRAMIVPROC,GetProgramiv) X(PFNGLGETPROGRAMINFOLOGPROC,GetProgramInfoLog) \
  X(PFNGLDELETEPROGRAMPROC,DeleteProgram) X(PFNGLUSEPROGRAMPROC,UseProgram) X(PFNGLGETUNIFORMLOCATIONPROC,GetUniformLocation) \
- X(PFNGLUNIFORM1IPROC,Uniform1i) X(PFNGLUNIFORM1FPROC,Uniform1f) X(PFNGLUNIFORM2FPROC,Uniform2f) X(PFNGLUNIFORM3FPROC,Uniform3f) \
+ X(PFNGLUNIFORM1IPROC,Uniform1i) X(PFNGLUNIFORM1FPROC,Uniform1f) X(PFNGLUNIFORM2FPROC,Uniform2f) X(PFNGLUNIFORM3FPROC,Uniform3f) X(PFNGLUNIFORM4FPROC,Uniform4f) \
  X(PFNGLGENBUFFERSPROC,GenBuffers) X(PFNGLDELETEBUFFERSPROC,DeleteBuffers) X(PFNGLBINDBUFFERPROC,BindBuffer) \
  X(PFNGLBUFFERDATAPROC,BufferData) X(PFNGLENABLEVERTEXATTRIBARRAYPROC,EnableVertexAttribArray) X(PFNGLDISABLEVERTEXATTRIBARRAYPROC,DisableVertexAttribArray) \
  X(PFNGLVERTEXATTRIBPOINTERPROC,VertexAttribPointer) X(PFNGLDRAWARRAYSPROC,DrawArrays) X(PFNGLDRAWELEMENTSPROC,DrawElements) \
@@ -194,7 +195,9 @@ class Gpu {
     GLuint actorProgram{},terrainProgram{};
     std::array<std::vector<DrawSpan>,4> terrainMarked;
     std::vector<DrawSpan> terrainBase,terrainVisible;
-    GLint terrainPhoto{},terrainMeadow{};
+    GLint terrainPhoto{},terrainMeadow{},terrainCoverageEnabled{-1},terrainDynamicCoverage{-1};
+    std::array<GLuint,2> terrainCoverage{};
+    bool terrainRejectRequested{};
     std::size_t terrainVertices{},terrainDraws{};
     struct ActorUniforms{GLint eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphere;} actorU{},barkU{},terrainU{};
     ActorUniforms actorOrUnified()const{
@@ -498,24 +501,60 @@ class Gpu {
     void releaseTerrain(){
         if(terrainProgram&&gl.DeleteProgram)gl.DeleteProgram(terrainProgram);
         terrainProgram=0;terrainVertices=terrainDraws=0;
+        if(gl.DeleteTextures)gl.DeleteTextures(2,terrainCoverage.data());
+        terrainCoverage={};terrainCoverageEnabled=terrainDynamicCoverage=-1;
         for(auto& v:terrainMarked)v.clear();
         terrainBase.clear();terrainVisible.clear();
     }
-    void initTerrain(const std::vector<Vertex>& high){
+    void initTerrainCoverage(unsigned variant,const std::vector<Vertex>& casters){
+        if(!terrainProgram||terrainCoverageEnabled<0||variant>=terrainCoverage.size())return;
+        std::vector<shadow_coverage::Position> positions;
+        packPositions(positions,casters);
+        const auto mask=shadow_coverage::make(positions);
+        if(!mask)return;
+        GLuint texture{};gl.GenTextures(1,&texture);
+        gl.ActiveTexture(GL_TEXTURE4);gl.BindTexture(GL_TEXTURE_2D,texture);
+        gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,shadow_coverage::size,shadow_coverage::size,0,GL_RGBA,GL_UNSIGNED_BYTE,mask->data());
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        gl.BindTexture(GL_TEXTURE_2D,reliefTextures[1]);gl.ActiveTexture(GL_TEXTURE0);
+        if(!texture||gl.GetError()!=GL_NO_ERROR){
+            if(texture)gl.DeleteTextures(1,&texture);
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+            return;
+        }
+        terrainCoverage[variant]=texture;
+        std::cout<<"Terrain shadow occupancy "<<variant<<": "<<shadow_coverage::occupied(*mask)<<"/"
+            <<shadow_coverage::size*shadow_coverage::size<<" marked cells\n";
+    }
+    void initTerrain(const std::vector<Vertex>& high,const std::vector<Vertex>& highCast){
         // Keep unified reference/fallback exactly as before. The
         // narrow shader is an optional additional specialization.
         if(!actorProgram)return;
         try{
             terrainMarked[1]=terrain_spans::mark(high);
             if(terrainMarked[1].empty())return;
-            terrainProgram=link(shaders::worldVertex(),
-                shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Terrain,naturalMeadow,false,false,false,false,false,false,hillDetail));
+            try{
+                terrainProgram=link(shaders::worldVertex(),
+                    shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Terrain,naturalMeadow,false,false,false,false,false,false,hillDetail,terrainRejectRequested));
+            }catch(const std::exception& e){
+                if(!terrainRejectRequested)throw;
+                std::cerr<<"Optional terrain shadow rejection fallback: "<<e.what()<<"\n";
+                for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+                terrainProgram=link(shaders::worldVertex(),
+                    shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Terrain,naturalMeadow,false,false,false,false,false,false,hillDetail));
+            }
             terrainU=actorLocations(terrainProgram);
             const auto loc=[&](const char* n){return gl.GetUniformLocation(terrainProgram,n);};
             terrainPhoto=loc("uPhotoGround");terrainMeadow=loc("uPhotoMeadow");
             gl.Uniform1i(loc("uGroundRelief"),3);gl.Uniform1i(loc("uMeadowDiffuse"),6);
             gl.Uniform1i(loc("uPhotoDiffuse"),7);gl.Uniform1i(loc("uPhotoDetail"),0);
             gl.Uniform1i(terrainPhoto,0);gl.Uniform1i(terrainMeadow,0);
+            terrainCoverageEnabled=loc("uTerrainCoverageEnabled");terrainDynamicCoverage=loc("uDynamicCoverage");
+            gl.Uniform1i(loc("uTerrainCoverage"),4);gl.Uniform1i(terrainCoverageEnabled,0);
+            initTerrainCoverage(0,highCast);
             terrainBase.reserve(256);terrainVisible.reserve(256);
             if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Terrain shader setup failed");
         }catch(const std::exception& e){
@@ -538,7 +577,28 @@ class Gpu {
         setActorView(terrainU,cam,tier,activeShadow,atmosphere,1.72f*screenH/screenW);
         gl.Uniform1i(terrainPhoto,activePhoto);gl.Uniform1i(terrainMeadow,activeMeadow);
         for(const auto span:terrainVisible)terrainVertices+=span.count;
+        // Reuse last-rendered caster provenance, not the current
+        // sub-texel actor pose. A missing/mismatched rect disables
+        // rejection for the entire terrain draw, preserving correctness.
+        const unsigned casterKey=activeRock?3u:1u;
+        const auto tex=terrainCoverage[activeRock?1:0];
+        std::optional<shadow_restore::Rect> rect;
+        if(tex&&activeShadow==2&&shadowSize>=shadow_coverage::minimumShadow&&cacheValid&&cachedTier==casterKey){
+            if(liveShadowRestore.previous&&liveShadowRestore.key==casterKey&&liveShadowRestore.size==shadowSize)
+                rect=liveShadowRestore.previous;
+            else rect=shadow_restore::project(cachedCasterPositions,shadowSize);
+        }
+        if(rect){
+            const float inv=1.f/float(shadowSize);
+            gl.Uniform4f(terrainDynamicCoverage,rect->x0*inv,rect->y0*inv,rect->x1*inv,rect->y1*inv);
+            gl.Uniform1i(terrainCoverageEnabled,1);
+            gl.ActiveTexture(GL_TEXTURE4);gl.BindTexture(GL_TEXTURE_2D,tex);gl.ActiveTexture(GL_TEXTURE0);
+        }else if(terrainCoverageEnabled>=0)gl.Uniform1i(terrainCoverageEnabled,0);
         terrainDraws=drawSpans(terrainVisible,false,multi);
+        if(rect){
+            gl.Uniform1i(terrainCoverageEnabled,0);
+            gl.ActiveTexture(GL_TEXTURE4);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[1]);gl.ActiveTexture(GL_TEXTURE0);
+        }
         gl.UseProgram(program);
         drawsStatic=drawsStatic-spans.size()+terrainBase.size()+terrainVisible.size();
         return terrainDraws+drawSpans(terrainBase,false,multi);
@@ -1047,7 +1107,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1059,7 +1119,7 @@ public:
         const std::string name=driver?reinterpret_cast<const char*>(driver):"unknown";
         softwareDriver=name.find("llvmpipe")!=std::string::npos||name.find("softpipe")!=std::string::npos||
             name.find("SwiftShader")!=std::string::npos||name.find("Software Rasterizer")!=std::string::npos;
-        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;fineGrass=fineGrassRequested&&curvedGrass;
+        fullMeadowSampling=fullMeadow;naturalMeadow=meadowPalette;grassLighting=bladeLighting;curvedGrass=curvedTufts;stoneWeathering=weatherStone;metalLighting=microfacetMetal;forgeGrain=forgeDetail;hammeredForge=hammered;pebbledLeather=pebbled;hillDetail=scenicDetail;woodlandSky=woodlandSkyRequested;fineGrass=fineGrassRequested&&curvedGrass;terrainRejectRequested=terrainShadowReject;
         if(splitMaterials){
             try{
                 actorProgram=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Actors,naturalMeadow,false,false,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail));
@@ -1214,7 +1274,7 @@ public:
         overlay.reserve(16000);
         if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("GL buffer initialization failed");
         initDense();initLeaves(leafMeshVertices,leafObjects,photoLeaves);
-        if(terrainSpecialization)initTerrain(high);
+        if(terrainSpecialization)initTerrain(high,highCast);
         std::cout<<"Depth renderer: "<<gl.GetString(GL_VERSION)<<" / "<<gl.GetString(GL_RENDERER)<<"\n";
         std::cout<<"Dense grass instancing: "<<(grassReady?gl.instancePath:"legacy geometry fallback")<<"\n";
     }
@@ -1263,6 +1323,7 @@ public:
             gl.GenBuffers(1,&rockStatic);gl.GenBuffers(1,&rockCasters);
             upload(rockStatic,filtered,GL_STATIC_DRAW);rockStaticCount=GLsizei(filtered.size());
             uploadCasters(rockCasters,casters);rockCasterCount=GLsizei(casters.size());
+            initTerrainCoverage(1,casters);
             if(!rockStatic||!rockCasters||!rockTextures[0]||!rockTextures[1]||!rockTemplates[0]||!rockTemplates[1]||!rockTemplates[2]||!rockStreams[0]||!rockStreams[1]||!rockStreams[2]||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Scanned rock GPU allocation failed");
             rockReady=true;
         }catch(const std::exception& e){
@@ -2743,6 +2804,28 @@ public:
             {2,2,2,42,0,{0,1,0}},{2,2,0,8,0,{0,1,0}},
             {2,0,2,8,0,{.6f,.8f,0}},{2,2,2,8,0,{.8f,.6f,0}}
         }};
+        std::array<GLuint,2> coverageTest{};
+        const bool reject=terrainCoverageEnabled>=0;
+        std::optional<shadow_restore::Rect> dynamicRect;
+        unsigned coverageDiff=0,coverageChecks=0,negativeChanged=0;
+        if(reject){
+            std::vector<shadow_coverage::Position> positions;
+            packPositions(positions,std::vector<Vertex>{a,b,c,a,c,d});
+            const auto occupied=shadow_coverage::make(positions),empty=shadow_coverage::make({});
+            dynamicRect=shadow_restore::project(positions,512);
+            if(!occupied||!empty||!dynamicRect)return false;
+            gl.GenTextures(2,coverageTest.data());
+            for(unsigned i=0;i<2;i++){
+                gl.ActiveTexture(GL_TEXTURE4);gl.BindTexture(GL_TEXTURE_2D,coverageTest[i]);
+                gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,shadow_coverage::size,shadow_coverage::size,0,GL_RGBA,GL_UNSIGNED_BYTE,
+                    i?empty->data():occupied->data());
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+                gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+            }
+            gl.BindTexture(GL_TEXTURE_2D,reliefTextures[1]);gl.ActiveTexture(GL_TEXTURE0);
+        }
         unsigned maxDiff=0,changed=0,large=0,tests=0;
         std::size_t compared=0;
         using Image=std::array<unsigned char,64*64*4>;
@@ -2773,8 +2856,28 @@ public:
                 const unsigned delta=unsigned(std::abs(int(base[k])-int(special[k])));
                 maxDiff=std::max(maxDiff,delta);changed+=delta!=0;large+=delta>1;
             }
+            if(reject&&shadow==2){
+                gl.UseProgram(terrainProgram);gl.Uniform1i(terrainCoverageEnabled,1);
+                gl.ActiveTexture(GL_TEXTURE4);gl.BindTexture(GL_TEXTURE_2D,coverageTest[0]);gl.ActiveTexture(GL_TEXTURE0);
+                gl.Uniform4f(terrainDynamicCoverage,1.f,1.f,0.f,0.f);
+                const auto fixed=read(terrainProgram,terrainU,terrainPhoto,terrainMeadow);
+                gl.ActiveTexture(GL_TEXTURE4);gl.BindTexture(GL_TEXTURE_2D,coverageTest[1]);gl.ActiveTexture(GL_TEXTURE0);
+                constexpr float inv=1.f/512.f;
+                gl.Uniform4f(terrainDynamicCoverage,dynamicRect->x0*inv,dynamicRect->y0*inv,dynamicRect->x1*inv,dynamicRect->y1*inv);
+                const auto moving=read(terrainProgram,terrainU,terrainPhoto,terrainMeadow);
+                gl.Uniform4f(terrainDynamicCoverage,1.f,1.f,0.f,0.f);
+                const auto negative=read(terrainProgram,terrainU,terrainPhoto,terrainMeadow);
+                for(unsigned k=0;k<special.size();k++){
+                    coverageDiff+=fixed[k]!=special[k]||moving[k]!=special[k];
+                    negativeChanged+=negative[k]!=special[k];
+                }
+                coverageChecks+=2;
+                gl.Uniform1i(terrainCoverageEnabled,0);
+                gl.ActiveTexture(GL_TEXTURE4);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[1]);gl.ActiveTexture(GL_TEXTURE0);
+            }
             compared+=base.size();++tests;
         }
+        if(reject)gl.DeleteTextures(2,coverageTest.data());
         gl.UseProgram(program);gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);
         gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);
         gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);
@@ -2784,7 +2887,9 @@ public:
         const bool clean=check();
         std::cout<<"Terrain specialized readback: "<<tests<<" cases, max/changed/>1="
                  <<maxDiff<<"/"<<changed<<"/"<<large<<" of "<<compared<<" channels; clean="<<clean<<"\n";
-        return tests==40&&large==0&&clean;
+        if(reject)std::cout<<"Terrain shadow rejection: "<<coverageChecks<<" exact static/dynamic comparisons, mismatched channels="
+            <<coverageDiff<<"; deliberate empty-negative changed="<<negativeChanged<<"\n";
+        return tests==40&&large==0&&(!reject||(coverageChecks==40&&coverageDiff==0&&negativeChanged>300))&&clean;
     }
     // Vertex alpha on scenic Grass is a baked ambient sky factor, not
     // transparency. Actual shader readback distinguishes its effect

@@ -1,6 +1,7 @@
 #include "../client/mesh.hpp"
 #include "../client/profile_circle.hpp"
 #include "../client/shadow_restore.hpp"
+#include "../client/shadow_coverage.hpp"
 #include <cassert>
 #include <iostream>
 using namespace aincrad_render;
@@ -53,6 +54,39 @@ int main(){
     state.remember(1,1024,{});assert(state.choose(1,1024,true).empty());
     state.remember(1,1024,{{100000.f,0,0}});assert(state.choose(1,1024,true)==sr::full(1024));
     state.remember(1,1024,{{0,0,0}});state.invalidate();assert(state.choose(1,1024,true)==sr::full(1024));
+    namespace sc=shadow_coverage;
+    const auto blank=sc::make({});assert(blank&&sc::occupied(*blank)==0);
+    assert(!sc::make({{0,0,0}})&&!sc::make({{0,0,0},{0,1,0},{100000.f,0,0}})&&
+           !sc::make({{0,0,0},{0,1,0},{0,0,std::numeric_limits<float>::quiet_NaN()}}));
+    const auto off=sc::make({{-100,0,100},{-101,0,100},{-100,1,101}});assert(off&&sc::occupied(*off)==0);
+    // Independently project interpolated world positions using the
+    // shader's single-precision basis and check every tap neighborhood.
+    const float ll=std::sqrt(.42f*.42f+.82f*.82f+.27f*.27f);
+    const std::array<float,3> L{-.42f/ll,.82f/ll,-.27f/ll};
+    const float rl=std::hypot(L[2],L[0]);
+    const std::array<float,3> R{L[2]/rl,0,-L[0]/rl};
+    const std::array<float,3> U{L[1]*R[2]-L[2]*R[1],L[2]*R[0]-L[0]*R[2],L[0]*R[1]-L[1]*R[0]};
+    unsigned checked=0;
+    for(int k=-10;k<=10;k++)for(int j=-10;j<=10;j++){
+        const float x=float(k)*6.f,z=float(j)*6.f;
+        const std::vector<sc::Position> tri{{x-1,1,z-2},{x+1,4,z-1},{x,2,z+1}};
+        const auto mask=sc::make(tri);assert(mask);
+        for(float a:{0.f,.13f,.37f,.71f,1.f})for(float b:{0.f,.23f,.49f,1.f})if(a+b<=1.f){
+            sc::Position p{};for(unsigned c=0;c<3;c++)p[c]=(1.f-a-b)*tri[0][c]+a*tri[1][c]+b*tri[2][c];
+            const auto dot=[&](const auto& axis){return p[0]*axis[0]+p[1]*axis[1]+p[2]*axis[2];};
+            const float u=.5f+dot(R)/68.f,v=.5f+dot(U)/68.f;
+            // Four texels at minimum map size exceed existing PCF tap,
+            // nearest rounding and precision error; guard must cover all.
+            for(float du:{-4.f/512.f,0.f,4.f/512.f})for(float dv:{-4.f/512.f,0.f,4.f/512.f}){
+                const float q=u+du,w=v+dv;
+                if(q<0.f||q>=1.f||w<0.f||w>=1.f)continue;
+                const unsigned tile=unsigned(w*sc::size)*sc::size+unsigned(q*sc::size);
+                assert((*mask)[tile*4]==255);++checked;
+            }
+        }
+    }
+    assert(checked>10000);
+    std::cout<<"Conservative static shadow coverage: "<<checked<<" projected/tap neighborhood checks and unknown/empty controls PASS\n";
     std::cout<<"Shadow restore conservative projection, clipping, key/size/toggle and unknown fallback PASS\n";
     std::cout<<"16-bit indexed mesh bounds, profile circle parity and topology tests passed\n";
 }

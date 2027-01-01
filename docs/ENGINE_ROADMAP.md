@@ -5307,3 +5307,104 @@ instances, 22,777 peak grass triangles, two peak grass draws,
 9,918,048 total instance upload bytes, static/actor counts and route.
 All runs have 239/240 GPU queries; all measured frames >8.33ms.
 No demonstrated overall speedup or physical 120 FPS proof.
+
+### Conservative empty-shadow-cell rejection for High terrain
+
+A fresh selected-static-pass probe on the preceding main, uncapped
+960×600 software GLES with 40 warm-up/120 measured frames, found
+baseline static intervals 30.212 and 30.908 ms (loop 35.812 and
+37.161 ms). Disabling shadows as a diagnostic gave static 8.322 ms
+(loop 27.873 ms); no-gravel-photo 29.786/36.017 ms, no-meadow-photo
+26.762/32.422 ms, and removing scanned rock templates 33.099/38.602
+ms with changed geometry. The selected-pass driver intervals are
+not exclusive GPU work, but suggest testing the shadow sampling
+path while preserving the rendered shadow. None of those visual
+ablations is a proposed default.
+
+The specialized terrain draw can now use a static 64×64 conservative
+light-space occupancy mask, made once from each existing high
+caster stream. Each input triangle's projected bounding box is
+inflated by five texels of the smallest supported 512×512 shadow
+map, including raster rounding and the full four-tap sample
+footprint. Marking a cell means nothing about its actual shadow
+depth; unmarked means all its possible static samples are clear.
+The previous rendered dynamic actors are independently bounded
+by the existing guarded light rect, reusing partial-restore
+provenance when available rather than the latest camera mesh.
+If and only if both tests are empty, the original comparisons
+would all return fully lit, so the specialized shader skips them.
+Occupied/dynamic cells retain the exact original four-tap receiver
+bias, filtering and fade. Unknown or nonfinite geometry,
+missing texture/unavailable precision, unusable rect or changed
+caster key disables rejection; the full shader remains available.
+
+The two immutable masks cost 32 KiB RGBA total; the rock-filtered
+caster stream has 2,066 / 4,096 marked cells, the original high
+stream 2,096 / 4,096. Their texture reuses existing unit 4 only
+during the terrain-specific draw (wall relief restored thereafter).
+No additional draw, frame upload, caster mesh, shadow resolution,
+sampling change in occupied cells, gameplay or lower-tier changes.
+This adds one cheap occupancy lookup on candidate terrain pixels;
+whether it saves time depends on the covered view and GPU. Explicit
+`--legacy-terrain-shadow` retains the prior specialization; toggle
+with `--terrain-shadow-reject`.
+
+The strict UBSan coverage regression checks 17,601 independently
+projected triangle/tap neighborhoods including clipped boundaries
+plus empty, malformed and nonfinite controls. The actual shader
+readback compares 40 static-mask / dynamic-rect enabled renders
+against the full real shadow map; zero mismatched channels. An
+intentionally invalid empty-negative changes 16,539 channels,
+confirming the test really exercises shadow rejection. Ordinary
+High actual capture matches prior main (30972bc905e696106c4bee7929275dfcc0ef0e73554a25a5086cf0264feb4c1f).
+Eight JS tests and isolated smoke pass.
+
+Controlled same-host ABBA/reverse benchmark on the actual candidate,
+selected static (40 warm-up / 120 frames, 119/120 queries each):
+
+| Mode | Loop mean ms | Static interval mean ms |
+|---|---:|---:|
+| Legacy | 32.033 | 26.536 |
+| Reject | 34.089 | 28.511 |
+| Reject | 34.237 | 28.602 |
+| Legacy | 41.047 | 33.372 |
+| Reject | 29.911 | 25.174 |
+| Legacy | 37.688 | 31.529 |
+| Legacy | 31.037 | 25.858 |
+| Reject | 33.469 | 28.353 |
+
+Full-frame comparison (60 warm-up / 240 frames, 239/240 queries each):
+
+| Mode | Loop mean ms | GPU query mean ms |
+|---|---:|---:|
+| Legacy | 38.576 | 37.482 |
+| Reject | 34.056 | 33.041 |
+| Reject | 33.592 | 32.558 |
+| Legacy | 31.204 | 30.255 |
+| Reject | 37.963 | 37.016 |
+| Legacy | 30.856 | 29.855 |
+| Legacy | 34.295 | 33.424 |
+| Reject | 32.688 | 31.746 |
+
+Selected intervals favor the candidate on the mean, while the full
+frame groups disagree and aggregate full-frame timing is slightly
+slower. Host variation is substantial. **Retain as an opt-in
+experiment**, not a default optimization or speedup claim. Default
+continues to use the previous terrain shader with no coverage
+allocation, texture binding or comparison branch. The optional
+path is available for representative physical-GPU evaluation.
+Same route and count digests 9827822887549885489 (120-frame) and
+1478813884987944404 (240-frame); all frames >8.33ms. Legacy, full
+candidate, forced GLES2, Release and ordinary orbit capture are
+byte-identical to prior main. Both original/scanned caster variants
+are tested: combined no-scanned-rock and no-static-cache fallback
+A/B is byte-identical (3088196c6ff53cf5402cf139a03f8dffba7a9e584aa7261bc845596988b76223).
+Medium touch unchanged; low, disabled shadows and unsupported
+precision paths do not enable rejection.
+
+After switching the experiment to opt-in, a clean Release client
+rebuild and all 40 CTests pass (2.57 s). Both the actual default
+(with no occupancy allocation) and the explicit enabled capture
+match 30972bc905e696106c4bee7929275dfcc0ef0e73554a25a5086cf0264feb4c1f.
+The enabled path again reports 40 exact comparisons and the
+16,539-channel negative control; strict final compilation passes.

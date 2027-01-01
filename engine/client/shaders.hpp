@@ -57,6 +57,17 @@ inline constexpr const char* shadowSampling=R"GLSL(float shadowTap(vec2 uv,float
 float shadowVisibility(vec3 n,vec3 L,float slope){
     if(uShadowQuality==0||slope<.045)return 1.0;
     if(vShadow.z<=0.0||vShadow.z>=1.0||vShadow.x<=0.0||vShadow.x>=1.0||vShadow.y<=0.0||vShadow.y>=1.0)return 1.0;
+#if defined(AINCRAD_TERRAIN_REJECT) && defined(GL_FRAGMENT_PRECISION_HIGH)
+    // These cells are conservatively empty in the actual static caster
+    // projection. Dynamic rectangles bound the *last drawn* casters.
+    // If neither can touch any of the four existing taps, all compare
+    // equal to full light. The original comparison is otherwise exact.
+    if(uTerrainCoverageEnabled!=0){
+        bool dynamic=vShadow.x>=uDynamicCoverage.x&&vShadow.x<=uDynamicCoverage.z&&
+            vShadow.y>=uDynamicCoverage.y&&vShadow.y<=uDynamicCoverage.w;
+        if(!dynamic&&texture2D(uTerrainCoverage,vShadow.xy).r<.5)return 1.0;
+    }
+#endif
     // Receiver-plane depth gradient corrects comparisons at neighboring
     // light texels on sloped walls and terrain, reducing self-shadow acne.
     vec3 R=normalize(cross(vec3(0.0,1.0,0.0),L));
@@ -169,12 +180,17 @@ enum class MaterialPass {Unified,Environment,Actors,Terrain};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false,bool terrainReject=false){
     const char* specialization=pass==MaterialPass::Terrain?"#define AINCRAD_ENVIRONMENT_ONLY 1\n#define AINCRAD_TERRAIN_ONLY 1\n":
         pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
-    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
+    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(terrainReject&&pass==MaterialPass::Terrain?"#define AINCRAD_TERRAIN_REJECT 1\n":"")+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
 uniform mediump int uDetail,uShadowQuality,uAtmosphere;
+#if defined(AINCRAD_TERRAIN_REJECT) && defined(GL_FRAGMENT_PRECISION_HIGH)
+uniform sampler2D uTerrainCoverage;
+uniform mediump int uTerrainCoverageEnabled;
+uniform highp vec4 uDynamicCoverage;
+#endif
 #ifndef AINCRAD_ACTORS_ONLY
 uniform sampler2D uGroundRelief,uWallRelief,uCanopy,uPhotoDiffuse,uPhotoDetail,uMeadowDiffuse;
 uniform mediump int uPhotoGround,uPhotoMeadow;
