@@ -5648,3 +5648,106 @@ experimental mixed actor LOD on/off cache matches
 Medium touch cache-on/off matches the prior image
 (641941d8a02582a97b8e6df6ccd843909dd9f5bde7ee7ba778166314d8b4f378).
 SDL renderer touch smoke passes unchanged.
+
+### Player geometry chunk reuse and exact completed strike plateau
+
+Extend the independent enemy chunk cache to the player. Two
+least-recently-used slots hold the currently selected geometry
+configurations (normally camera head and compact light head).
+The complete key covers the position, heading, gait phase, stride,
+life, immutable selected asset, detail tier and every model switch.
+As with the boars, only a second matching request promotes a local
+vertex/index chunk; subsequent requests append it with rebased
+indices and exact complete bounds. The two configurations promote
+independently. No additional draw, GPU upload, input, interpolation,
+simulation state or shadow policy changes. `--uncached-player-chunks`
+isolates the previous actor-world/boar-cache implementation;
+`--cached-player-chunks` restores the player candidate. The master
+`--uncached-actor-world` still disables all actor mesh reuse.
+
+Player mesh comparisons have one **exact** visual equivalence
+class: finite attack ages at or beyond the existing 0.36 second
+strike duration. The legacy swing is literal zero and the
+articulated sweep/ease reaches its clamped endpoint, so the
+current geometry is identical after this boundary. No time or
+pose quantization; any age below the boundary or invalid value
+is not equated with the completed class. The stored pose and
+simulation are never modified. The whole-world cache retains
+its stricter key from the prior commit.
+
+The regression independently generates 768 actual player meshes
+for early-completed, next-representable, and later ages, across
+High/Low, crafted/legacy, all eight arm/torso/gait flag sets,
+four phases and representative stationary/partial/full strides.
+Each completed age compares byte-for-byte to age 1; the
+next-representable value below the boundary and NaN do not match.
+The route regression forces enemy motion and visibility changes
+while the player is stationary, including both independently
+promoted head tiers, index rebasing and player-only disable/reset;
+658 procedural and 662 asset-backed cases also cover the complete
+interpolated route, with 175/322 player chunk reuses respectively.
+Strict C++17, UBSan, all 41 clean Release CTests (2.18 s), eight JS
+unit tests and isolated JS smoke pass.
+
+An isolated instrumented CPU probe exercised the actual actor world
+builder with the validated compact head, four repetitions of the 240
+fixed-tick route at interpolation alpha .25 and .75 (1,920 samples
+per run), warmed allocation, and both prior whole-world/boar caches
+enabled. ABBA/reverse player-only timings (milliseconds, no GL calls):
+
+| Mode | Mesh mean | Mesh p50 | Mesh p95 |
+|---|---:|---:|---:|
+| Previous | 0.135534 | 0.109844 | 0.245988 |
+| Player chunks | 0.127836 | 0.105570 | 0.255563 |
+| Player chunks | 0.127845 | 0.105510 | 0.241085 |
+| Previous | 0.142008 | 0.112271 | 0.263593 |
+| Player chunks | 0.128385 | 0.106214 | 0.254043 |
+| Previous | 0.157815 | 0.109569 | 0.294456 |
+| Previous | 0.241159 | 0.110284 | 0.594617 |
+| Player chunks | 0.163079 | 0.106346 | 0.460837 |
+
+Each cached run has 420 player chunk reuses, 1,500 builds and
+eight promotions (21.875% fewer player tessellations). The average
+run p50 is consistently lower; later runs have substantial host
+variation in their means/tails. Additional allocated player mesh
+capacity on the compact-head route is 170,528 bytes. This is
+bounded to two slots; no unbounded pose history.
+
+Actual GLES High 240-frame route, one latest-tick draw per
+fixed tick: 188 player builds, 52 reuses and two promotions
+(21.7% fewer player tessellations, versus 13 reuses in the
+strict raw-age-only probe). The 280/288/2 boar build/reuse/
+promotion counts, full world builds 240/0, camera/light index
+sums 5,441,880/5,441,880, submitted-count digest
+18324052444151847631 and final game state all match previous.
+
+Uncapped same-host llvmpipe 960×600, 60 warm-up and 240 measured
+frames, previous and player chunks ABBA/reverse:
+
+| Mode | Mean loop ms | Mesh CPU mean ms | GPU query mean ms |
+|---|---:|---:|---:|
+| Previous | 42.142 | 1.271 | 40.668 |
+| Player chunks | 38.217 | 1.639 | 36.848 |
+| Player chunks | 38.675 | 1.937 | 37.317 |
+| Previous | 30.996 | 2.497 | 29.947 |
+| Player chunks | 35.624 | 2.107 | 34.496 |
+| Previous | 35.069 | 1.922 | 33.940 |
+| Previous | 30.390 | 2.326 | 29.540 |
+| Player chunks | 31.896 | 2.748 | 30.976 |
+
+Whole-frame and in-render mesh times are mixed; aggregate
+loop 34.649→36.103 ms and mesh 2.004→2.108 ms, both worse
+in this noisy software-driver sample. Keep the bounded
+player CPU optimization enabled for the repeatable lower
+tessellation count and isolated CPU p50 reduction
+0.110492→0.105910 ms (4.15%), not a full-frame FPS gain.
+Every frame misses 8.33 ms and all runs have 239/240 GPU
+queries; no physical display or universal performance claim.
+
+GLES3 cache-on/off and forced GLES2 normal High captures are
+byte-identical to prior main
+(d7688a647e86f77027c14aceecb01913feb24425253c94f8b76da86f9236d239).
+Orbit (00af0c4cf8c966803c0619adb2b886dceb407d1e1c2080384e6820608705ebe9),
+mixed actor LOD (35901e591df10565cc0d291be44b1a303c3d46f3f2aee24b8ab2340045b1b128)
+and Medium touch (641941d8a02582a97b8e6df6ccd843909dd9f5bde7ee7ba778166314d8b4f378)
+are also exact cache on/off; SDL touch smoke passes unchanged.
