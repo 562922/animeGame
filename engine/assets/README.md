@@ -90,6 +90,67 @@ compiler build should copy `engine/assets/*.ground` into its executable's
 including the related blade color grade, without disabling the gravel
 (`--no-photo-ground`). Each file is optional and independently checked.
 
+## Meadow turf and litter composite
+
+This is an original art-directed material assembled from two independently
+licensed CC0 texture sets. It is not a map or material from Sword Art Online
+or any other game. The existing Ground037 asset is retained as the explicitly
+selectable and missing/corrupt-composite fallback.
+
+- [Grass 004](https://ambientcg.com/view?id=Grass004), ambientCG. The official
+  asset identifies a 1.4 m × 1.4 m procedural lawn surface and
+  [CC0 1.0](https://docs.ambientcg.com/license/) terms. The 1K JPEG archive
+  [Grass004_1K-JPG.zip](https://ambientcg.com/get?file=Grass004_1K-JPG.zip)
+  was downloaded January 1, 2027; SHA-256
+  `4b63495f459db8481f4d5144e4e9069345c81cf898cc71f2216f5dd3bb344469`.
+- [Leafy Grass](https://polyhaven.com/a/leafy_grass), Charlotte Baglioni,
+  Poly Haven. The official asset identifies a 2 m surface and
+  [CC0 1.0](https://polyhaven.com/license) terms. The 1K JPEG files were
+  downloaded January 1, 2027 from the URLs in the
+  [official file manifest](https://api.polyhaven.com/files/leafy_grass);
+  all four provider sizes and MD5 checksums matched.
+
+Only the following image maps were extracted/downloaded and processed.
+The archive's model/material files and source programs were not executed
+or included.
+
+| Source image | SHA-256 |
+| --- | --- |
+| Grass004_1K-JPG_Color.jpg | `9e1c60da44b34a9738b1256ba827541f097dc583521b1d281e61b5f4b4217bc5` |
+| Grass004_1K-JPG_NormalGL.jpg | `8014a81d896a5c589b60612a769bc39eb1213e48d96f6146f485ea36e9e9610f` |
+| Grass004_1K-JPG_Roughness.jpg | `706580983860f942e141acdd68c4128dd683be50fcc5d85b7c67a9a3a8c7bac0` |
+| Grass004_1K-JPG_AmbientOcclusion.jpg | `04dde15209751196f5d0fc84507e6e2fbd7876a766ba3ab158e061dd9b756b95` |
+| leafy_grass_diff_1k.jpg | `cfa40bc9d9417d1852db8753a8d5917f110c40101179f63543c382e39bc05e4a` |
+| leafy_grass_nor_gl_1k.jpg | `832328216adc0a7e1f70a31d5ee48c9ab7f2152d83816122736cf42ac4b2ebd6` |
+| leafy_grass_rough_1k.jpg | `0c2a1d91aacb8e54a496051b59854e51e456fe858abeade778e308359ef16463` |
+| leafy_grass_ao_1k.jpg | `0a53eeb9a89531b5d2ceb42f5d86f320396612844dc376c8f0d6d93d6e14cefa` |
+
+`meadow_turf.ground` is an existing-format 458,764-byte AINCGND1 payload,
+SHA-256 `7596bce341bcd2879f576992fb99f3fa75d9427604aebda0250e4f6a8d77f562`.
+The existing 2.1 m world repeat is deliberately retained as the authored
+tile scale, making the original 1.4 m Grass004 lawn blades slightly coarser
+while keeping the 2 m Leafy Grass near its source scale. Periodic
+multi-scale patch weights (mean litter blend .2441) mix independently
+graded source albedos in linear light and normal/rough/AO maps offline.
+The RGB and normal fields are box-filtered once and normals renormalized.
+The result uses the same 256-square encoded format, same RGB/AO and
+normal texture slots and same shader math as the prior single meadow
+asset. No extra runtime texture, lookup or draw; only the selected one
+is uploaded.
+
+Reproduce with Pillow/NumPy and the exact downloaded/extracted images:
+
+```sh
+python3 engine/asset_tools/prepare_meadow_turf.py /path/to/grass004/maps /path/to/leafy_grass/maps engine/assets/meadow_turf.ground
+```
+
+The optional `--pure-grass` preparation switch is for material comparison
+and does not reproduce the checked-in composite. Use `--turf-meadow` or
+`--legacy-meadow-material` to choose the composite or original Ground037;
+`--no-photo-meadow` independently disables either. Missing or damaged
+composite files choose the checked Ground037 payload; if both assets
+are unavailable, the original procedural fallback remains.
+
 ## Boulder 01 (Poly Haven, CC0)
 
 - Source: [Boulder 01](https://polyhaven.com/a/boulder_01), by Rico Cilliers.

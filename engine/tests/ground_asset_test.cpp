@@ -28,7 +28,7 @@ int main(int argc,char** argv){
     raw.pop_back();assert(!decodeGroundAsset(raw));
     raw.push_back(0);raw.push_back(0);assert(!decodeGroundAsset(raw));
     assert(!loadGroundAsset("nonexistent-aincrad-ground-asset.ground"));
-    if(argc==2){
+    if(argc>=2){
         auto real=loadGroundAsset(argv[1]);assert(real);
         assert(real->diffuse.size()==photoGroundPixels*3&&real->detail.size()==photoGroundPixels*4);
         const auto minmax=std::minmax_element(real->diffuse.begin(),real->diffuse.end());
@@ -40,6 +40,51 @@ int main(int argc,char** argv){
             aoVariation+=real->detail[i+3]!=real->detail[3];
         }
         assert(normalVariation>photoGroundPixels/10&&roughVariation>photoGroundPixels/10&&aoVariation>photoGroundPixels/10);
+    }
+    if(argc==3){
+        const auto turf=chooseMeadowAsset(argv[1],argv[2],true);
+        const auto legacy=chooseMeadowAsset(argv[1],argv[2],false);
+        const auto missing=chooseMeadowAsset("nonexistent-turf.ground",argv[2],true);
+        const auto none=chooseMeadowAsset("nonexistent-turf.ground","nonexistent-ground.ground",true);
+        assert(turf.asset&&turf.source==MeadowSource::Turf&&legacy.asset&&legacy.source==MeadowSource::Ground037);
+        assert(missing.asset&&missing.source==MeadowSource::Ground037&&none.source==MeadowSource::None&&!none.asset);
+        assert(turf.asset->diffuse!=legacy.asset->diffuse&&turf.asset->detail!=legacy.asset->detail);
+        assert(missing.asset->diffuse==legacy.asset->diffuse&&missing.asset->detail==legacy.asset->detail);
+        std::vector<std::uint8_t> original(photoGroundPixels*4);
+        for(std::size_t i=0;i<original.size();i++)original[i]=std::uint8_t(i%239);
+        const auto newPacked=packMeadow(*turf.asset,original),oldPacked=packMeadow(*legacy.asset,original);
+        assert(newPacked&&oldPacked&&newPacked->colorAO.size()==oldPacked->colorAO.size()&&newPacked->groundRelief.size()==oldPacked->groundRelief.size());
+        unsigned rgbChanges=0,normalChanges=0,aoChanges=0;
+        for(std::size_t j=0;j<photoGroundPixels;j++){
+            const auto k=j*4;
+            rgbChanges+=newPacked->colorAO[k]!=oldPacked->colorAO[k]||newPacked->colorAO[k+1]!=oldPacked->colorAO[k+1]||newPacked->colorAO[k+2]!=oldPacked->colorAO[k+2];
+            normalChanges+=newPacked->groundRelief[k]!=oldPacked->groundRelief[k]||newPacked->groundRelief[k+1]!=oldPacked->groundRelief[k+1];
+            aoChanges+=newPacked->colorAO[k+3]!=oldPacked->colorAO[k+3];
+            assert(newPacked->groundRelief[k+2]==oldPacked->groundRelief[k+2]&&newPacked->groundRelief[k+3]==oldPacked->groundRelief[k+3]);
+        }
+        assert(rgbChanges>photoGroundPixels*9/10&&normalChanges>photoGroundPixels*9/10&&aoChanges>photoGroundPixels/2);
+        // Across each channel, a repeated edge should not produce a
+        // visible discontinuity larger than ordinary neighboring texels.
+        // The 1.25 bound uses the two-dimensional mean pair difference.
+        const auto seamless=[](const std::vector<std::uint8_t>& data,unsigned channels){
+            const std::size_t n=photoGroundSize;
+            for(unsigned c=0;c<channels;c++){
+                std::uint64_t edge=0,inside=0;
+                const auto v=[&](std::size_t x,std::size_t y){return int(data[(y*n+x)*channels+c]);};
+                for(std::size_t j=0;j<n;j++){
+                    edge+=std::abs(v(0,j)-v(n-1,j))+std::abs(v(j,0)-v(j,n-1));
+                    for(std::size_t k=1;k<n;k++)
+                        inside+=std::abs(v(k,j)-v(k-1,j))+std::abs(v(j,k)-v(j,k-1));
+                }
+                assert(inside>0&&edge*(n-1)*4<=inside*5);
+            }
+        };
+        seamless(turf.asset->diffuse,3);seamless(turf.asset->detail,4);
+        for(std::size_t i=0;i<photoGroundPixels;i++){
+            const auto x=int(turf.asset->detail[i*4])-128,y=int(turf.asset->detail[i*4+1])-128;
+            assert(x*x+y*y<=128*128);
+        }
+        std::cout<<"Turf and Ground037: same packed size, exact legacy/missing fallback, repeat edge/normal bounds and original earth BA; changed RGB/normal/AO "<<rgbChanges<<"/"<<normalChanges<<"/"<<aoChanges<<" PASS\n";
     }
     std::cout<<"Ground asset fixed layout, integrity, fallback and real texel tests passed\n";
 }

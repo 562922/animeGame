@@ -147,7 +147,7 @@ if(BUILD_TESTING AND TARGET SDL2::SDL2)
 endif()
 # The small CC0 native payload is a build-time asset, not an online dependency.
 if(TARGET project-aincrad)
-  set_property(TARGET project-aincrad APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/rock_ground_02.ground" "${CMAKE_CURRENT_SOURCE_DIR}/assets/ground037.ground")
+  set_property(TARGET project-aincrad APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/rock_ground_02.ground" "${CMAKE_CURRENT_SOURCE_DIR}/assets/ground037.ground" "${CMAKE_CURRENT_SOURCE_DIR}/assets/meadow_turf.ground")
   add_custom_command(TARGET project-aincrad POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:project-aincrad>/assets"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -156,6 +156,9 @@ if(TARGET project-aincrad)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/ground037.ground"
       "$<TARGET_FILE_DIR:project-aincrad>/assets/ground037.ground"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/meadow_turf.ground"
+      "$<TARGET_FILE_DIR:project-aincrad>/assets/meadow_turf.ground"
     VERBATIM)
 endif()
 if(BUILD_TESTING)
@@ -168,6 +171,9 @@ if(BUILD_TESTING)
   add_test(NAME cardinal-ground-asset COMMAND cardinal-ground-asset-tests
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/rock_ground_02.ground")
   add_test(NAME cardinal-meadow-asset COMMAND cardinal-ground-asset-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/ground037.ground")
+  add_test(NAME cardinal-turf-asset COMMAND cardinal-ground-asset-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/meadow_turf.ground"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/ground037.ground")
 endif()
 if(BUILD_TESTING)

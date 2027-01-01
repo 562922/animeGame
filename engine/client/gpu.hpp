@@ -3790,11 +3790,16 @@ public:
         const auto x=render(program,2,true),y=render(alternate,2,true);
         const auto mid=render(program,1,true),midRef=render(alternate,1,true);
         const auto noRoad=render(program,2,false),noRoadRef=render(alternate,2,false);
-        unsigned near=0,far=0,farColored=0,midDiff=0,missingDiff=0;
+        unsigned near=0,nearRed=0,far=0,farColored=0,midDiff=0,missingDiff=0;
         for(unsigned i=0;i<x.size();i+=4){
             const unsigned column=(i/4)%128;
-            const unsigned delta=unsigned(std::abs(int(x[i])-int(y[i])));
-            if(column>=88&&column<=97)near+=delta>4;
+            // A material can have similar red but very different green,
+            // blue or normal response. Measure any changed RGB channel;
+            // make the unchanged outer-region test stricter as well.
+            const unsigned redDelta=unsigned(std::abs(int(x[i])-int(y[i])));
+            const unsigned delta=std::max({redDelta,unsigned(std::abs(int(x[i+1])-int(y[i+1]))),
+                unsigned(std::abs(int(x[i+2])-int(y[i+2])))});
+            if(column>=88&&column<=97){near+=delta>4;nearRed+=redDelta>4;}
             if(column>=101&&column<=116){far+=delta>1;farColored+=x[i+1]>20;}
             for(unsigned c0=0;c0<3;c0++){
                 midDiff+=mid[i+c0]!=midRef[i+c0];
@@ -3808,7 +3813,7 @@ public:
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         const bool clean=check();
-        std::cout<<"Meadow verge readback: near changed="<<near<<"; far changed/colored="<<far<<"/"<<farColored
+        std::cout<<"Meadow verge readback: near RGB changed="<<near<<"; red-only="<<nearRed<<"; far changed/colored="<<far<<"/"<<farColored
             <<"; medium differing="<<midDiff<<"; missing road differing="<<missingDiff<<"; clean="<<clean<<"\n";
         return near>150&&far==0&&farColored>800&&midDiff==0&&missingDiff==0&&clean;
     }

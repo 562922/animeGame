@@ -7384,3 +7384,124 @@ fragment work, so retain this as an **opt-in High visual option**
 (`--spread-meadow`) and keep the prior Fine default
 (`--legacy-meadow-spread`). No claim of 120 FPS or physical
 GPU performance.
+
+### Jan 1: composite turf and leaf-litter ground material
+
+The old mossy Ground037 base looked like a relatively bare
+surface beneath the original three-dimensional grass. An art
+comparison retained the exact camera and geometry while
+testing a dense CC0 lawn and a composite of lawn with periodic
+leaf-litter islands. The latter was chosen because it resolves
+individual ground-level grass fragments close to the camera
+without turning the field into a uniform manicured lawn.
+
+The new material is prepared offline from verified ambientCG
+Grass004 and Poly Haven Leafy Grass image maps (see the
+[asset provenance and reproduction instructions](../engine/assets/README.md)).
+The periodic 2.1 m tile uses a mean litter blend weight of
+.2441, with independent linear-light albedo grade and blended
+normal/roughness/AO. Its mean 8-bit RGB is 141.67/143.65/77.39,
+versus 154.72/149.36/91.12 for Ground037; its per-channel
+standard deviation is 18.48/17.45/15.45. The two raw sources
+have different physical tile sizes, and the chosen repeat is
+an intentional artistic rescaling rather than original source
+metric fidelity.
+
+The derivative remains exactly 458,764 bytes and 256² texels.
+Only the selected single material is loaded/uploaded; the
+original shader still uses the same RGB/AO and normal XY
+samplers, existing mip chain, faded broad color and relief
+math. No new runtime samples, draw passes, per-instance data,
+terrain geometry or navigation. The old material is bundled for
+explicit opt-out and fallback, not as an additional simultaneous
+GPU allocation. Two independent offline preparations matched
+byte-for-byte. Native validation confirms 65,536 changed RGB
+texels, 65,517 changed normal XY texels and 65,503 changed AO
+texels; the packed procedural earth relief BA channels are
+exact. The new tile's inter-edge mean differences are at most
+1.15 times the equivalent ordinary adjacent-texel mean per
+channel, and every encoded normal XY lies inside the unit
+disk. Exact original/missing fallback selection is tested.
+
+The fixed normal High gameplay A/B changes 126,335 pixels by
+more than three channel values (178,546 any, mean absolute
+1.78776/255), while the temporary, non-shipping close ground
+camera changes 181,412 above three (217,418 any, mean
+3.74394/255). The pure lawn comparison changed 132,976/185,068
+pixels above three at the standard/close cameras; the selected
+composite's more moderate color and irregular local litter
+preserve the original meadow character.
+
+The actual gravel-shoulder diagnostic formerly measured
+only the red channel, making it unsuitable when a material
+contains similar red but markedly different green and blue.
+It now measures maximum RGB difference at both the affected
+near strip and unaffected outer region, retaining the same
+near threshold and strengthening the unchanged outer test.
+The old reference has 630 near RGB changed pixels (343 red
+only), the new composite has 653 (125 red only); far, Medium
+and missing-road controls remain exact, as do the Earth and
+masonry material tests. The actual terrain specialization
+and meadow fading comparisons also pass.
+
+The final actual High composite image is
+`5be8e29170765a81c28a3a7d9c3d2a32ff4392261699c481178d98aacbb77624`
+on GLES3 and forced GLES2. The original opt-out image
+`133da982162cf53ba579b3fc86985654656c05e805bbd87d8941c0b20fef026e`
+is reproduced when the composite file is removed or replaced
+by invalid bytes. Both assets absent and both explicit
+`--no-photo-meadow` controls produce exactly the same
+procedural image. Medium/touch and SDL fallback reproduce
+their prior exact bytes. The strict C++17 build, 38 native
+UBSan invocations (including both real meadow assets and
+selection/packing), two asset copy checks, three actor/input/
+mesh direct checks and the eight JS tests and legacy smoke
+all pass.
+
+Twenty-four sequential 960x600 uncapped offscreen llvmpipe
+route runs (eight whole-render and sixteen selected static
+query runs, four per path in each ABBA/BAAB group, 30 warmup
+and 120 recorded frames) retain the exact submitted-count
+digest 7208347505245228131, camera/light actor indices
+2,607,720 each, 119/120 query coverage and identical final
+simulation state across both materials.
+
+| Four-run means, ms | Ground037 | Turf |
+| --- | ---: | ---: |
+| Whole loop | 53.203 | 42.463 |
+| Whole GPU query | 52.297 | 41.707 |
+| Mesh CPU | 2.858 | 2.792 |
+| Selected static opaque + rocks interval | 30.996 | 34.671 |
+| Full loop during selected interval | 34.707 | 39.167 |
+| Reverse-order selected static retest | 31.689 | 37.957 |
+| Full loop during selected retest | 34.936 | 42.378 |
+
+The route timing groups disagree and the selected interval
+includes host scheduling. To check the texture cost more
+tightly, a temporary same-process (not shipped) diagnostic
+bound the two preuploaded texture pairs alternately against
+the same actual terrain-specialized shader, identical
+960x600 framebuffer, full-screen Grass quad, camera/light,
+uniforms and sample coordinates. In each of three independent
+runs it warmed both variants and alternated 16 ABBA/BAAB
+blocks (32 timed completed draws per texture) at distances 6 m
+and 24 m. GPU completion was explicitly synchronized for this
+isolated wall-time diagnostic, **not** in the regular game or
+route benchmark. Both material readbacks cover all 576,000
+pixels exactly (no mask changes); 571,494 / 529,649 pixels
+at the two distances change RGB by more than three.
+
+Across the three diagnostic runs, means per draw are
+16.302 vs 16.114 ms at 6 m, 15.491 vs 15.307 ms at 24 m,
+old vs turf. Mean paired block differences are -.188 and
+-.184 ms; individual block-median deltas vary (-.056 to
++.509 ms). These timings still describe software/host
+execution, not device performance, and do not establish
+a speedup. They show no consistent large isolated material
+cost, while the full route does not show a consistent
+regression. Because the new texture brings visible
+near-ground fidelity at identical texture memory, shader
+operations, geometry and draw workload, the composite is
+the **default meadow material**, with
+`--legacy-meadow-material` retaining the exact prior
+visuals. No physical 120 FPS claim.

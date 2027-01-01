@@ -5,6 +5,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace aincrad_render {
@@ -54,5 +55,18 @@ inline std::optional<GroundAsset> loadGroundAsset(const std::string& path){
     if(!file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()))||
         file.peek()!=std::char_traits<char>::eof()||file.bad())return std::nullopt;
     return decodeGroundAsset(bytes);
+}
+// Select exactly one meadow payload before uploading. Keep the
+// old material as a checked local fallback when the new composite is
+// absent/corrupt or explicitly disabled; no extra runtime texture.
+enum class MeadowSource { None, Ground037, Turf };
+struct MeadowAssetChoice {
+    std::optional<GroundAsset> asset;
+    MeadowSource source{MeadowSource::None};
+};
+inline MeadowAssetChoice chooseMeadowAsset(const std::string& turfPath,const std::string& legacyPath,bool preferTurf){
+    if(preferTurf)if(auto asset=loadGroundAsset(turfPath))return {std::move(asset),MeadowSource::Turf};
+    if(auto asset=loadGroundAsset(legacyPath))return {std::move(asset),MeadowSource::Ground037};
+    return {};
 }
 } // namespace aincrad_render
