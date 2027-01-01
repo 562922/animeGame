@@ -211,12 +211,90 @@ int main(){
             }
         }
     }
+    const auto seamless=makeField(true,true,true),seamlessAgain=makeField(true,true,true),
+        legacySeamless=makeField(false,true,true);
+    assert(validField(seamless)&&validField(seamlessAgain)&&validField(legacySeamless));
+    assert(seamless.instances.size()==occluded.instances.size());
+    unsigned legacySeamRoots=0,newSeamRoots=0,shifted=0;
+    const auto onSeam=[](const Instance& i){
+        float distance=100.f;
+        for(int k=1;k<6;++k)distance=std::min(distance,std::abs(std::abs(i.x)-(4.05f+3.2f*k)));
+        for(int k=1;k<12;++k)distance=std::min(distance,std::abs(i.z-(-23.6f+3.92f*k)));
+        return distance<.20f;
+    };
+    for(unsigned k=0;k<seamless.patches.size();++k){
+        const auto& p=seamless.patches[k];const auto& old=occluded.patches[k];
+        assert(p.first==old.first&&p.low==old.low&&p.high==old.high);
+        const auto samePoint=[](CullPoint a,CullPoint b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+        assert(samePoint(p.lodBounds.lo,old.bounds.lo)&&samePoint(p.lodBounds.hi,old.bounds.hi));
+        for(std::size_t i=p.first;i<p.first+p.high;++i){
+            const auto& a=seamless.instances[i],&b=seamlessAgain.instances[i],&c=occluded.instances[i];
+            const auto& legacy=legacySeamless.instances[i],&uncoloredOriginal=uncolored.instances[i];
+            const auto sameInstance=[](const Instance& x,const Instance& y){
+                return x.x==y.x&&x.y==y.y&&x.z==y.z&&x.cs==y.cs&&x.sn==y.sn&&x.width==y.width&&x.height==y.height&&
+                    x.r==y.r&&x.g==y.g&&x.b==y.b&&x.a==y.a;
+            };
+            assert(sameInstance(a,b)&&sameInstance(legacy,uncoloredOriginal));
+            assert(a.cs==c.cs&&a.sn==c.sn&&a.y==c.y&&a.a==interpolatedSky(a.x,a.z));
+            legacySeamRoots+=onSeam(c);newSeamRoots+=onSeam(a);
+            shifted+=a.x!=c.x||a.z!=c.z;
+            for(const auto& geometry:{high,curved,finePositions})for(const auto v:geometry){
+                const auto q=transformed(a,v);
+                assert(q.x-windRadius>=p.bounds.lo.x-.0001f&&q.x+windRadius<=p.bounds.hi.x+.0001f);
+                assert(q.z-windRadius>=p.bounds.lo.z-.0001f&&q.z+windRadius<=p.bounds.hi.z+.0001f);
+                assert(q.y>=p.bounds.lo.y&&q.y<=p.bounds.hi.y+.0001f);
+                assert(std::abs(q.x)-windRadius>=4.05f-.001f&&std::abs(q.x)+windRadius<=24.f);
+                assert(std::abs(q.z)+windRadius<=24.f);
+            }
+        }
+    }
+    assert(legacySeamRoots==0&&newSeamRoots>seamless.instances.size()/10&&shifted==seamless.instances.size());
+    std::cout<<"Seamless High meadow: "<<shifted<<" relocated roots, interior seam strip roots "<<legacySeamRoots<<" -> "<<newSeamRoots
+        <<"; same anchor count/order/tier prefixes, safe boundary and conservative bounds PASS\n";
     struct Camera{CullPoint eye,right,up,forward;} cam{{0,3,-8},{1,0,0},{0,1,0},{0,0,1}};
     const Frustum fr(cam,960,600);
     Selection on,off;on.initialize(field.instances.size());off.initialize(field.instances.size());
     select(field,fr,cam.eye,600,true,on);select(field,fr,cam.eye,600,false,off);
     for(unsigned i=0;i<2;i++){assert(on.visible[i].size()<=off.visible[i].size());assert(off.visible[i].size()<=field.instances.size());}
     assert(on.previous==off.previous&&on.visible[0].size()+on.visible[1].size()>0);
+    auto radial=seamless;unsigned tighter=0;
+    for(auto& p:radial.patches){
+        Bounds bound;
+        for(std::size_t i=p.first;i<p.first+p.high;++i){
+            const auto& a=radial.instances[i];
+            const float r=localRadius*a.width+windRadius;
+            bound.include({a.x-r,a.y,a.z-r});bound.include({a.x+r,a.y+a.height,a.z+r});
+        }
+        assert(p.bounds.lo.x>=bound.lo.x-.001f&&p.bounds.lo.z>=bound.lo.z-.001f&&
+               p.bounds.hi.x<=bound.hi.x+.001f&&p.bounds.hi.z<=bound.hi.z+.001f);
+        tighter+=p.bounds.hi.x-p.bounds.lo.x<bound.hi.x-bound.lo.x;
+        p.bounds=bound;
+    }
+    assert(tighter>100);
+    std::uint64_t tightSum=0,radialSum=0;
+    Selection originalRoute,newRoute,oldCull,newCull,radialCull;
+    for(float z:{-21.f,-11.f,-1.f,9.f,19.f})for(float x:{-13.f,0.f,13.f})for(int h:{480,600,1080}){
+        const Camera view{{x,3.f,z},{1,0,0},{0,1,0},{0,0,1}};
+        const Frustum frustum(view,960,h);
+        select(occluded,frustum,view.eye,h,false,originalRoute);
+        select(seamless,frustum,view.eye,h,false,newRoute);
+        select(occluded,frustum,view.eye,h,true,oldCull);
+        select(seamless,frustum,view.eye,h,true,newCull);
+        select(radial,frustum,view.eye,h,true,radialCull);
+        assert(originalRoute.previous==newRoute.previous&&oldCull.previous==newCull.previous);
+        for(unsigned tier=0;tier<2;++tier){
+            assert(originalRoute.visible[tier].size()==newRoute.visible[tier].size());
+            assert(originalRoute.selected[tier].size()==newRoute.selected[tier].size());
+            for(unsigned i=0;i<originalRoute.selected[tier].size();++i)
+                assert(originalRoute.selected[tier][i].first==newRoute.selected[tier][i].first&&
+                       originalRoute.selected[tier][i].count==newRoute.selected[tier][i].count);
+            assert(oldCull.visible[tier].size()<=originalRoute.visible[tier].size());
+            assert(newCull.visible[tier].size()<=newRoute.visible[tier].size());
+            assert(newCull.visible[tier].size()<=radialCull.visible[tier].size());
+            tightSum+=newCull.visible[tier].size();radialSum+=radialCull.visible[tier].size();
+        }
+    }
+    std::cout<<"Seamless meadow LOD: 45 camera/preset combinations, exact nominal tiers/prefixes; "<<tighter<<" tighter patch boxes, radial/tight visible anchor sum "<<radialSum<<"/"<<tightSum<<" PASS\n";
     const auto c=on.visible[0].capacity();const auto revisions=on.revision;select(field,fr,cam.eye,600,true,on);assert(on.visible[0].capacity()==c&&on.revision==revisions);
     std::cout<<"Dense grass shared silhouette, deterministic patch packing, wind bounds, exact blade-frame silhouette and LOD parity, meadow palette, legacy anchor parity and culling passed ("<<field.instances.size()<<" tufts)\n";
 }

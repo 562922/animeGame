@@ -122,39 +122,104 @@ struct Instance {
     std::uint8_t r{},g{},b{},a{255};
 };
 static_assert(sizeof(Instance)==32&&offsetof(Instance,r)==28,"Dense grass instance layout");
-struct Patch {std::size_t first{},low{},high{}; Bounds bounds;};
+struct Patch {std::size_t first{},low{},high{}; Bounds bounds,lodBounds;};
 struct Field {std::vector<Instance> instances;std::vector<Patch> patches;};
 inline constexpr unsigned cells=24,maxLow=cells,maxHigh=cells*4,patchCount=144;
 inline CullPoint transformed(const Instance& i,Point p){
     return {i.x+i.width*(i.cs*p.x+i.sn*p.z),i.y+i.height*p.y,i.z+i.width*(-i.sn*p.x+i.cs*p.z)};
 }
-inline void addInstance(Field& f,Patch& patch,float x0,float x1,float z0,float z1,unsigned cell,unsigned sub,std::uint32_t seed,bool natural,bool woodlandSky){
+inline void addInstance(Field& f,Patch& patch,float x0,float x1,float z0,float z1,unsigned cell,unsigned sub,std::uint32_t seed,bool natural,bool woodlandSky,bool seamless=false,
+                        float left=.32f,float right=.32f,float bottom=.32f,float top=.32f){
     const auto h=seed+cell*409u+sub*71u;
     constexpr float inset=.32f;
-    const float xSpan=x1-x0-2*inset,zSpan=z1-z0-2*inset;
+    // Old patches independently leave .64 m of empty ground along
+    // every interior boundary. The High replacement preserves real
+    // road/field margins, but only a narrow jitter safety inset at
+    // computational patch seams. No extra anchors or draw attributes.
+    const float xSpan=seamless?x1-x0-left-right:x1-x0-2*inset;
+    const float zSpan=seamless?z1-z0-bottom-top:z1-z0-2*inset;
+    const float jitterBase=seamless?.035f:.14f,jitterSpan=seamless?.93f:.72f;
     const unsigned ix=cell%4*2+sub%2,iz=cell/4*2+sub/2;
     const float angle=2*flora::pi*random(h+3),dry=random(h+13),shade=.87f+.24f*random(h+29);
     const Rgb palette=dry>.84f?Rgb{126,132,70}:dry<.2f?Rgb{67,105,46}:Rgb{88,128,55};
     const auto col=flora::tint(palette,shade);
-    Instance i{x0+inset+xSpan*(ix+.14f+.72f*random(h+9))/8.f,.008f,
-        z0+inset+zSpan*(iz+.14f+.72f*random(h+19))/12.f,
+    Instance i{x0+(seamless?left:inset)+xSpan*(ix+jitterBase+jitterSpan*random(h+9))/8.f,.008f,
+        z0+(seamless?bottom:inset)+zSpan*(iz+jitterBase+jitterSpan*random(h+19))/12.f,
         std::cos(angle),std::sin(angle),.32f+.16f*random(h+5),.21f+.29f*random(h+7),
         col[0],col[1],col[2],255};
+    if(seamless){
+        // The original nominal patch footprint is the distance/extent
+        // reference. A wider culling envelope must not promote whole
+        // patches to expensive High geometry just because the artificial
+        // empty corridor was removed. Culling still uses actual bounds.
+        const float x=x0+inset+(x1-x0-2*inset)*(ix+.14f+.72f*random(h+9))/8.f;
+        const float z=z0+inset+(z1-z0-2*inset)*(iz+.14f+.72f*random(h+19))/12.f;
+        const auto old=meadow_palette::tuft(x,z,{i.r,i.g,i.b});
+        const float r=localRadius*(i.width*old.width)+windRadius;
+        patch.lodBounds.include({x-r,i.y,z-r});
+        patch.lodBounds.include({x+r,i.y+i.height*old.height,z+r});
+    }
     if(natural){const auto t=meadow_palette::tuft(i.x,i.z,{i.r,i.g,i.b});
         i.width*=t.width;i.height*=t.height;i.r=t.color[0];i.g=t.color[1];i.b=t.color[2];
         if(woodlandSky)i.a=meadow_palette::interpolatedSky(i.x,i.z);
     }
     f.instances.push_back(i);
-    const float r=localRadius*i.width+windRadius;
-    patch.bounds.include({i.x-r,i.y,i.z-r});patch.bounds.include({i.x+r,i.y+i.height,i.z+r});
+    if(seamless){
+        // Exact shared template extrema (all selectable curved/legacy/
+        // fine shapes) plus the conservative procedural wind margin.
+        // A generic radial envelope becomes unnecessarily broad when
+        // roots reach the patch edges; these one-time bounds keep the
+        // crossing leaves visible without gratuitous neighbor draws.
+        struct Envelope{std::vector<Point> hull;float height{};};
+        static const auto envelope=[](){
+            auto p=tuft(true,false);const auto curved=tuft(true,true);
+            p.insert(p.end(),curved.begin(),curved.end());
+            const auto low=tuft(false,false);
+            p.insert(p.end(),low.begin(),low.end());
+            for(const auto& v:fineLitTuft(true,true,true))p.push_back(v.p);
+            Envelope result;
+            // Rotated horizontal extrema lie on the shared convex hull;
+            // discard interior/duplicate points once, not per instance.
+            for(auto& q:p){result.height=std::max(result.height,q.y);q.y=0.f;}
+            std::sort(p.begin(),p.end(),[](Point a,Point b){return a.x==b.x?a.z<b.z:a.x<b.x;});
+            p.erase(std::unique(p.begin(),p.end(),[](Point a,Point b){return a.x==b.x&&a.z==b.z;}),p.end());
+            const auto turn=[](Point a,Point b,Point c){
+                return (double(b.x)-a.x)*(double(c.z)-a.z)-(double(b.z)-a.z)*(double(c.x)-a.x);
+            };
+            const auto push=[&](Point q,std::size_t floor){
+                auto& h=result.hull;
+                while(h.size()>=floor+2&&turn(h[h.size()-2],h.back(),q)<=0.0)h.pop_back();
+                h.push_back(q);
+            };
+            for(auto q:p)push(q,0);
+            const auto lower=result.hull.size();
+            for(std::size_t k=p.size()-1;k>0;--k)push(p[k-1],lower-1);
+            result.hull.pop_back();
+            return result;
+        }();
+        constexpr float margin=windRadius+.0001f;
+        for(const auto q:envelope.hull){
+            const auto p=transformed(i,q);
+            patch.bounds.include({p.x-margin,i.y,p.z-margin});
+            patch.bounds.include({p.x+margin,i.y+i.height*envelope.height+.0001f,p.z+margin});
+        }
+    }else{
+        const float r=localRadius*i.width+windRadius;
+        patch.bounds.include({i.x-r,i.y,i.z-r});patch.bounds.include({i.x+r,i.y+i.height,i.z+r});
+    }
 }
-inline Field makeField(bool natural=true,bool woodlandSky=false){
+inline Field makeField(bool natural=true,bool woodlandSky=false,bool seamless=false){
+    seamless=seamless&&natural;
     Field f;f.patches.reserve(patchCount);f.instances.reserve(patchCount*maxHigh);
     for(int sign:{-1,1})for(int ix=0;ix<6;ix++)for(int iz=0;iz<12;iz++){
         const float lo=4.05f+ix*3.2f,hi=lo+3.2f,x0=sign>0?lo:-hi,x1=sign>0?hi:-lo;
         const float z0=-23.6f+iz*3.92f,z1=z0+3.92f;
         const auto seed=hash(197u+unsigned(ix*127+iz*23+(sign>0?10031:0)));
         Patch p;p.first=f.instances.size();
+        constexpr float seamInset=.055f,outerInset=.32f;
+        const float near=ix==0?outerInset:seamInset,far=ix==5?outerInset:seamInset;
+        const float left=sign>0?near:far,right=sign>0?far:near;
+        const float bottom=iz==0?outerInset:seamInset,top=iz==11?outerInset:seamInset;
         std::array<int,cells> preferred{};preferred.fill(-1);
         const float density=.70f+.28f*random(seed+113u);
         // One randomly chosen subcell per coarser cell, followed by the
@@ -162,7 +227,7 @@ inline Field makeField(bool natural=true,bool woodlandSky=false){
         for(unsigned c=0;c<cells;c++){
             if(c&&random(seed+c*313u+17)>density)continue;
             preferred[c]=int(hash(seed+c*313u)%4u);
-            addInstance(f,p,x0,x1,z0,z1,c,unsigned(preferred[c]),seed,natural,woodlandSky);
+            addInstance(f,p,x0,x1,z0,z1,c,unsigned(preferred[c]),seed,natural,woodlandSky,seamless,left,right,bottom,top);
         }
         p.low=f.instances.size()-p.first;
         std::array<unsigned,maxHigh-maxLow> extras{};unsigned extraCount=0;
@@ -177,8 +242,10 @@ inline Field makeField(bool natural=true,bool woodlandSky=false){
             const auto ha=hash(seed+a*971u+173),hb=hash(seed+b*971u+173);
             return ha==hb?a<b:ha<hb;
         });
-        for(unsigned i=0;i<extraCount;i++)addInstance(f,p,x0,x1,z0,z1,extras[i]/4,extras[i]%4,seed,natural,woodlandSky);
-        p.high=f.instances.size()-p.first;f.patches.push_back(p);
+        for(unsigned i=0;i<extraCount;i++)addInstance(f,p,x0,x1,z0,z1,extras[i]/4,extras[i]%4,seed,natural,woodlandSky,seamless,left,right,bottom,top);
+        p.high=f.instances.size()-p.first;
+        if(!seamless)p.lodBounds=p.bounds;
+        f.patches.push_back(p);
     }
     return f;
 }
@@ -186,7 +253,7 @@ inline bool validField(const Field& f){
     if(f.patches.size()!=patchCount||f.instances.size()>patchCount*maxHigh)return false;
     std::size_t next=0;
     for(const auto& p:f.patches){
-        if(p.first!=next||!p.bounds.valid()||!p.low||p.low>maxLow||p.high<p.low||p.high>maxHigh||p.high>f.instances.size()-next)return false;
+        if(p.first!=next||!p.bounds.valid()||!p.lodBounds.valid()||!p.low||p.low>maxLow||p.high<p.low||p.high>maxHigh||p.high>f.instances.size()-next)return false;
         next+=p.high;
     }
     return next==f.instances.size();
@@ -210,7 +277,7 @@ inline void select(const Field& field,const Frustum& frustum,CullPoint eye,int s
     for(std::size_t i=0;i<field.patches.size();i++){
         const auto& p=field.patches[i];
         VegetationObject object;object.bounds=p.bounds;object.groundCover=true;
-        const float pixels=projectedExtent(p.bounds,eye,sceneHeight);
+        const float pixels=projectedExtent(p.lodBounds,eye,sceneHeight);
         const auto tier=selectTier(object,pixels,true,state.previous[i]);
         state.previous[i]=tier;
         if(tier==VegetationTier::Distant||(culling&&!frustum.visible(p.bounds)))continue;

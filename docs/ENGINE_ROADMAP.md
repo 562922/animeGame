@@ -5751,3 +5751,139 @@ Orbit (00af0c4cf8c966803c0619adb2b886dceb407d1e1c2080384e6820608705ebe9),
 mixed actor LOD (35901e591df10565cc0d291be44b1a303c3d46f3f2aee24b8ab2340045b1b128)
 and Medium touch (641941d8a02582a97b8e6df6ccd843909dd9f5bde7ee7ba778166314d8b4f378)
 are also exact cache on/off; SDL touch smoke passes unchanged.
+
+### Seamless meadow placement across computational patches
+
+The original High instanced meadow left a .32 m inset on every
+side of every patch, creating obvious straight .64 m-wide empty
+corridors through the grass. Keep the exact 144 patch layout,
+11,035 existing anchors, per-patch low/high counts, randomized
+prefix ordering, yaw seeds, 32-byte instance layout and 4/21
+triangle templates. Move the internal inset to .055 m and widen
+the deterministic subcell jitter from .14–.86 to .035–.965.
+Retain the .32 m outer insets at the road and field perimeters;
+actual per-instance width and height still follow the existing
+meadow ecology, and the woodland sky factor is sampled from the
+same triangulated ground at the new root. All patch bounds are
+recomputed from the moved anchors and the wind envelope. A separate
+nominal LOD envelope preserves the original per-patch extent and
+distance, rather than promoting whole patches because their
+culling envelope grew. The legacy field uses the same original
+box for both purposes. This adds one small bounds record per patch,
+not per instance.
+
+Only the optional High dense-instancing path uses this field.
+No new geometry, texture, material, shader, dynamic data, static
+caster or simulation/collision change. The low/medium and SDL
+ground-cover paths and the natural-meadow-disabled fallback are
+unchanged. Use `--legacy-meadow-anchors` to recover the exact
+old root layout or `--seamless-meadow-anchors` for the new High
+default.
+
+The strict UBSan field regression compares deterministic instance
+data and each low/high prefix with the old packing. All 11,035
+roots relocate; among the internal seams' ±.20 m strips, roots
+increase from zero to 1,603. All actual shared blade positions
+(original, curved, and newer fine blades), including the wind
+envelope, remain inside conservative recomputed patch bounds
+and outside the reserved lane. No actual field-edge growth.
+At 45 camera/preset combinations the unculled selected tier and
+prefix spans are exactly the old ones; actual culling uses the new
+conservative bounds. The initial trial that used the expanded culling
+box for LOD unnecessarily raised the route peak from 22,777 to
+32,679 grass triangles, so that candidate was rejected.
+The non-natural legacy field matches exactly even when the new
+option is requested.
+
+A temporary controlled close camera over the meadow shows the
+rectilinear empty corridors visibly broken up by the new root
+placement. Final image and workload measurements below.
+
+At the final nominal-LOD-matched close camera, comparison against
+the same no-ground-cover control gives 107,293→109,038 pixels
+differing by more than three RGB values. Within the cropped
+meadow, inverse-projected ground-plane pixels within .15 m
+of an internal patch seam are affected at 3,191→11,435 of
+51,333 pixels; outside that strip 68,387→63,256 of 261,787.
+The image has 178,303 pixels different from legacy placement.
+These are screen-space grass/control differences, not true
+projected blade area or new geometry count. The visible improvement
+comes from redistributing the existing tufts. All 41 clean
+final Release CTests pass (5.70 s); strict C++17, UBSan dense-grass
+field regression, eight JS unit tests and isolated JS smoke pass.
+
+Refine the actual culling envelope using extrema of the shared
+original, curved, fine and low blade templates (including the
+existing horizontal wind margin). The horizontal convex hull
+is computed once, so each instance scans only hull vertices;
+no per-frame work or buffer change. The independent nominal
+LOD box remains the old radial box. Strict regression checks
+every template vertex against the tight conservative box,
+all 144 patches are narrower than the relocated radial
+candidate, and within 45 synthetic camera/preset combinations
+selected visible anchor sum is 74,857→74,489, with no increase
+in any tested view. This preserves actual
+visibility rather than culling the moved roots using the
+under-sized old box.
+
+Final actual High 240-frame route: nonvegetation static
+vertices 1,928,463, static/vegetation spans/API draws
+10,208/860 and actor camera/light indices 5,441,880 each
+unchanged; all non-grass workloads and simulation route
+remain identical. Grass peak instances 2,460→2,540, peak
+triangles 22,777→26,174, still at most two grass API draws.
+The old nominal box removes the first trial's gratuitous
+tier promotion (peak 32,679). The tighter actual culling
+box further narrows submissions from the nominal/radial
+trial (peak 26,210 triangles, 10,139,872 uploaded bytes) to
+the final 26,174 and 10,117,600 bytes, versus original
+9,918,048 bytes. Upload/reuse draws 210/270→212/268.
+Submitted-count digest 18324052444151847631→17363967459688416819
+reflects the changed grass visibility only.
+
+An independent headless replay of the identical warmed
+240 fixed-tick camera route matched both GPU peaks exactly
+and the final authoritative state. It counts total selected
+anchors 507,581→515,071 (+1.48%) and total blade triangles
+3,924,787→3,999,253 (+1.90%). This is the real bounded
+workload cost of filling the visible corridors; the total
+field and static per-instance/template budgets are unchanged.
+
+Final uncapped same-host llvmpipe 960×600, 60 warm-up and
+240 measured frames, ABBA/reverse on an unusually loaded
+and variable host:
+
+| Mode | Mean loop ms | GPU query mean ms |
+|---|---:|---:|
+| Legacy | 62.014 | 60.527 |
+| Seamless | 53.314 | 51.829 |
+| Seamless | 52.887 | 51.238 |
+| Legacy | 63.970 | 61.663 |
+| Seamless | 68.498 | 65.257 |
+| Legacy | 56.163 | 54.344 |
+| Legacy | 60.761 | 58.751 |
+| Seamless | 78.367 | 75.748 |
+
+The first group favors seamless placement; the reverse
+does not. Overall loop mean 60.727→63.267 ms; performance
+is mixed with a slower overall software sample. Keep the
+High option enabled for the clearly improved root distribution
+and limited additional scene workload without claiming an FPS
+gain. Every run exceeds 8.33 ms; GPU queries 239/240.
+Physical-device timing remains unverified.
+
+Final actual Release High GLES3, forced GLES2 and disabled-culling
+normal images are byte-identical
+(478125bdd0c6883f6276adae040511c256d93811657f7497987239a14dc60cc3).
+The orbit image with culling on/off is also exact
+(c94b39c5dd01f4877f4847167c14fb56ad160a6d050301a7292f071d04e58a43).
+The explicit legacy option matches previous main
+(d7688a647e86f77027c14aceecb01913feb24425253c94f8b76da86f9236d239),
+the no-dense fallback matches its prior on/off control
+(08ef505cc9087fb7a434f436f3145d198fde317e1a70fd932881b19a59061747),
+and Medium touch stays byte-identical to prior main
+(641941d8a02582a97b8e6df6ccd843909dd9f5bde7ee7ba778166314d8b4f378).
+SDL touch passes. The controlled QA image with the tight actual
+bounds equals the earlier nominal/radial image byte-for-byte,
+so the visual comparison and seam-coverage measurements remain
+valid.
