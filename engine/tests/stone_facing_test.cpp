@@ -1,7 +1,9 @@
 #include "../client/stone_facing.hpp"
 #include "../client/terrain_spans.hpp"
 #include "../client/gate_geometry.hpp"
+#include "../client/curb_geometry.hpp"
 #include <map>
+#include <set>
 #include <cassert>
 #include <iostream>
 using namespace aincrad_render;
@@ -151,6 +153,45 @@ int main(){
                 assert(p.y>=y[i]&&p.y<=y[i]+.14f);
             }
     }
+    // Actual closed five-corner cross sections, left/right mirrored
+    // placement, bounded irregular ends, exactly two buried bottom
+    // triangles. All 32 original stones stay inside their old plan.
+    namespace curb=aincrad_render::curb_geometry;
+    std::set<int> heights;
+    unsigned facesVisible=0,bevels=0;
+    for(unsigned i=0;i<16;i++)for(float x:{-3.72f,3.72f}){
+        const float z=-22.f+3.f*float(i),sign=x<0.f?-1.f:1.f;
+        const auto seed=i*173u+(x<0.f?1733u:917u);
+        const auto mesh=curb::stone(x,z,seed),again=curb::stone(x,z,seed);
+        assert(mesh.size()==curb::closedTriangles&&again.size()==mesh.size());
+        std::map<std::pair<Key,Key>,std::pair<unsigned,int>> edges;
+        unsigned buried=0,beveled=0;float maxY=0.f;
+        for(unsigned j=0;j<mesh.size();j++){
+            const auto& f=mesh[j];const auto& g=again[j];
+            assert(f.color==g.color&&f.buried==g.buried);
+            const auto n=flora::cross(f.points[2]-f.points[0],f.points[1]-f.points[0]);
+            assert(flora::dot(n,n)>1e-12f&&flora::dot(n,f.outward)>1e-7f);
+            const auto u=flora::unit(n);
+            if(f.buried){++buried;assert(u.y<-.9999f);}
+            else{++facesVisible;if(f.outward.x==-sign&&f.outward.y>0.f){
+                assert(u.y>.2f&&u.y<.95f&&u.x*sign<-.2f);++beveled;++bevels;
+            }}
+            for(unsigned k=0;k<3;k++){
+                const auto p=f.points[k],repeat=g.points[k];
+                assert(p.x==repeat.x&&p.y==repeat.y&&p.z==repeat.z);
+                assert(std::abs(p.x-x)<=curb::halfWidth+.00001f&&std::abs(p.z-z)<=curb::halfLength+.00001f);
+                assert(p.y>=0.f&&p.y<=curb::maxHeight+.00001f);maxY=std::max(maxY,p.y);
+                if(f.buried)assert(p.y==0.f);
+                auto a=key({p.x,p.y,p.z});auto q=f.points[(k+1)%3];auto b=key({q.x,q.y,q.z});
+                assert(a!=b);int direction=1;if(a>b){std::swap(a,b);direction=-1;}
+                auto& e=edges[{a,b}];++e.first;e.second+=direction;
+            }
+        }
+        for(const auto& edge:edges)assert(edge.second.first==2&&edge.second.second==0);
+        assert(buried==2&&beveled==2&&maxY>=.10f);heights.insert(int(maxY*10000.f));
+    }
+    assert(facesVisible==32*curb::visibleTriangles&&bevels==64&&heights.size()>16);
+    std::cout<<"Original beveled curbs: "<<facesVisible<<" visible triangles, "<<bevels<<" bevel triangles, "<<heights.size()<<" seeded heights; closed oriented edges and ground contact PASS\n";
     std::cout<<"Dressed tower plinth, cornice, shaft bands and octagonal merlons: closed component edges, original bounds, shaft joins and non-photo material PASS ("<<2*(5*gate::trimBlockFaces+4*(gate::merlonFaces+gate::parapetFaces))*2<<" triangles)\n";
     std::cout<<"Stone facing 48/84-vertex ranges and visibility partition PASS; closed splayed shafts, recessed mortar and 13 beveled wedges ("<<stones.size()*2<<" faces) PASS\n";
 }

@@ -5181,3 +5181,70 @@ bytes at 56 bytes/vertex). Digests 574601944808059608 and
 4680290600330545648 reflect only static submitted geometry. All 239/240
 queries and 240/240 frames over 8.33 ms; physical hardware timing
 still required.
+
+### Grounded beveled roadside stones
+
+The 32 original green, floating rectangular curb blocks are replaced
+in High by individual weathered cut-stone pieces. Each retains the
+original center, width and length envelope and stays at or below
+the old .125 m top. Its five-corner cross section includes a genuine
+road-facing sloped chamfer and a slightly battered outer face. The
+ends are individually tapered/chipped, and the seeded top heights
+and stone color are varied. The lower edge now meets the existing
+flat ground at y=0 instead of hovering 2.5 cm above it. A closed
+authoring mesh excludes its two buried bottom triangles from rendering
+and shadow casters, just as the original open-bottom box omitted them.
+No added texture, photo dependency, collision, traversable terrain,
+or game-state changes. The existing CutStone material replaces the
+unrealistic repeating masonry joints; no new rendering pass.
+Use `--legacy-curbs` for the previous boxes and `--beveled-curbs`
+for the High default; low/medium geometry is unchanged.
+
+All 32 authored shells have closed, consistently oriented edge
+pairs and bounded positions. The exact visible budget is 14
+triangles per stone (448 vs 320), including 64 genuine chamfer
+triangles, 31 distinct seeded top heights. Actual static geometry
+comparison verifies 320 new ground-contact faces, all other
+triangles, road surface and lower meshes exact. All faces remain
+opaque and cast their existing static directional shadow; the
+additional 128 visible/caster triangles are bounded and not
+uploaded per frame. Strict UBSan stone-facing regression and
+eight JS unit tests/isolated smoke pass. The 960×600 normal view
+changes 10,386 pixels by more than three RGB levels, 9,665 by more
+than five. A temporary low camera at (2.65, .90, -2.15) looking
+toward the curb at (3.72, .085, -1) shows the actual stone facets
+and elimination of false masonry seams; 44,755 pixels change by
+more than three levels and 44,129 by more than five. This is QA
+only, not a gameplay camera change.
+
+Clean native Release CMake client and all 40 CTests pass (3.24 s).
+Normal High GLES3, forced GLES2 and Release captures match
+(af5ac2abb470c26a5f41eb51d9bf1472d3a65884e4afdf477099a84059936cbc).
+The explicit legacy capture matches the prior main exactly
+(eb32a8c053d2020951c7dc734e7df0ffe044f28df6ce33d37aa022a84489f098);
+medium touch capture exact, SDL touch and High orbit pass.
+
+Alternating same-host uncapped 960×600 Mesa llvmpipe bench, 60
+warm-up and 240 measured frames per run:
+
+| Mode | Mean loop ms | GPU query mean ms |
+|---|---:|---:|
+| Legacy | 32.266 | 31.182 |
+| Beveled | 34.224 | 33.240 |
+| Beveled | 33.439 | 32.523 |
+| Legacy | 33.655 | 32.638 |
+| Beveled | 32.005 | 31.112 |
+| Legacy | 32.799 | 31.791 |
+| Legacy | 31.716 | 30.826 |
+| Beveled | 30.899 | 30.002 |
+
+The first group is slightly slower, the second slightly faster,
+effectively tied relative to software variation. High static scene
+storage increases 57,048→57,432 vertices (+21,504 bytes), and
+static high caster vertices 32,328→32,712; cached shadow restore
+texels unchanged at 7,856,628. Both modes retain same terrain
+specialization peak (3,414 vertices, one draw), same actor indices,
+grass traffic and final state. Digests 4680290600330545648 and
+1478813884987944404 account for the bounded curb geometry difference;
+239/240 GPU queries each, all frames >8.33 ms. Do not claim a speedup
+or physical 120 FPS qualification.
