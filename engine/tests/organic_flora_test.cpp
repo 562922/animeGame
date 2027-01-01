@@ -1,4 +1,4 @@
-#include "../client/organic_flora.hpp"
+#include "../client/tree_variation.hpp"
 #include <cassert>
 #include <iostream>
 #include <map>
@@ -128,7 +128,71 @@ void checkBranches(std::uint32_t seed){
         checkConnected(begin,elbow,end,.115f,.079f,.032f,6,h+11);
     }
 }
+void checkTreeForms(){
+    unsigned roots=0,warped=0,faces=0,charts=0,tangentChecks=0;
+    std::array<unsigned,3> families{};
+    float minRatio=10.f,maxRatio=0.f,maxError=0.f;
+    for(unsigned i=0;i<29;++i){
+        const auto seed=i<11?100u+i*63u:600u+(i-11)*37u;
+        const auto form=treeForm(seed);
+        assert(form.family<3);++families[form.family];
+        for(const auto detail:{Detail::Distant,Detail::Low,Detail::High})for(bool airy:{false,true}){
+            std::vector<Face> cards;
+            const auto original=organicBroadleaf(seed,detail,&cards,airy);
+            auto mesh=original,shapedCards=cards;shapeTreeFaces(mesh,form);shapeTreeFaces(shapedCards,form);
+            const auto verify=[&](const std::vector<Face>& before,const std::vector<Face>& after){
+                assert(before.size()==after.size());
+                for(unsigned j=0;j<before.size();++j){
+                    const auto& a=before[j];const auto& b=after[j];
+                    assert(a.color==b.color&&a.castsShadow==b.castsShadow&&a.surface==b.surface&&a.smooth==b.smooth);
+                    const auto n=cross(a.points[2]-a.points[0],a.points[1]-a.points[0]);
+                    const auto m=cross(b.points[2]-b.points[0],b.points[1]-b.points[0]);
+                    assert(dot(n,m)>0.f&&dot(m,m)>1e-12f);
+                    const float ratio=std::sqrt(dot(m,m)/dot(n,n));
+                    minRatio=std::min(minRatio,ratio);maxRatio=std::max(maxRatio,ratio);
+                    const auto chart=barkChart(a);
+                    if(a.surface==Surface::Bark){assert(chart!=255&&barkChart(b)==chart);++charts;}
+                    else assert(a.uv==b.uv);
+                    for(unsigned k=0;k<3;++k){
+                        const auto p=a.points[k],q=b.points[k],r=b.normals[k];
+                        assert(std::isfinite(q.x)&&std::isfinite(q.y)&&std::isfinite(q.z));
+                        assert(std::abs(q.x)<7.f&&std::abs(q.z)<7.f&&q.y>-.21f&&q.y<9.5f);
+                        assert(std::abs(dot(r,r)-1.f)<.001f);
+                        const auto d=q-p;
+                        if(p.y<=formCollar){
+                            assert(dot(d,d)==0.f&&a.uv[k]==b.uv[k]);
+                            const auto dn=r-a.normals[k];assert(dot(dn,dn)==0.f);++roots;
+                        }else{if(dot(d,d)>1e-12f)++warped;}
+                    }
+                    ++faces;
+                }
+            };
+            verify(original,mesh);verify(cards,shapedCards);
+        }
+        // Independently finite-difference two tangents of the nonlinear
+        // position field; its inverse-transpose normal must remain
+        // perpendicular. Check below, across and above the collar ramp.
+        for(float y:{0.f,.85f,1.f,1.4f,2.4f,3.05f,4.f,6.f})for(unsigned j=0;j<8;++j){
+            const float a=2*pi*float(j)/8.f;
+            const Point p{std::cos(a)*1.8f,y,std::sin(a)*1.8f};
+            const auto n=unit(Point{std::cos(a),.6f,std::sin(a)});
+            const auto t=unit(cross(n,{0,1,0})),b=cross(t,n);
+            const auto q=shapeTreeNormal(p,n,form);
+            for(auto axis:{t,b}){
+                const auto finite=unit(shapeTreePoint(p+axis*.002f,form)-shapeTreePoint(p-axis*.002f,form));
+                const float error=std::abs(dot(q,finite));maxError=std::max(maxError,error);++tangentChecks;
+                assert(error<.001f);
+            }
+        }
+    }
+    for(auto n:families)assert(n>=5);
+    assert(roots>1000&&warped>10000&&minRatio>.3f&&maxRatio<3.f);
+    std::cout<<"Varied tree forms: "<<families[0]<<"/"<<families[1]<<"/"<<families[2]<<" actual seeded families, "
+        <<faces<<" faces, "<<roots<<" exact root corners, "<<warped<<" shaped corners, "<<charts<<" bark charts; area ratio "
+        <<minRatio<<".."<<maxRatio<<", "<<tangentChecks<<" tangent checks max error "<<maxError<<" PASS\n";
+}
 int main(){
+    checkTreeForms();
     for(unsigned i=0;i<128;i++){checkRoot(hash(i*19731u));checkBranches(hash(i*19731u));}
     for(unsigned seed:{0u,7u,100u,638u,9999u,0xffffffffu}){
         const auto hi=organicBroadleaf(seed,Detail::High),lo=organicBroadleaf(seed,Detail::Low),far=organicBroadleaf(seed,Detail::Distant);

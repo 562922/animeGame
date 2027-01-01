@@ -152,6 +152,14 @@ curved ivory tusk mesh and staggered dorsal bristles at high detail.
 The coat reuses the existing packed texture without another sampler;
 medium and low retain the simpler silhouettes. `--legacy-boars`
 restores the earlier geometry and leather shading for reference.
+The nearby original broadleaf trees have three coherent seeded forms:
+taller narrow crowns, broad lower crowns and asymmetric spreading
+crowns. One continuous load-time deformation applies to their solid
+meshes, leaf cards, all detail tiers and independent shadow casters.
+Root contacts are unchanged; inverse-transpose normals and remapped bark
+coordinates preserve lighting and physical texture scale. No extra faces,
+textures or draw calls are required. `--uniform-tree-crowns` restores the
+previous forms; `--varied-tree-crowns` selects the new forms.
 At the smallest projected woodland tier, two-triangle vertical cards use
 eight directional color and normal views per original tree variant,
 baked from the mid-detail meshes during GPU initialization. Coverage-
