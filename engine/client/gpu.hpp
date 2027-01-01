@@ -1250,7 +1250,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false,bool staticIndex=false,bool foliageIndex=false,bool scenicMineralRequested=false,bool wideFoliageIndex=false,bool spreadGrassRequested=false,const grass_pigment::Asset* grassPigment=nullptr,bool bakedGrassPigment=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false,bool staticIndex=false,bool foliageIndex=false,bool scenicMineralRequested=false,bool wideFoliageIndex=false,bool spreadGrassRequested=false,const grass_pigment::Asset* grassPigment=nullptr,bool bakedGrassPigment=false,bool sculptedClouds=false){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1341,7 +1341,7 @@ public:
         // Optional original high-quality cloud volume texture. The lower
         // tiers and reference use their unchanged 256px weather field.
         try{
-            const auto volumeCloud=makeVolumeCloudTexture();
+            const auto volumeCloud=makeVolumeCloudTexture(sculptedClouds);
             gl.GenTextures(1,&volumeCloudTexture);gl.BindTexture(GL_TEXTURE_2D,volumeCloudTexture);
             gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,volumeCloudSize,volumeCloudSize,0,GL_RGBA,GL_UNSIGNED_BYTE,volumeCloud.data());
             gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);

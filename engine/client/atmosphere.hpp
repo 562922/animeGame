@@ -52,17 +52,34 @@ inline float cloudSmooth(float edge0,float edge1,float x) noexcept{
     const float t=std::clamp((x-edge0)/(edge1-edge0),0.f,1.f);
     return t*t*(3.f-2.f*t);
 }
-inline std::array<float,2> cloudColumn(float u,float v) noexcept{
+inline std::array<float,2> cloudColumn(float u,float v,bool sculpted=false) noexcept{
     // Seamless domain-warped billows, with a broad synoptic mask and
     // progressively finer breakup. Keep low-density open blue regions.
     const float wx=(periodicNoise(u,v,4,4,81273)-.5f)*.095f;
     const float wy=(periodicNoise(u,v,5,5,19443)-.5f)*.095f;
     const float x=u+wx,y=v+wy;
     const float weather=periodicNoise(u,v,3,3,25111);
-    const float body=.46f*periodicNoise(x,y,6,6,8921)+.27f*periodicNoise(x,y,12,12,14123)+
-        .15f*periodicNoise(x,y,24,24,9833)+.08f*periodicNoise(x,y,48,48,22191)+.04f*periodicNoise(x,y,96,96,7231);
-    const float field=.84f*body+.16f*weather;
-    const float thickness=cloudSmooth(.435f,.715f,field);
+    const float broad=periodicNoise(x,y,6,6,8921),middle=periodicNoise(x,y,12,12,14123),
+        fine=periodicNoise(x,y,24,24,9833),small=periodicNoise(x,y,48,48,22191),
+        tiny=periodicNoise(x,y,96,96,7231);
+    const float body=.46f*broad+.27f*middle+.15f*fine+.08f*small+.04f*tiny;
+    float field=.84f*body+.16f*weather;
+    if(sculpted){
+        // Connected major billows with smaller rounded lobes along their
+        // edges. The same periodic noise samples and the existing baked
+        // up-sun slab produce broken cumulus rather than a uniform sheet.
+        // Erode the thin outskirts more than the opaque cloud crowns.
+        const float crown=cloudSmooth(.44f,.74f,broad);
+        const float lobe=.57f*middle+.28f*fine+.15f*small;
+        const float rim=4.f*crown*(1.f-crown);
+        const float breakUp=.55f*fine+.30f*small+.15f*tiny;
+        field=.54f*broad+.28f*lobe+.18f*weather+
+            (.15f+.065f*rim)*(breakUp-.5f)-.025f*(1.f-crown);
+    }
+    // A restrained crown modulation retains interior billow relief in
+    // thick columns instead of saturating the entire cloud core.
+    const float thickness=sculpted?cloudSmooth(.423f,.705f,field)*
+        (.80f+.20f*cloudSmooth(.30f,.72f,.62f*middle+.38f*fine)):cloudSmooth(.435f,.715f,field);
     const float cirrus=.50f*periodicNoise(u+wx*.3f,v+wy*.3f,8,26,7311)+
         .31f*periodicNoise(u,v,16,52,15391)+.19f*periodicNoise(u,v,32,104,8329);
     return {thickness,cloudSmooth(.56f,.83f,cirrus)};
@@ -75,12 +92,12 @@ inline float cloudOpticalCoverage(float thickness) noexcept{
 inline float cloudSunTransmittance(float optical) noexcept{
     return std::exp(-2.6f*std::max(0.f,optical));
 }
-inline std::vector<std::uint8_t> makeVolumeCloudTexture(){
+inline std::vector<std::uint8_t> makeVolumeCloudTexture(bool sculpted=false){
     constexpr int size=volumeCloudSize;
     const std::size_t count=std::size_t(size)*size;
     std::vector<std::array<float,2>> columns(count);
     for(int y=0;y<size;++y)for(int x=0;x<size;++x)
-        columns[std::size_t(y)*size+x]=cloudColumn((x+.5f)/size,(y+.5f)/size);
+        columns[std::size_t(y)*size+x]=cloudColumn((x+.5f)/size,(y+.5f)/size,sculpted);
     const auto periodic=[&](int x,int y){
         return columns[std::size_t((y%size+size)%size)*size+(x%size+size)%size][0];
     };
@@ -97,6 +114,14 @@ inline std::vector<std::uint8_t> makeVolumeCloudTexture(){
         float optical=.18f*thickness;
         for(unsigned k=0;k<dx.size();++k)optical+=weights[k]*periodic(x+dx[k],y+dy[k])*.82f;
         bytes[i*4]=byte(cloudOpticalCoverage(thickness));
+        if(sculpted){
+            // The up-sun thickness gradient is a bounded proxy for a
+            // convex lit cloud face. Reduce its effective optical path;
+            // shaded cavities keep the same integrated transmittance.
+            const float upSun=.62f*periodic(x-2,y-1)+.38f*periodic(x-5,y-3);
+            const float facing=cloudSmooth(0.f,.13f,thickness-upSun);
+            optical*=1.f-.46f*facing;
+        }
         bytes[i*4+1]=byte(cloudSunTransmittance(optical));
         bytes[i*4+2]=byte(columns[i][1]);
         bytes[i*4+3]=byte(thickness);

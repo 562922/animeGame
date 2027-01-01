@@ -61,6 +61,42 @@ int main(){
     assert(directional>100);
     std::cout<<"Baked cloud coverage/shading/cirrus: "<<clear<<"/"<<billows<<"/"<<shade<<"/"<<cirrus
         <<"; directionally distinct samples="<<directional<<"\n";
+    // The sculpted high-tier texture keeps both lower weather tiers and
+    // the cirrus channel verbatim. Its opacity and sun-depth channels
+    // must stay coupled to the same higher-contrast optical columns.
+    const auto sculpted=makeVolumeCloudTexture(true);
+    assert(sculpted==makeVolumeCloudTexture(true)&&sculpted.size()==cloud.size());
+    unsigned empty=0,opaque=0,changed=0,changedSun=0,litLobes=0,maxOpticalError=0;
+    for(int y=0;y<s;++y)for(int x=0;x<s;++x){
+        const auto i=(std::size_t(y)*s+x)*4;
+        assert(sculpted[i+2]==cloud[i+2]);
+        const float t=sculpted[i+3]/255.f;
+        assert(std::abs(int(sculpted[i])-int(std::lround(cloudOpticalCoverage(t)*255.f)))<=3);
+        empty+=sculpted[i]<10;opaque+=sculpted[i]>235;
+        changed+=sculpted[i]!=cloud[i];changedSun+=sculpted[i+1]!=cloud[i+1];
+        const auto column=[&](int a,int b){return sculpted[(std::size_t((b+s)%s)*s+(a+s)%s)*4+3]/255.f;};
+        float optical=.18f*t;
+        for(unsigned k=0;k<dx.size();++k)optical+=weights[k]*column(x+dx[k],y+dy[k])*.82f;
+        const float upSun=.62f*column(x-2,y-1)+.38f*column(x-5,y-3);
+        const auto priorSun=int(std::lround(cloudSunTransmittance(optical)*255.f));
+        optical*=1.f-.46f*cloudSmooth(0.f,.13f,t-upSun);
+        const auto expected=int(std::lround(cloudSunTransmittance(optical)*255.f));
+        maxOpticalError=std::max(maxOpticalError,unsigned(std::abs(int(sculpted[i+1])-expected)));
+        litLobes+=expected-priorSun>10;
+        if(x==0||y==0){
+            const auto opposite=(std::size_t(x==0?y:s-1)*s+(x==0?s-1:x))*4;
+            assert(std::abs(int(sculpted[i+3])-int(sculpted[opposite+3]))<25);
+        }
+    }
+    assert(empty>clear&&opaque>billows&&litLobes>count/50&&maxOpticalError<=4);
+    assert(changed>count/2&&changedSun>count/2&&empty<count/2&&opaque<count/2);
+    for(int y=0;y<33;++y)for(int x=0;x<31;++x){
+        const float u=(x+.13f)/31,v=(y+.37f)/33;
+        const auto a=cloudColumn(u,v,true),b=cloudColumn(u+1.f,v-1.f,true);
+        for(unsigned c=0;c<2;++c)assert(a[c]>=0.f&&a[c]<=1.f&&std::abs(a[c]-b[c])<.0001f);
+    }
+    std::cout<<"Sculpted cloud coverage clear/opaque "<<empty<<"/"<<opaque
+        <<"; changed opacity/sun "<<changed<<"/"<<changedSun<<"; lit lobes "<<litLobes<<"; quantized optical error "<<maxOpticalError<<"; identical cirrus and periodic optical field PASS\n";
     // No near fog in the clear tier, monotonic movement toward the
     // common sky horizon, and restrained dark-surface haze.
     const std::array<float,3> dark{.08f,.18f,.10f},bright{.93f,.86f,.72f},horizon{.65f,.765f,.82f};
