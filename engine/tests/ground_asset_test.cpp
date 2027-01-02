@@ -16,6 +16,11 @@ int main(int argc,char** argv){
         assert(select(n,true,3.5f)==std::min(float(n),3.5f));
         assert(select(n,true,2.f)==std::min(float(n),2.f));
     }
+    using terrain_filter::next;
+    assert(next(1,16)==2&&next(2,16)==4&&next(4,16)==8&&next(8,16)==16&&next(16,16)==1);
+    assert(next(1,3.5f)==2&&next(2,3.5f)==4&&next(4,3.5f)==1);
+    assert(next(1,1.5f)==2&&next(2,1.5f)==1);
+    assert(next(1,1)==1&&next(3,16)==1&&next(1,std::numeric_limits<float>::quiet_NaN())==1);
     std::cout<<"Optional terrain anisotropy: strict discrete request, finite implementation cap, unsupported and invalid fallbacks PASS\n";
     assert(!decodeGroundAsset({}));
     std::vector<std::uint8_t> raw(photoGroundBytes+12);

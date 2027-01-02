@@ -4904,6 +4904,34 @@ struct App{
     float mouseTurn{};
     int selection=0,width=960,height=600;
     Settings settings;
+    unsigned terrainFilterRequested{1},terrainFilterSynced{};
+    aincrad_render::terrain_filter::Result terrainFilterState{};
+    // Keep the user's choice independent of render-scale and simulation.
+    void cycleTerrainFilter(){
+        if(terrainFilterState.supported&&terrainFilterState.verified)
+            terrainFilterRequested=aincrad_render::terrain_filter::next(terrainFilterRequested,terrainFilterState.available);
+    }
+    void syncTerrainFilter(aincrad_render::Gpu* gpu){
+        if(!gpu){terrainFilterState={};terrainFilterSynced=0;return;}
+        if(terrainFilterSynced==terrainFilterRequested)return;
+        terrainFilterState=gpu->configureTerrainFilter(terrainFilterRequested);
+        terrainFilterSynced=terrainFilterRequested;
+        const auto& f=terrainFilterState;
+        std::cout<<"Terrain anisotropy requested="<<f.requested<<" supported="<<f.supported
+            <<" maximum="<<f.available<<" applied="<<f.applied<<" textures="<<f.textures
+            <<" state="<<(f.verified?"verified":"rollback not verified")<<"\n";
+    }
+    std::string terrainFilterLabel()const{
+        const auto& f=terrainFilterState;
+        if(!f.verified)return "TERRAIN FILTER - STATE UNKNOWN";
+        if(!f.supported||f.available<=1.f)return "TERRAIN FILTER - GPU OPTION UNAVAILABLE";
+        std::string applied=std::to_string(f.applied);
+        while(!applied.empty()&&applied.back()=='0')applied.pop_back();
+        if(!applied.empty()&&applied.back()=='.')applied.pop_back();
+        if(f.applied<aincrad_render::terrain_filter::select(f.requested,true,f.available))
+            return "TERRAIN FILTER "+applied+"X - FALLBACK / F6";
+        return "TERRAIN FILTER "+applied+"X - TAP / F6 / RB";
+    }
     CameraView cameraView=CameraView::Wide;
     void toggleCamera(){cameraView=cameraView==CameraView::Wide?CameraView::Close:CameraView::Wide;}
     TouchInput touch;
@@ -4935,7 +4963,7 @@ struct App{
     void cycleQuality(){quality(settings.renderScale==100?70:settings.renderScale==70?85:100);}
     bool detailed()const{return settings.quality==Quality::High||settings.quality==Quality::Ultra;}
     int menuX()const{return std::max(22,width/2-264);}
-    int menuY()const{return std::max(18,height/2-170);}
+    int menuY()const{return std::max(12,std::min(height/2-170,height-375));}
     void menuTap(float nx,float ny){
         int x=int(nx*width),y=int(ny*height),mx=menuX(),my=menuY();
         if(x<mx||x>=std::min(width-10,mx+520))return;
@@ -4946,7 +4974,8 @@ struct App{
             }
         }
         if(y>=my+222&&y<my+257)toggle();
-        if(y>=my+305&&y<my+333){if(x<mx+250)cycleQuality();else shadows=!shadows;}
+        if(y>=my+305&&y<my+333){if(x<mx+250)cycleQuality();else if(x>=mx+260&&x<mx+440)shadows=!shadows;}
+        if(y>=my+340&&y<my+374&&x<std::min(width-15,mx+440))cycleTerrainFilter();
     }
     void event(SDL_Event e){
         if(e.type==SDL_QUIT){running=false;return;}
@@ -4964,6 +4993,7 @@ struct App{
             auto b=e.cbutton.button;
             const bool firstDown=!buttons[b]&&e.type==SDL_CONTROLLERBUTTONDOWN;
             buttons[b]=e.type==SDL_CONTROLLERBUTTONDOWN;
+            if(firstDown&&b==SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)cycleTerrainFilter();
             if(game&&firstDown){
                 if(b==SDL_CONTROLLER_BUTTON_X)padEdges.attack();
                 if(b==SDL_CONTROLLER_BUTTON_Y)padEdges.respawn();
@@ -5032,6 +5062,7 @@ struct App{
         if(k==SDL_SCANCODE_F2)quality(85);
         if(k==SDL_SCANCODE_F3)quality(100);
         if(k==SDL_SCANCODE_F4)shadows=!shadows;
+        if(firstDown&&k==SDL_SCANCODE_F6)cycleTerrainFilter();
         if(!game){
             if(k==SDL_SCANCODE_UP)selection=(selection+2)%3;
             if(k==SDL_SCANCODE_DOWN)selection=(selection+1)%3;
@@ -5108,6 +5139,7 @@ struct App{
         text(ui,int(orbit[0]),int(orbit[1]),std::max(1,std::min(w,h)/300),"DRAG TO ORBIT",line);
     }
     void draw(SDL_Renderer* r,aincrad_render::Gpu* gpu,int w,int h,float alpha){
+        syncTerrainFilter(gpu);
         Ui ui{r,gpu};
         width=w;height=h;touch.setLayout(TouchLayout(w,h));
         const Color white{232,240,247,255},accent{100,211,226,255},dim{141,161,180,255};
@@ -5128,6 +5160,8 @@ struct App{
             text(ui,x+8,y+312,1,"RESOLUTION "+std::to_string(settings.renderScale)+" PCT - TAP TO CHANGE",white);
             panel(ui,{x+260,y+305,180,29},{39,86,108,255});
             text(ui,x+268,y+312,1,gpu?(gpu->supportsShadows()?(shadows?"SHADOWS ON - F4":"SHADOWS OFF - F4"):"SHADOWS UNAVAILABLE"):"SHADOWS - GPU ONLY",white);
+            panel(ui,{x,y+340,std::min(440,w-x-15),34},terrainFilterState.supported&&terrainFilterState.verified?Color{39,86,108,255}:Color{23,44,63,255});
+            text(ui,x+8,y+351,1,terrainFilterLabel(),white);
         }else{
             displayed=presentation.sample(alpha);
             if(gpu){
@@ -5165,7 +5199,7 @@ struct App{
             else{
                 panel(ui,{14,h-66,w-28,52},{9,20,34,225});
                 text(ui,25,h-55,2,"WASD MOVE  ARROWS ORBIT  SPACE ATTACK",white);
-                text(ui,25,h-32,1,"MOUSE ATTACK/ORBIT  SHIFT R ESC  T TOUCH  F1-F3 SCALE  F4 SHADOWS  F5 VIEW",dim);
+                text(ui,25,h-32,1,"MOUSE ATTACK/ORBIT  SHIFT R ESC  T TOUCH  F1-F3 SCALE  F4 SHADOWS  F5 VIEW  F6 FILTER",dim);
             }
             if(game->player().life!=Life::Alive||game->finished()){
                 panel(ui,{w/2-180,h/2-38,360,76},{9,20,34,235});
@@ -5671,6 +5705,35 @@ int runInputEdgeSmoke(){
         app.step(dt);check(app.cameraView==CameraView::Close,"view tap does not replay");
         pushFinger(SDL_FINGERDOWN,fixtureFinger,.86f,.22f);pushFinger(SDL_FINGERUP,fixtureFinger,.86f,.22f);focusLost();drain();app.step(dt);
         check(app.cameraView==CameraView::Close,"focus loss cancels pending view tap");
+        // Synthetic input capability: no GPU is required to verify that
+        // a held/repeated input changes the visual setting only once.
+        app.terrainFilterState.supported=true;app.terrainFilterState.available=3.5f;
+        app.terrainFilterRequested=1;
+        const auto filterPosition=app.game->position();const auto filterHp=hp();
+        pushKey(SDL_SCANCODE_F6,true);pushKey(SDL_SCANCODE_F6,true);drain();
+        check(app.terrainFilterRequested==2,"terrain-filter F6 duplicate down changes once");
+        repeat.key.keysym.scancode=SDL_SCANCODE_F6;push(repeat);drain();
+        check(app.terrainFilterRequested==2,"terrain-filter OS repeat ignored");
+        pushKey(SDL_SCANCODE_F6,false);drain();
+        SDL_Event filterPad{};filterPad.type=SDL_CONTROLLERBUTTONDOWN;filterPad.cbutton.which=fixturePad;
+        filterPad.cbutton.button=SDL_CONTROLLER_BUTTON_RIGHTSHOULDER;push(filterPad);push(filterPad);drain();
+        check(app.terrainFilterRequested==4,"right shoulder selects next distinct capped level once");
+        filterPad.type=SDL_CONTROLLERBUTTONUP;push(filterPad);drain();
+        filterPad.type=SDL_CONTROLLERBUTTONDOWN;filterPad.cbutton.which=fixturePad+1;push(filterPad);drain();
+        check(app.terrainFilterRequested==4,"unowned pad filter press ignored");
+        check(app.game->position().x==filterPosition.x&&app.game->position().z==filterPosition.z&&hp()==filterHp,
+              "terrain filter is presentation-only");
+        app.back();app.width=640;app.height=420;
+        check(!app.game&&app.menuY()+374<=app.height,"filter title row fits 640x420");
+        const float fx=float(app.menuX()+20)/app.width,fy=float(app.menuY()+350)/app.height;
+        pushFinger(SDL_FINGERDOWN,fixtureFinger,fx,fy);pushFinger(SDL_FINGERUP,fixtureFinger,fx,fy);drain();
+        check(app.terrainFilterRequested==1,"title touch wraps to trilinear at the cap");
+        app.terrainFilterState.supported=false;
+        pushFinger(SDL_FINGERDOWN,fixtureFinger,fx,fy);pushFinger(SDL_FINGERUP,fixtureFinger,fx,fy);drain();
+        check(app.terrainFilterRequested==1,"unavailable filter tap does not change request");
+        app.terrainFilterState.supported=true;app.terrainFilterState.verified=false;
+        pushKey(SDL_SCANCODE_F6,true);pushKey(SDL_SCANCODE_F6,false);drain();
+        check(app.terrainFilterRequested==1,"unverified sampler state is not cycled");
         app.closePad();
     }
     SDL_Quit();
@@ -5685,7 +5748,7 @@ int main(int argc,char** argv){
         RenderScratch scratch(false,false,false,false);
         return fittedVambracePoseSmoke()&&actorWorldCacheSmoke(scratch,nullptr,nullptr)?0:1;
     }
-    bool sculptedClouds=true;std::optional<bool> indexedStaticCasters;
+    bool sculptedClouds=true,filterCycleSmoke=false;std::optional<bool> indexedStaticCasters;
     bool smoke=false,touchSmoke=false,motionSmoke=false,noInterpolation=false,profile=false,forceSoftware=false,requireGpu=false,noShadows=false,noCulling=false,orbitSmoke=false,noRelief=false,noLod=false,noAtmosphere=false,skyFirst=false,noCover=false,noMulti=false,noPhoto=false,noMeadow=false,turfMeadow=true,photoGrassBlades=false,bakedGrassPigment=true,noDense=false,noGrassCache=false,legacyTrees=false,fullTreeShadows=false,noLeafCards=false,noScenery=false,fullRockShadows=false,noScannedRock=false,noPhotoLeaves=false,solidCanopy=false,noPhotoFerns=false,noStaticShadowCache=false,legacyLandscape=false,fullMeadowSampling=false,noDistantForest=false,fullForestLod=false,noPhotoStone=false,legacyBoars=false,noForestImpostors=false,legacyGate=false,legacyPlayer=false,legacyHead=false,legacyMeadow=false,legacyRoots=false,noPhotoBark=false,legacyGrassLight=false,uncachedProfiles=false,unifiedMaterialShader=false,discardSceneDepth=false,legacyBranches=false,legacyAerial=false,actorLod=false,legacyCasterStream=false,legacyClouds=false,refinedFlowers=false,flowerLod=false,legacyTufts=false,refinedTrim=false,weatherStone=true,erodedHills=true,naturalForest=true,wideForest=true,layeredConifer=false,compactConifer=true,roundedConifer=true,microfacetMetal=true,forgeDetail=true,hammeredForge=true,pebbledLeather=true,sweptHair=true,humanSkin=true,terrainShader=true,partialShadow=true,importedHeadRequested=true,adaptiveHead=true,fittedCuirass=true,naturalGait=true,articulatedArms=true,coherentTorso=true,fittedBoots=true,fittedGloves=true,fittedTassets=true,fittedPauldrons=true,eyeLight=true,hillDetail=true,terrainSky=true,clusteredBroadleaf=true,highForestAtlas=true,woodlandSky=true,wornRoad=true,beveledCurbs=true,fineGrass=true,spreadGrass=false,terrainShadowReject=false,fastMeadowFrame=true,refinedStaticRanges=true;std::string shot;unsigned startupScale=0;
     bool reuseActorWorld=true,reusePlayerChunks=true,seamlessGrass=true,fittedVambraces=true,rootContact=false,bilinearShadow=false,fineLeaf=true,staticIndex=true,foliageIndex=true,scenicMineral=false,wideFoliageIndex=false,edgeResolve=false,coherentHills=true;
     aincrad_render::BenchSettings bench;bool benchOption=false;unsigned meshFrames=0,terrainAnisotropy=1;
@@ -5694,7 +5757,7 @@ int main(int argc,char** argv){
         if(i+1>=argc){std::cerr<<"--terrain-aniso expects 1, 2, 4, 8 or 16\n";return 2;}
         const auto v=aincrad_render::boundedUnsigned(argv[++i],1,16);
         if(!v||!aincrad_render::terrain_filter::valid(*v)){std::cerr<<"--terrain-aniso expects 1, 2, 4, 8 or 16\n";return 2;}terrainAnisotropy=*v;
-    }else if(a=="--indexed-static-casters")indexedStaticCasters=true;else if(a=="--legacy-static-casters")indexedStaticCasters=false;else if(a=="--sculpted-arch")sculptedArch=true;else if(a=="--legacy-arch-blocks")sculptedArch=false;else if(a=="--understory")scrub=true;else if(a=="--legacy-understory")scrub=false;else if(a=="--grove-floor")groveFloor=true;else if(a=="--legacy-grove-floor")groveFloor=false;else if(a=="--clustered-woodland")clusteredWoodland=true;else if(a=="--ring-woodland")clusteredWoodland=false;else if(a=="--sculpted-clouds")sculptedClouds=true;else if(a=="--legacy-volume-clouds")sculptedClouds=false;else if(a=="--authored-armor-pigment")authoredArmorPigment=true;else if(a=="--legacy-armor-pigment")authoredArmorPigment=false;else if(a=="--varied-tree-crowns")variedCrowns=true;else if(a=="--uniform-tree-crowns")variedCrowns=false;else if(a=="--layered-imported-hair")layeredImportedHair=true;else if(a=="--legacy-imported-hair")layeredImportedHair=false;else if(a=="--close-camera")closeCamera=true;else if(a=="--wide-camera")closeCamera=false;else if(a=="--shared-trim-normals")sharedTrimPlane=true;else if(a=="--split-trim-normals")sharedTrimPlane=false;else if(a=="--sloped-tower-trim"){economyTrim=true;refinedTrim=false;}else if(a=="--box-tower-trim"){economyTrim=false;refinedTrim=false;}else if(a=="--coherent-hills")coherentHills=true;else if(a=="--analytic-hill-normals")coherentHills=false;else if(a=="--edge-resolve")edgeResolve=true;else if(a=="--legacy-resolve")edgeResolve=false;else if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--bilinear-shadow")bilinearShadow=true;else if(a=="--legacy-shadow-filter")bilinearShadow=false;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--partial-static-shadow")partialShadow=true;else if(a=="--full-static-shadow-copy")partialShadow=false;else if(a=="--discard-scene-depth")discardSceneDepth=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--legacy-aerial")legacyAerial=true;else if(a=="--actor-lod")actorLod=true;else if(a=="--legacy-caster-stream")legacyCasterStream=true;else if(a=="--legacy-clouds")legacyClouds=true;else if(a=="--refined-flowers"){refinedFlowers=true;flowerLod=false;}else if(a=="--adaptive-flowers"){refinedFlowers=false;flowerLod=true;}else if(a=="--economy-flowers"){economyFlowers=true;refinedFlowers=false;flowerLod=false;}else if(a=="--legacy-flowers"){economyFlowers=false;refinedFlowers=false;flowerLod=false;}else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--dressed-trim")refinedTrim=true;else if(a=="--legacy-trim"){refinedTrim=false;economyTrim=false;}else if(a=="--weathered-stone")weatherStone=true;else if(a=="--legacy-stone-weather")weatherStone=false;else if(a=="--microfacet-metal")microfacetMetal=true;else if(a=="--legacy-metal-light")microfacetMetal=false;else if(a=="--forge-micro-detail")forgeDetail=true;else if(a=="--legacy-forge-detail")forgeDetail=false;else if(a=="--legacy-forge-grain")hammeredForge=false;else if(a=="--hammered-forge")hammeredForge=true;else if(a=="--pebbled-leather")pebbledLeather=true;else if(a=="--legacy-leather-grain")pebbledLeather=false;else if(a=="--terrain-sky-occlusion")terrainSky=true;else if(a=="--legacy-terrain-sky")terrainSky=false;else if(a=="--beveled-curbs")beveledCurbs=true;else if(a=="--legacy-curbs")beveledCurbs=false;else if(a=="--worn-road")wornRoad=true;else if(a=="--legacy-road-wear")wornRoad=false;else if(a=="--woodland-contact")rootContact=true;else if(a=="--legacy-woodland-contact")rootContact=false;else if(a=="--woodland-sky")woodlandSky=true;else if(a=="--legacy-woodland-sky")woodlandSky=false;else if(a=="--scenic-mineral")scenicMineral=true;else if(a=="--legacy-scenic-mineral")scenicMineral=false;else if(a=="--hill-detail")hillDetail=true;else if(a=="--legacy-hill-detail")hillDetail=false;else if(a=="--eroded-hills")erodedHills=true;else if(a=="--legacy-hill-palette")erodedHills=false;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--imported-head")importedHeadRequested=true;else if(a=="--procedural-head")importedHeadRequested=false;else if(a=="--full-head")adaptiveHead=false;else if(a=="--legacy-cuirass")fittedCuirass=false;else if(a=="--fitted-cuirass")fittedCuirass=true;else if(a=="--legacy-gait")naturalGait=false;else if(a=="--contact-gait")naturalGait=true;else if(a=="--legacy-arms")articulatedArms=false;else if(a=="--articulated-arms")articulatedArms=true;else if(a=="--legacy-torso")coherentTorso=false;else if(a=="--coherent-torso")coherentTorso=true;else if(a=="--legacy-boots")fittedBoots=false;else if(a=="--fitted-boots")fittedBoots=true;else if(a=="--fitted-gloves")fittedGloves=true;else if(a=="--legacy-gloves")fittedGloves=false;else if(a=="--fitted-tassets")fittedTassets=true;else if(a=="--legacy-tassets")fittedTassets=false;else if(a=="--fitted-pauldrons")fittedPauldrons=true;else if(a=="--legacy-pauldrons")fittedPauldrons=false;else if(a=="--fitted-vambraces")fittedVambraces=true;else if(a=="--legacy-vambraces")fittedVambraces=false;else if(a=="--eye-light")eyeLight=true;else if(a=="--legacy-eye-light")eyeLight=false;else if(a=="--adaptive-head")adaptiveHead=true;else if(a=="--swept-hair")sweptHair=true;else if(a=="--legacy-hair-shape"){sweptHair=false;importedHeadRequested=false;}else if(a=="--human-skin-light")humanSkin=true;else if(a=="--legacy-skin-light")humanSkin=false;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--legacy-branches")legacyBranches=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--photo-grass-blades"){photoGrassBlades=true;bakedGrassPigment=false;}else if(a=="--baked-grass-pigment"){bakedGrassPigment=true;photoGrassBlades=false;}else if(a=="--legacy-grass-pigment"){photoGrassBlades=false;bakedGrassPigment=false;}else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--legacy-tufts")legacyTufts=true;else if(a=="--seamless-meadow-anchors")seamlessGrass=true;else if(a=="--legacy-meadow-anchors")seamlessGrass=false;else if(a=="--spread-meadow")spreadGrass=true;else if(a=="--legacy-meadow-spread")spreadGrass=false;else if(a=="--fine-meadow-blades")fineGrass=true;else if(a=="--legacy-meadow-blades")fineGrass=false;else if(a=="--uncached-player-chunks")reusePlayerChunks=false;else if(a=="--cached-player-chunks")reusePlayerChunks=true;else if(a=="--uncached-actor-world")reuseActorWorld=false;else if(a=="--cached-actor-world")reuseActorWorld=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--indexed-static")staticIndex=true;else if(a=="--legacy-static-arrays")staticIndex=false;else if(a=="--wide-foliage-index")wideFoliageIndex=true;else if(a=="--legacy-wide-foliage")wideFoliageIndex=false;else if(a=="--indexed-foliage")foliageIndex=true;else if(a=="--legacy-foliage-arrays")foliageIndex=false;else if(a=="--refined-static-ranges")refinedStaticRanges=true;else if(a=="--legacy-static-ranges")refinedStaticRanges=false;else if(a=="--analytic-meadow-frame")fastMeadowFrame=true;else if(a=="--legacy-meadow-frame")fastMeadowFrame=false;else if(a=="--terrain-shadow-reject")terrainShadowReject=true;else if(a=="--legacy-terrain-shadow")terrainShadowReject=false;else if(a=="--terrain-shader")terrainShader=true;else if(a=="--legacy-terrain-shader")terrainShader=false;else if(a=="--turf-meadow")turfMeadow=true;else if(a=="--legacy-meadow-material")turfMeadow=false;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--fine-leaf-spray")fineLeaf=true;else if(a=="--legacy-leaf-spray")fineLeaf=false;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--natural-forest-impostors")naturalForest=true;else if(a=="--legacy-forest-impostors")naturalForest=false;else if(a=="--wide-forest-impostors")wideForest=true;else if(a=="--legacy-forest-band")wideForest=false;else if(a=="--high-forest-atlas")highForestAtlas=true;else if(a=="--legacy-forest-atlas-resolution")highForestAtlas=false;else if(a=="--clustered-broadleaf")clusteredBroadleaf=true;else if(a=="--legacy-distant-broadleaf")clusteredBroadleaf=false;else if(a=="--rounded-conifers")roundedConifer=true;else if(a=="--flat-conifers")roundedConifer=false;else if(a=="--layered-conifers"){layeredConifer=true;compactConifer=false;}else if(a=="--compact-conifers"){layeredConifer=false;compactConifer=true;}else if(a=="--legacy-conifers"){layeredConifer=false;compactConifer=false;}else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){
+    }else if(a=="--terrain-filter-cycle-smoke"){filterCycleSmoke=true;smoke=true;requireGpu=true;}else if(a=="--indexed-static-casters")indexedStaticCasters=true;else if(a=="--legacy-static-casters")indexedStaticCasters=false;else if(a=="--sculpted-arch")sculptedArch=true;else if(a=="--legacy-arch-blocks")sculptedArch=false;else if(a=="--understory")scrub=true;else if(a=="--legacy-understory")scrub=false;else if(a=="--grove-floor")groveFloor=true;else if(a=="--legacy-grove-floor")groveFloor=false;else if(a=="--clustered-woodland")clusteredWoodland=true;else if(a=="--ring-woodland")clusteredWoodland=false;else if(a=="--sculpted-clouds")sculptedClouds=true;else if(a=="--legacy-volume-clouds")sculptedClouds=false;else if(a=="--authored-armor-pigment")authoredArmorPigment=true;else if(a=="--legacy-armor-pigment")authoredArmorPigment=false;else if(a=="--varied-tree-crowns")variedCrowns=true;else if(a=="--uniform-tree-crowns")variedCrowns=false;else if(a=="--layered-imported-hair")layeredImportedHair=true;else if(a=="--legacy-imported-hair")layeredImportedHair=false;else if(a=="--close-camera")closeCamera=true;else if(a=="--wide-camera")closeCamera=false;else if(a=="--shared-trim-normals")sharedTrimPlane=true;else if(a=="--split-trim-normals")sharedTrimPlane=false;else if(a=="--sloped-tower-trim"){economyTrim=true;refinedTrim=false;}else if(a=="--box-tower-trim"){economyTrim=false;refinedTrim=false;}else if(a=="--coherent-hills")coherentHills=true;else if(a=="--analytic-hill-normals")coherentHills=false;else if(a=="--edge-resolve")edgeResolve=true;else if(a=="--legacy-resolve")edgeResolve=false;else if(a=="--smoke")smoke=true;else if(a=="--touch-smoke"){smoke=true;touchSmoke=true;}else if(a=="--motion-smoke"){smoke=true;motionSmoke=true;}else if(a=="--no-interpolation")noInterpolation=true;else if(a=="--profile")profile=true;else if(a=="--software")forceSoftware=true;else if(a=="--gpu")requireGpu=true;else if(a=="--no-shadows")noShadows=true;else if(a=="--bilinear-shadow")bilinearShadow=true;else if(a=="--legacy-shadow-filter")bilinearShadow=false;else if(a=="--no-static-shadow-cache")noStaticShadowCache=true;else if(a=="--partial-static-shadow")partialShadow=true;else if(a=="--full-static-shadow-copy")partialShadow=false;else if(a=="--discard-scene-depth")discardSceneDepth=true;else if(a=="--no-culling")noCulling=true;else if(a=="--no-material-relief")noRelief=true;else if(a=="--no-vegetation-lod")noLod=true;else if(a=="--no-atmosphere")noAtmosphere=true;else if(a=="--legacy-aerial")legacyAerial=true;else if(a=="--actor-lod")actorLod=true;else if(a=="--legacy-caster-stream")legacyCasterStream=true;else if(a=="--legacy-clouds")legacyClouds=true;else if(a=="--refined-flowers"){refinedFlowers=true;flowerLod=false;}else if(a=="--adaptive-flowers"){refinedFlowers=false;flowerLod=true;}else if(a=="--economy-flowers"){economyFlowers=true;refinedFlowers=false;flowerLod=false;}else if(a=="--legacy-flowers"){economyFlowers=false;refinedFlowers=false;flowerLod=false;}else if(a=="--sky-first")skyFirst=true;else if(a=="--no-ground-cover")noCover=true;else if(a=="--no-multi-draw")noMulti=true;else if(a=="--no-photo-ground")noPhoto=true;else if(a=="--no-photo-stone")noPhotoStone=true;else if(a=="--legacy-boars")legacyBoars=true;else if(a=="--legacy-gate")legacyGate=true;else if(a=="--dressed-trim")refinedTrim=true;else if(a=="--legacy-trim"){refinedTrim=false;economyTrim=false;}else if(a=="--weathered-stone")weatherStone=true;else if(a=="--legacy-stone-weather")weatherStone=false;else if(a=="--microfacet-metal")microfacetMetal=true;else if(a=="--legacy-metal-light")microfacetMetal=false;else if(a=="--forge-micro-detail")forgeDetail=true;else if(a=="--legacy-forge-detail")forgeDetail=false;else if(a=="--legacy-forge-grain")hammeredForge=false;else if(a=="--hammered-forge")hammeredForge=true;else if(a=="--pebbled-leather")pebbledLeather=true;else if(a=="--legacy-leather-grain")pebbledLeather=false;else if(a=="--terrain-sky-occlusion")terrainSky=true;else if(a=="--legacy-terrain-sky")terrainSky=false;else if(a=="--beveled-curbs")beveledCurbs=true;else if(a=="--legacy-curbs")beveledCurbs=false;else if(a=="--worn-road")wornRoad=true;else if(a=="--legacy-road-wear")wornRoad=false;else if(a=="--woodland-contact")rootContact=true;else if(a=="--legacy-woodland-contact")rootContact=false;else if(a=="--woodland-sky")woodlandSky=true;else if(a=="--legacy-woodland-sky")woodlandSky=false;else if(a=="--scenic-mineral")scenicMineral=true;else if(a=="--legacy-scenic-mineral")scenicMineral=false;else if(a=="--hill-detail")hillDetail=true;else if(a=="--legacy-hill-detail")hillDetail=false;else if(a=="--eroded-hills")erodedHills=true;else if(a=="--legacy-hill-palette")erodedHills=false;else if(a=="--legacy-player")legacyPlayer=true;else if(a=="--legacy-head")legacyHead=true;else if(a=="--imported-head")importedHeadRequested=true;else if(a=="--procedural-head")importedHeadRequested=false;else if(a=="--full-head")adaptiveHead=false;else if(a=="--legacy-cuirass")fittedCuirass=false;else if(a=="--fitted-cuirass")fittedCuirass=true;else if(a=="--legacy-gait")naturalGait=false;else if(a=="--contact-gait")naturalGait=true;else if(a=="--legacy-arms")articulatedArms=false;else if(a=="--articulated-arms")articulatedArms=true;else if(a=="--legacy-torso")coherentTorso=false;else if(a=="--coherent-torso")coherentTorso=true;else if(a=="--legacy-boots")fittedBoots=false;else if(a=="--fitted-boots")fittedBoots=true;else if(a=="--fitted-gloves")fittedGloves=true;else if(a=="--legacy-gloves")fittedGloves=false;else if(a=="--fitted-tassets")fittedTassets=true;else if(a=="--legacy-tassets")fittedTassets=false;else if(a=="--fitted-pauldrons")fittedPauldrons=true;else if(a=="--legacy-pauldrons")fittedPauldrons=false;else if(a=="--fitted-vambraces")fittedVambraces=true;else if(a=="--legacy-vambraces")fittedVambraces=false;else if(a=="--eye-light")eyeLight=true;else if(a=="--legacy-eye-light")eyeLight=false;else if(a=="--adaptive-head")adaptiveHead=true;else if(a=="--swept-hair")sweptHair=true;else if(a=="--legacy-hair-shape"){sweptHair=false;importedHeadRequested=false;}else if(a=="--human-skin-light")humanSkin=true;else if(a=="--legacy-skin-light")humanSkin=false;else if(a=="--legacy-meadow")legacyMeadow=true;else if(a=="--legacy-roots")legacyRoots=true;else if(a=="--legacy-branches")legacyBranches=true;else if(a=="--no-photo-bark")noPhotoBark=true;else if(a=="--photo-grass-blades"){photoGrassBlades=true;bakedGrassPigment=false;}else if(a=="--baked-grass-pigment"){bakedGrassPigment=true;photoGrassBlades=false;}else if(a=="--legacy-grass-pigment"){photoGrassBlades=false;bakedGrassPigment=false;}else if(a=="--legacy-grass-light")legacyGrassLight=true;else if(a=="--legacy-tufts")legacyTufts=true;else if(a=="--seamless-meadow-anchors")seamlessGrass=true;else if(a=="--legacy-meadow-anchors")seamlessGrass=false;else if(a=="--spread-meadow")spreadGrass=true;else if(a=="--legacy-meadow-spread")spreadGrass=false;else if(a=="--fine-meadow-blades")fineGrass=true;else if(a=="--legacy-meadow-blades")fineGrass=false;else if(a=="--uncached-player-chunks")reusePlayerChunks=false;else if(a=="--cached-player-chunks")reusePlayerChunks=true;else if(a=="--uncached-actor-world")reuseActorWorld=false;else if(a=="--cached-actor-world")reuseActorWorld=true;else if(a=="--uncached-profiles")uncachedProfiles=true;else if(a=="--unified-material-shader")unifiedMaterialShader=true;else if(a=="--indexed-static")staticIndex=true;else if(a=="--legacy-static-arrays")staticIndex=false;else if(a=="--wide-foliage-index")wideFoliageIndex=true;else if(a=="--legacy-wide-foliage")wideFoliageIndex=false;else if(a=="--indexed-foliage")foliageIndex=true;else if(a=="--legacy-foliage-arrays")foliageIndex=false;else if(a=="--refined-static-ranges")refinedStaticRanges=true;else if(a=="--legacy-static-ranges")refinedStaticRanges=false;else if(a=="--analytic-meadow-frame")fastMeadowFrame=true;else if(a=="--legacy-meadow-frame")fastMeadowFrame=false;else if(a=="--terrain-shadow-reject")terrainShadowReject=true;else if(a=="--legacy-terrain-shadow")terrainShadowReject=false;else if(a=="--terrain-shader")terrainShader=true;else if(a=="--legacy-terrain-shader")terrainShader=false;else if(a=="--turf-meadow")turfMeadow=true;else if(a=="--legacy-meadow-material")turfMeadow=false;else if(a=="--no-photo-meadow")noMeadow=true;else if(a=="--full-meadow-sampling")fullMeadowSampling=true;else if(a=="--no-dense-grass")noDense=true;else if(a=="--no-grass-cache")noGrassCache=true;else if(a=="--solid-canopy")solidCanopy=true;else if(a=="--no-photo-ferns")noPhotoFerns=true;else if(a=="--fine-leaf-spray")fineLeaf=true;else if(a=="--legacy-leaf-spray")fineLeaf=false;else if(a=="--no-photo-leaves")noPhotoLeaves=true;else if(a=="--no-scanned-rocks")noScannedRock=true;else if(a=="--full-rock-shadows")fullRockShadows=true;else if(a=="--no-scenery")noScenery=true;else if(a=="--no-leaf-cards")noLeafCards=true;else if(a=="--legacy-trees")legacyTrees=true;else if(a=="--legacy-landscape")legacyLandscape=true;else if(a=="--no-distant-forest")noDistantForest=true;else if(a=="--full-forest-lod")fullForestLod=true;else if(a=="--no-forest-impostors")noForestImpostors=true;else if(a=="--natural-forest-impostors")naturalForest=true;else if(a=="--legacy-forest-impostors")naturalForest=false;else if(a=="--wide-forest-impostors")wideForest=true;else if(a=="--legacy-forest-band")wideForest=false;else if(a=="--high-forest-atlas")highForestAtlas=true;else if(a=="--legacy-forest-atlas-resolution")highForestAtlas=false;else if(a=="--clustered-broadleaf")clusteredBroadleaf=true;else if(a=="--legacy-distant-broadleaf")clusteredBroadleaf=false;else if(a=="--rounded-conifers")roundedConifer=true;else if(a=="--flat-conifers")roundedConifer=false;else if(a=="--layered-conifers"){layeredConifer=true;compactConifer=false;}else if(a=="--compact-conifers"){layeredConifer=false;compactConifer=true;}else if(a=="--legacy-conifers"){layeredConifer=false;compactConifer=false;}else if(a=="--full-tree-shadows")fullTreeShadows=true;else if(a=="--orbit-smoke"){smoke=true;orbitSmoke=true;}else if(a=="--mesh-benchmark"&&i+1<argc){
         const auto v=aincrad_render::boundedUnsigned(argv[++i],96,20000);
         if(!v){std::cerr<<"--mesh-benchmark expects 96..20000 poses\n";return 2;}meshFrames=*v;
     }else if(a=="--benchmark"&&i+1<argc){
@@ -5747,13 +5810,16 @@ int main(int argc,char** argv){
         std::cerr<<"Controlled high-quality benchmark requires --gpu, --benchmark and --scale 70 or 85; fixed LOD also requires --benchmark-high-quality\n";return 2;
     }
     if(motionSmoke&&(touchSmoke||orbitSmoke||noInterpolation)){std::cerr<<"--motion-smoke requires interpolated keyboard smoke\n";return 2;}
+    if(filterCycleSmoke&&(forceSoftware||touchSmoke||motionSmoke||(startupScale&&startupScale!=100))){
+        std::cerr<<"Terrain filter cycle smoke requires the regular high-quality GPU fixture\n";return 2;
+    }
     if(profile&&!smoke){std::cerr<<"--profile requires --smoke\n";return 2;}
     SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS,"0");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS|SDL_INIT_GAMECONTROLLER)!=0){std::cerr<<SDL_GetError()<<"\n";return 1;}
     if(forceSoftware&&requireGpu){SDL_Quit();std::cerr<<"Choose one backend\n";return 2;}
-    App app(!legacyTrees,!noScenery,!legacyLandscape,!legacyGate,!legacyMeadow,!legacyRoots,!legacyBranches,refinedFlowers,flowerLod,refinedTrim,erodedHills,terrainSky,woodlandSky,wornRoad,beveledCurbs,rootContact,coherentHills,economyTrim,sharedTrimPlane,economyFlowers,variedCrowns,clusteredWoodland,groveFloor,scrub,sculptedArch);app.cameraView=closeCamera?CameraView::Close:CameraView::Wide;app.reuseActorWorld=reuseActorWorld;app.reusePlayerChunks=reusePlayerChunks;app.fullTreeShadows=fullTreeShadows;app.fullRockShadows=fullRockShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.clearAerial=!legacyAerial;app.actorLodEnabled=actorLod;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;app.naturalBoars=!legacyBoars;app.craftedPlayer=!legacyPlayer;app.sculptedHead=!legacyHead;app.profileCache=!uncachedProfiles;app.sweptHair=sweptHair;app.humanSkin=humanSkin;app.fittedCuirass=fittedCuirass;app.naturalGait=naturalGait;app.articulatedArms=articulatedArms;app.coherentTorso=coherentTorso;app.fittedBoots=fittedBoots;app.fittedGloves=fittedGloves;app.fittedTassets=fittedTassets;app.fittedPauldrons=fittedPauldrons;app.eyeLight=eyeLight;app.fittedVambraces=fittedVambraces;if(startupScale)app.quality(startupScale);
+    App app(!legacyTrees,!noScenery,!legacyLandscape,!legacyGate,!legacyMeadow,!legacyRoots,!legacyBranches,refinedFlowers,flowerLod,refinedTrim,erodedHills,terrainSky,woodlandSky,wornRoad,beveledCurbs,rootContact,coherentHills,economyTrim,sharedTrimPlane,economyFlowers,variedCrowns,clusteredWoodland,groveFloor,scrub,sculptedArch);app.cameraView=closeCamera?CameraView::Close:CameraView::Wide;app.reuseActorWorld=reuseActorWorld;app.reusePlayerChunks=reusePlayerChunks;app.fullTreeShadows=fullTreeShadows;app.fullRockShadows=fullRockShadows;app.shadows=!noShadows;app.culling=!noCulling;app.relief=!noRelief;app.lod=!noLod;app.atmosphere=!noAtmosphere;app.clearAerial=!legacyAerial;app.actorLodEnabled=actorLod;app.skyLast=!skyFirst;app.cover=!noCover;app.multi=!noMulti;app.photoGround=!noPhoto;app.photoMeadow=!noMeadow;app.denseGrass=!noDense;app.grassCache=!noGrassCache;app.leafCards=!noLeafCards;app.naturalBoars=!legacyBoars;app.craftedPlayer=!legacyPlayer;app.sculptedHead=!legacyHead;app.profileCache=!uncachedProfiles;app.sweptHair=sweptHair;app.humanSkin=humanSkin;app.fittedCuirass=fittedCuirass;app.naturalGait=naturalGait;app.articulatedArms=articulatedArms;app.coherentTorso=coherentTorso;app.fittedBoots=fittedBoots;app.fittedGloves=fittedGloves;app.fittedTassets=fittedTassets;app.fittedPauldrons=fittedPauldrons;app.eyeLight=eyeLight;app.fittedVambraces=fittedVambraces;if(startupScale)app.quality(startupScale);app.terrainFilterRequested=terrainAnisotropy;
     std::optional<ModelBuilder::ImportedHead> originalSmokeHead,originalSmokeCompact;
     if(importedHeadRequested&&!legacyPlayer&&!legacyHead){
         if(char* base=SDL_GetBasePath()){
@@ -5818,10 +5884,7 @@ int main(int argc,char** argv){
                     if(photoGrassBlades||bakedGrassPigment)grassPigment=aincrad_render::grass_pigment::load(path+"grass_blade.pigment");
                 }
                 gpu=std::make_unique<aincrad_render::Gpu>();gpu->useIndexedStaticCasters(indexedStaticCasters.value_or(!noStaticShadowCache),!indexedStaticCasters.has_value());gpu->init(low,high,lowCast,highCast,lowRanges,highRanges,trees,treeRanges,asset?&*asset:nullptr,meadow.asset?&*meadow.asset:nullptr,app.renderScratch.vegetation.cards,app.renderScratch.vegetation.cardRanges,photoLeaves?&*photoLeaves:nullptr,fullMeadowSampling,!unifiedMaterialShader,!legacyMeadow,!legacyGrassLight,!legacyTufts,weatherStone,microfacetMetal,forgeDetail,terrainShader,hammeredForge,pebbledLeather,hillDetail&&!legacyLandscape,woodlandSky&&!legacyMeadow,fineGrass,terrainShadowReject,fastMeadowFrame,seamlessGrass,rootContact,bilinearShadow,fineLeaf,staticIndex,foliageIndex,scenicMineral&&!legacyLandscape,wideFoliageIndex,spreadGrass,grassPigment?&*grassPigment:nullptr,bakedGrassPigment,sculptedClouds);
-                const auto filter=gpu->configureTerrainFilter(terrainAnisotropy);
-                std::cout<<"Terrain anisotropy requested="<<filter.requested<<" supported="<<filter.supported
-                    <<" maximum="<<filter.available<<" applied="<<filter.applied<<" textures="<<filter.textures
-                    <<" state="<<(filter.verified?"verified":"rollback not verified")<<"\n";
+                app.syncTerrainFilter(gpu.get());
                 if(edgeResolve)gpu->enableEdgeResolve();
                 std::cout<<"Edge resolve requested="<<edgeResolve<<"; available="<<gpu->edgeResolveAvailable()<<"\n";
                 gpu->staticShadowCache(!noStaticShadowCache);
@@ -6060,6 +6123,33 @@ int main(int argc,char** argv){
             previousPresentedZ=app.displayed.position.z;previousPresentedYaw=app.displayed.yaw;
         }
         if(gpu)gpu->flush();
+        if(filterCycleSmoke&&issue&&scripted==65&&gpu&&app.game){
+            const unsigned savedFilter=app.terrainFilterRequested;
+            const auto render=[&](unsigned request){
+                app.terrainFilterRequested=request;
+                gpu->begin(width,height);app.draw(r,gpu.get(),width,height,alpha);gpu->flush();
+                return gpu->readCurrentRgba();
+            };
+            const auto before=render(1),sharper=render(4);
+            const auto high=app.terrainFilterState;
+            const auto after=render(1);
+            const auto restored=app.terrainFilterState;
+            std::size_t diff=0;
+            if(before.size()==sharper.size())for(std::size_t k=0;k<before.size();k+=4){
+                bool pixel=false;
+                for(unsigned c=0;c<3;++c)pixel|=std::abs(int(before[k+c])-int(sharper[k+c]))>3;
+                diff+=pixel;
+            }
+            const auto selected=render(savedFilter);
+            const bool supported=high.supported&&high.available>1.f;
+            const bool ok=!before.empty()&&before==after&&selected.size()==before.size()&&
+                high.verified&&restored.verified&&restored.applied==1.f&&
+                (supported?(high.applied==aincrad_render::terrain_filter::select(4,true,high.available)&&high.textures>0&&
+                            restored.textures==high.textures&&diff>0):sharper==before)&&gpu->check();
+            modelTest=modelTest&&ok;
+            std::cout<<"Live terrain filter 1x->4x->1x: "<<diff<<" visibly changed pixels; exact restoration="<<(before==after)
+                <<"; supported="<<supported<<"; "<<(ok?"PASS":"FAIL")<<"\n";
+        }
         if(smoke&&issue&&app.game&&(scripted==63||scripted==65)){std::cout<<"Actor sample triangles="<<(gpu?app.renderScratch.gpuDynamic.indices.size()/3:app.renderScratch.dynamic.size())<<"\n";modelTest=modelTest&&(gpu?validModelMesh(app.renderScratch.gpuDynamic,app.importedHead&&app.detailed()?importedActorTriangleBudget:8500):
                     validModelMesh(app.renderScratch.dynamic,app.importedHead&&app.detailed()?importedActorTriangleBudget:8500))
             &&aincrad_render::completeRanges(app.renderScratch.actorRanges,gpu?app.renderScratch.gpuDynamic.indices.size():app.renderScratch.dynamic.size());}

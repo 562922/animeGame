@@ -142,8 +142,17 @@ context advertises support. Both relief variants use the same filtering so
 the independent Earth channels stay consistent. This preserves
 mip sizes and draw counts, but sampling cost is device-dependent. Omit the
 option (or specify `--terrain-aniso 1`) for trilinear filtering; unsupported
-contexts retain the original material. Startup output reports the cap and
-the applied, read-back-verified texture setting.
+contexts retain the original material. On the title screen, tap the
+Terrain Filter row, press F6, or press the gamepad right shoulder to
+cycle the distinct available levels. F6 and right shoulder also work in
+play, without restarting or changing simulation. Returning to 1x
+actually restores the original sampler settings. The title row shows
+the verified effective setting; unsupported contexts are disabled.
+The default remains 1x and the CLI sets an initial override. Changes
+are applied once per selection, not per frame. Startup and transition
+output report the cap, applied value, texture count and verification.
+Use `--terrain-filter-cycle-smoke` for a real same-pose 1x to 4x to 1x
+framebuffer restoration test on supported or unsupported GPUs.
 
 For visual or timing comparisons, `--no-photo-ground` disables gravel and
 `--no-photo-meadow` disables mossy meadow. Use both to restore the original

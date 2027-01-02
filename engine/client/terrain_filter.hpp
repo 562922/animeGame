@@ -16,6 +16,13 @@ inline float select(unsigned requested,bool supported,float maximum) noexcept{
     if(!valid(requested)||requested==1||!supported||!std::isfinite(maximum)||maximum<=1.f)return 1.f;
     return std::min(float(requested),maximum);
 }
+// Cycle only distinct effective levels: the last request can map to a
+// fractional implementation cap rather than offering duplicate settings.
+inline unsigned next(unsigned requested,float maximum) noexcept{
+    if(!valid(requested)||!std::isfinite(maximum)||maximum<=1.f||
+       requested==16||float(requested)>=maximum)return 1;
+    return requested*2;
+}
 struct Result{
     unsigned requested{1};
     float available{1},applied{1};

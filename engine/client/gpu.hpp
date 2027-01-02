@@ -1292,7 +1292,7 @@ public:
     // filtering and retains the already validated material uploads.
     terrain_filter::Result configureTerrainFilter(unsigned request){
         terrain_filter::Result result;result.requested=request;
-        if(request==1||!terrain_filter::valid(request))return result;
+        if(!terrain_filter::valid(request))return result;
         result.supported=SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic")==SDL_TRUE;
         if(!result.supported)return result;
         const auto getFloat=reinterpret_cast<PFNGLGETFLOATVPROC>(SDL_GL_GetProcAddress("glGetFloatv"));
@@ -1301,11 +1301,17 @@ public:
         if(!getFloat||!setFloat||!getTexture){result.supported=false;return result;}
         getFloat(terrain_filter::maxTextureAnisotropy,&result.available);
         const GLenum error=gl.GetError();
-        if(error!=GL_NO_ERROR){result.supported=false;result.available=1;return result;}
+        if(error!=GL_NO_ERROR||!std::isfinite(result.available)||result.available<1.f){
+            result.supported=false;result.available=1;return result;
+        }
+        // A live transition to 1x must really restore the same five
+        // samplers. It is not simply a request to skip configuration.
         const float target=terrain_filter::select(request,true,result.available);
-        if(target<=1.f)return result;
         GLint active=0,binding=0;
         gl.GetIntegerv(GL_ACTIVE_TEXTURE,&active);gl.GetIntegerv(GL_TEXTURE_BINDING_2D,&binding);
+        if(gl.GetError()!=GL_NO_ERROR||active<GL_TEXTURE0){
+            result.verified=false;return result;
+        }
         const std::array<GLuint,5> candidates{photoReady?photoTextures[0]:0u,photoReady?photoTextures[1]:0u,
             meadowReady?meadowTextures[0]:0u,meadowReady?meadowTextures[1]:0u,reliefTextures[0]};
         bool ok=true;
@@ -1325,6 +1331,9 @@ public:
             result.textures=0;
         }
         gl.ActiveTexture(GLenum(active));gl.BindTexture(GL_TEXTURE_2D,GLuint(binding));
+        GLint activeAfter=0,bindingAfter=0;
+        gl.GetIntegerv(GL_ACTIVE_TEXTURE,&activeAfter);gl.GetIntegerv(GL_TEXTURE_BINDING_2D,&bindingAfter);
+        if(gl.GetError()!=GL_NO_ERROR||activeAfter!=active||bindingAfter!=binding)result.verified=false;
         return result;
     }
     Gpu()=default;
@@ -4659,10 +4668,15 @@ public:
         gl.DrawArrays(GL_TRIANGLES,0,GLsizei(overlay.size()));
         gl.Disable(GL_BLEND);
     }
-    bool screenshot(const std::string& path){
+    std::vector<unsigned char> readCurrentRgba(){
         std::vector<unsigned char> pixels(std::size_t(screenW)*screenH*4);
         gl.ReadPixels(0,0,screenW,screenH,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
-        if(gl.GetError()!=GL_NO_ERROR)return false;
+        if(gl.GetError()!=GL_NO_ERROR)return {};
+        return pixels;
+    }
+    bool screenshot(const std::string& path){
+        const auto pixels=readCurrentRgba();
+        if(pixels.empty())return false;
         SDL_Surface* s=SDL_CreateRGBSurfaceWithFormat(0,screenW,screenH,32,SDL_PIXELFORMAT_RGBA32);
         if(!s)return false;
         for(int y=0;y<screenH;y++)std::memcpy(static_cast<unsigned char*>(s->pixels)+y*s->pitch,
