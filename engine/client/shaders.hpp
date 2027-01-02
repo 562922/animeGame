@@ -6,6 +6,7 @@ namespace aincrad_render::shaders {
 // material programs share these compile-time linear-light coefficients;
 // no extra uniform, sample, variant per frame or lighting calculation.
 inline bool contrastDaylight=false;
+inline bool linearOpaqueAerial=true;
 inline constexpr const char* daylightPreamble(bool contrast)noexcept{
     return contrast?R"GLSL(
 #define AIN_SUN vec3(1.10,.96,.72)
@@ -147,6 +148,28 @@ inline constexpr const char* aerialPerspective=R"GLSL(vec3 applyAerial(vec3 rgb,
     return mix(rgb,horizon,haze);
 }
 )GLSL";
+// Opaque world, stone and scanned-rock illumination is already linear.
+// In clear-aerial mode resolve only after mixing the squared horizon.
+// Highp only: preserve the original path on mediump fragment hardware
+// and in legacy atmosphere modes, where the mix is in display space.
+inline std::string opaqueAerialResolve(){
+    return std::string(linearOpaqueAerial?"#define AINCRAD_LINEAR_OPAQUE_AERIAL 1\n":"")+R"GLSL(vec3 resolveOpaque(vec3 light,float depth,int tier){
+    vec3 linearLight=max(light,vec3(0.0));
+#if defined(AINCRAD_LINEAR_OPAQUE_AERIAL) && defined(GL_FRAGMENT_PRECISION_HIGH)
+    if(tier==2){
+        float z=max(depth,0.0);
+        float optical=.0065*max(z-3.0,0.0)+.006*max(z-25.0,0.0);
+        if(optical>0.0){
+            const vec3 horizon=vec3(.65,.765,.82);
+            linearLight=mix(linearLight,horizon*horizon,1.0-exp(-optical));
+        }
+        return sqrt(linearLight);
+    }
+#endif
+    return applyAerial(sqrt(linearLight),depth,tier);
+}
+)GLSL";
+}
 // Shared original world-space weathering for the photo facing, mouldings
 // and procedural fallback. The field is evaluated only on near high-tier
 // stone. No UV seam, extra sampler, geometry or baked lighting.
@@ -274,7 +297,7 @@ vec3 reliefNormal(vec3 n,float material){
     return normalize(n-gradient);
 }
 #endif
-)GLSL"+aerialPerspective+(weather&&pass!=MaterialPass::Actors&&pass!=MaterialPass::Terrain?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+(metal&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?std::string(forgedMicrofacet)+"#define AINCRAD_MICROFACET_METAL 1\n":"")+(metal&&forgeDetail&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_FORGE_DETAIL 1\n":"")+(metal&&forgeDetail&&hammeredForge&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_HAMMERED_FORGE 1\n":"")+(pebbledLeather&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_PEBBLED_LEATHER 1\n":"")+R"GLSL(void main(){
+)GLSL"+aerialPerspective+opaqueAerialResolve()+(weather&&pass!=MaterialPass::Actors&&pass!=MaterialPass::Terrain?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+(metal&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?std::string(forgedMicrofacet)+"#define AINCRAD_MICROFACET_METAL 1\n":"")+(metal&&forgeDetail&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_FORGE_DETAIL 1\n":"")+(metal&&forgeDetail&&hammeredForge&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_HAMMERED_FORGE 1\n":"")+(pebbledLeather&&pass!=MaterialPass::Environment&&pass!=MaterialPass::Terrain?"#define AINCRAD_PEBBLED_LEATHER 1\n":"")+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-0.42,0.82,-0.27));
     vec3 viewDir=normalize(uEye-vPosition);
     float sun=max(dot(n,L),0.0);
@@ -778,7 +801,7 @@ vec3 reliefNormal(vec3 n,float material){
 #else
         vec3 reflected=forgedReflection(base,n,viewDir,L,direct,ambient,occlusion,roughness);
 #endif
-        gl_FragColor=vec4(applyAerial(sqrt(max(reflected,vec3(0.0))),vDepth,uAtmosphere),1.0);
+        gl_FragColor=vec4(resolveOpaque(reflected,vDepth,uAtmosphere),1.0);
         return;
     }
 #endif
@@ -844,8 +867,7 @@ vec3 reliefNormal(vec3 n,float material){
     }
     #endif
     lit+=spec*vec3(1.0,0.92,0.78);
-    vec3 srgb=sqrt(max(lit,vec3(0.0)));
-    gl_FragColor=vec4(applyAerial(srgb,vDepth,uAtmosphere),1.0);
+    gl_FragColor=vec4(resolveOpaque(lit,vDepth,uAtmosphere),1.0);
 })GLSL";}
 // Photo facing on continuous vertical tower shafts. Uses the same
 // packed light visibility and scene projection as ordinary opaque world.
@@ -857,7 +879,7 @@ uniform mediump vec3 uEye;
 varying mediump vec4 vColor;
 varying mediump vec3 vNormal,vPosition;
 varying mediump float vDepth;
-)GLSL"+lightVarying+packedShadowTap+weightedShadow+shadowSampling+aerialPerspective+(weather?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+R"GLSL(void main(){
+)GLSL"+lightVarying+packedShadowTap+weightedShadow+shadowSampling+aerialPerspective+opaqueAerialResolve()+(weather?std::string(stoneWeather)+"#define AINCRAD_STONE_WEATHER 1\n":"")+R"GLSL(void main(){
     vec3 n=normalize(vNormal),L=normalize(vec3(-.42,.82,-.27));
     float sun=max(dot(n,L),0.0),visibility=shadowVisibility(n,L,sun);
     float direct=sun*visibility,roughness=.82,occlusion=1.0;
@@ -890,8 +912,7 @@ varying mediump float vDepth;
     float wide=spec;spec*=spec;spec*=spec;
     spec=mix(spec,wide,roughness)*direct*mix(.23,.025,roughness);
     lit+=spec*vec3(1.0,.92,.78);
-    vec3 rgb=sqrt(max(lit,vec3(0.0)));
-    gl_FragColor=vec4(applyAerial(rgb,vDepth,uAtmosphere),1.0);
+    gl_FragColor=vec4(resolveOpaque(lit,vDepth,uAtmosphere),1.0);
 })GLSL";}
 // Compact instanced opaque foliage. Only the shared tuft geometry is
 // per-vertex; the four standard attributes carry local position, origin,
@@ -1248,7 +1269,7 @@ varying mediump float vHand,vDepth;
 )GLSL"+lightVarying+packedShadowTap+weightedShadow+R"GLSL(float tap(vec2 uv,float receiver){
     vec2 d=texture2D(uShadowMap,uv).rg;return step(receiver,d.r+d.g/255.0);
 }
-)GLSL"+aerialPerspective+R"GLSL(void main(){
+)GLSL"+aerialPerspective+opaqueAerialResolve()+R"GLSL(void main(){
     vec3 N=normalize(vNormal),L=normalize(vec3(-.42,.82,-.27));
     float slope=max(dot(N,L),0.0),visibility=1.0;
     if(uShadowQuality!=0&&slope>.045&&vShadow.z>0.0&&vShadow.z<1.0&&vShadow.x>0.0&&vShadow.x<1.0&&vShadow.y>0.0&&vShadow.y<1.0){
@@ -1279,8 +1300,7 @@ varying mediump float vHand,vDepth;
     vec3 lit=base.rgb*base.rgb*(ambient*occlusion+direct*AIN_SUN);
     float spec=max(dot(N,normalize(L+normalize(uEye-vPoint))),0.0);spec*=spec;spec*=spec;
     lit+=spec*direct*mix(.055,.017,rough)*vec3(1.0,.92,.78);
-    vec3 rgb=sqrt(max(lit,vec3(0.0)));
-    gl_FragColor=vec4(applyAerial(rgb,vDepth,uAtmosphere),1.0);
+    gl_FragColor=vec4(resolveOpaque(lit,vDepth,uAtmosphere),1.0);
 })GLSL";}
 inline std::string shadowVertex(){return std::string(R"GLSL(attribute vec3 aPosition;
 )GLSL")+lightVarying+lightCoordinates+R"GLSL(void main(){vShadow=lightCoordinates(aPosition);gl_Position=vec4(vShadow*2.0-1.0,1.0);}

@@ -3009,6 +3009,51 @@ public:
         std::cout<<"Shared aerial perspective samples="<<samples<<"; max channel error="<<maxDiff<<"\n";
         return samples==81&&maxDiff<=2&&check();
     }
+    // Compare the actual highp fragment resolve with the old path.
+    // The diagnostic covers negative, dim, midrange and over-range light;
+    // a dense spatial gradient exposes quantization near channel edges.
+    bool opaqueAerialSmoke(){
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        const bool selected=shaders::linearOpaqueAerial;
+        const auto fragment=[](bool linear){
+            shaders::linearOpaqueAerial=linear;
+            return std::string(shaders::precision)+
+                "uniform float uDepth;uniform int uTier;\n"+shaders::aerialPerspective+
+                shaders::opaqueAerialResolve()+R"GLSL(void main(){
+                    vec2 uv=gl_FragCoord.xy/64.0;
+                    vec3 light=vec3(uv.x*1.5-.12,uv.y*1.26,uv.x*uv.y*1.7);
+                    gl_FragColor=vec4(resolveOpaque(light,uDepth,uTier),1.0);
+                })GLSL";
+        };
+        const auto oldSource=fragment(false),newSource=fragment(true);
+        shaders::linearOpaqueAerial=selected;
+        const GLuint prior=link(shaders::fullscreenVertex,oldSource),next=link(shaders::fullscreenVertex,newSource);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Disable(GL_DEPTH_TEST);
+        using Image=std::array<unsigned char,64*64*4>;
+        const auto render=[&](GLuint p,int mode,float depth){
+            gl.UseProgram(p);gl.Uniform1i(gl.GetUniformLocation(p,"uTier"),mode);
+            gl.Uniform1f(gl.GetUniformLocation(p,"uDepth"),depth);fullscreen(p);
+            Image image{};gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,image.data());return image;
+        };
+        unsigned pairs=0,peak=0,controlPeak=0,changed=0,alpha=0;
+        for(int mode:{0,1,2})for(float depth:{-1.f,0.f,3.f,3.001f,5.f,17.f,25.f,25.001f,40.f,90.f,179.f}){
+            const auto a=render(prior,mode,depth),b=render(next,mode,depth);++pairs;
+            for(std::size_t i=0;i<a.size();++i){
+                const unsigned d=unsigned(std::abs(int(a[i])-int(b[i])));
+                peak=std::max(peak,d);changed+=d!=0;
+                if(mode!=2||depth<=3.f)controlPeak=std::max(controlPeak,d);
+                if(i%4==3)alpha+=a[i]!=255||b[i]!=255;
+            }
+        }
+        gl.UseProgram(program);gl.DeleteProgram(prior);gl.DeleteProgram(next);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);cacheValid=false;
+        const bool clean=check();
+        std::cout<<"Opaque linear aerial: "<<pairs<<" GPU draw pairs, peak channel="<<peak
+            <<"; control peak="<<controlPeak<<"; changed channels="<<changed
+            <<"; alpha errors="<<alpha<<"; clean="<<clean<<"\n";
+        return pairs==33&&peak<=1&&controlPeak==0&&alpha==0&&clean;
+    }
     bool skySmoke(){
         begin(64,64);if(!scaledTarget(64,64))return false;
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
