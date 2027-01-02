@@ -3692,6 +3692,68 @@ public:
             <<"; shadowed/lit relative RGB loss="<<relative[0]<<"/"<<relative[1]<<"; terrain max difference="<<terrainMax<<"; clean="<<clean<<"\n";
         return changed>7000&&unexpected==0&&relative[0]>relative[1]+.04&&relative[1]>.025&&terrainMax<=1&&clean;
     }
+    // The palette changes the existing light coefficients only. Compare
+    // both actual unified shaders with identical geometry, textures,
+    // normals, and atmosphere; separate lit and unlit neutral controls.
+    bool daylightContrastSmoke(){
+        begin(64,64);if(!scaledTarget(64,64))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,64,64);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        GLuint programs[2]{};ActorUniforms uniforms[2]{};
+        for(unsigned i=0;i<2;i++){
+            programs[i]=link(shaders::worldVertex(),shaders::worldFragment(fullMeadowSampling,shaders::MaterialPass::Unified,
+                naturalMeadow,false,stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather,hillDetail,false,false,scenicMineral,true,i!=0));
+            uniforms[i]=actorLocations(programs[i]);
+            const auto loc=[&](const char* n){return gl.GetUniformLocation(programs[i],n);};
+            gl.Uniform1i(loc("uGroundRelief"),3);gl.Uniform1i(loc("uWallRelief"),4);
+            gl.Uniform1i(loc("uCanopy"),5);gl.Uniform1i(loc("uPhotoDiffuse"),7);
+            gl.Uniform1i(loc("uPhotoDetail"),0);gl.Uniform1i(loc("uMeadowDiffuse"),6);
+            gl.Uniform1i(loc("uPhotoGround"),0);gl.Uniform1i(loc("uPhotoMeadow"),0);
+        }
+        gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
+        gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);
+        gl.ActiveTexture(GL_TEXTURE4);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[1]);
+        gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,canopyTexture);gl.ActiveTexture(GL_TEXTURE0);
+        struct TestCamera{CullPoint eye{0,3,0},right{1,0,0},up{0,0,1},forward{0,-1,0};};
+        const TestCamera cam;
+        using Image=std::array<unsigned char,64*64*4>;
+        unsigned mask=0,changed=0,pairs=0;std::array<std::array<int,3>,2> lit{},dark{};
+        for(auto surface:{Surface::Flat,Surface::Grass,Surface::Earth,Surface::Masonry,Surface::Bark,
+            Surface::Canopy,Surface::Skin,Surface::ForgedSteel})for(int tier:{0,2})for(float side:{-1.f,1.f})for(int haze:{0,2}){
+            const auto m=float(surface),r=mapping(surface).roughness;
+            const Vertex a{-2,0,-2,0,side,0,.6f,.6f,.6f,1,0,0,m,r},
+                b{2,0,-2,0,side,0,.6f,.6f,.6f,1,1,0,m,r},
+                c{2,0,2,0,side,0,.6f,.6f,.6f,1,1,1,m,r},
+                d{-2,0,2,0,side,0,.6f,.6f,.6f,1,0,1,m,r};
+            upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
+            const auto read=[&](unsigned variant){
+                gl.UseProgram(programs[variant]);setActorView(uniforms[variant],cam,tier,0,haze,1.72f);
+                gl.ClearColor(0,0,0,0);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+                gl.DrawArrays(GL_TRIANGLES,0,6);
+                Image out{};gl.ReadPixels(0,0,64,64,GL_RGBA,GL_UNSIGNED_BYTE,out.data());return out;
+            };
+            const auto old=read(0),contrast=read(1);++pairs;
+            for(std::size_t k=0;k<old.size();k+=4){
+                mask+=old[k+3]!=contrast[k+3];
+                changed+=std::abs(int(old[k])-int(contrast[k]))>3||std::abs(int(old[k+1])-int(contrast[k+1]))>3||
+                    std::abs(int(old[k+2])-int(contrast[k+2]))>3;
+            }
+            if(surface==Surface::Flat&&tier==0&&haze==2){
+                const auto px=(32*64+32)*4;
+                auto& v=side>0?lit:dark;
+                for(unsigned c0=0;c0<3;c0++){v[0][c0]=old[px+c0];v[1][c0]=contrast[px+c0];}
+            }
+        }
+        gl.UseProgram(program);for(auto p:programs)gl.DeleteProgram(p);
+        gl.Uniform1i(detail,0);gl.Uniform1i(shadowQuality,0);gl.Uniform1i(atmosphereEnabled,0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        const bool clean=check();
+        const auto sum=[](const auto& rgb){return rgb[0]+rgb[1]+rgb[2];};
+        const int litDelta=sum(lit[1])-sum(lit[0]),darkDelta=sum(dark[1])-sum(dark[0]);
+        std::cout<<"Daylight palette: "<<pairs<<" actual draw pairs, "<<changed<<" changed pixels >3; mask="<<mask
+            <<"; neutral lit RGB sum change="<<litDelta<<"; unlit="<<darkDelta<<"; clean="<<clean<<"\n";
+        return pairs==64&&changed>20000&&mask==0&&std::abs(litDelta)<25&&darkDelta<-12&&clean;
+    }
     bool materialSpecializationSmoke(){
         if(!actorProgram)return true; // intentional unified path
         GLuint reference{};

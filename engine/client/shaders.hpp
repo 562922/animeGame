@@ -2,6 +2,25 @@
 #include <string>
 
 namespace aincrad_render::shaders {
+// Selected before the single client renderer is initialized. All
+// material programs share these compile-time linear-light coefficients;
+// no extra uniform, sample, variant per frame or lighting calculation.
+inline bool contrastDaylight=false;
+inline constexpr const char* daylightPreamble(bool contrast)noexcept{
+    return contrast?R"GLSL(
+#define AIN_SUN vec3(1.10,.96,.72)
+#define AIN_SKY vec3(.33,.43,.54)
+#define AIN_GROUND vec3(.17,.19,.22)
+#define AIN_LEAF_SKY vec3(.43,.53,.58)
+#define AIN_LEAF_SUN vec3(1.00,.96,.64)
+)GLSL":R"GLSL(
+#define AIN_SUN vec3(.94,.85,.64)
+#define AIN_SKY vec3(.42,.53,.65)
+#define AIN_GROUND vec3(.23,.25,.27)
+#define AIN_LEAF_SKY vec3(.54,.65,.67)
+#define AIN_LEAF_SUN vec3(.85,.83,.55)
+)GLSL";
+}
 // A single source for the light-space projection used in both the depth and
 // lit world programs; their coordinate precision must match.
 inline constexpr const char* precision=R"GLSL(
@@ -187,7 +206,7 @@ vec3 forgedReflection(vec3 base,vec3 n,vec3 v,vec3 l,float direct,
     float k=(r+1.0)*(r+1.0)*.125;
     float geometry=4.0*(nv*(1.0-k)+k)*(nl*(1.0-k)+k);
     vec3 fresnel=f0+(1.0-f0)*fresnelFifth(1.0-vh);
-    vec3 hot=fresnel*min(1.30,distribution*direct/max(geometry,.025))*vec3(.94,.85,.64);
+    vec3 hot=fresnel*min(1.30,distribution*direct/max(geometry,.025))*AIN_SUN;
     vec3 reflection=reflect(-v,n);
     float sky=smoothstep(-.40,.72,reflection.y);
     sky=mix(sky,.5,r*r*.65);
@@ -195,7 +214,7 @@ vec3 forgedReflection(vec3 base,vec3 n,vec3 v,vec3 l,float direct,
     vec3 edgeF=f0+(max(vec3(1.0-r*.45),f0)-f0)*fresnelFifth(1.0-nv);
     // Worn alloy still has a small diffuse component; the reflected
     // sky supplies broad cool highlights rather than baked edge bands.
-    vec3 diffuse=base*.18*(1.0-edgeF)*(ambient*occlusion+direct*vec3(.94,.85,.64));
+    vec3 diffuse=base*.18*(1.0-edgeF)*(ambient*occlusion+direct*AIN_SUN);
     return diffuse+edgeF*environment*occlusion+hot;
 }
 )GLSL";
@@ -203,11 +222,11 @@ enum class MaterialPass {Unified,Environment,Actors,Terrain};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false,bool terrainReject=false,bool fastMeadowFrame=false,bool scenicMineral=false,bool naturalHillGrain=true){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false,bool terrainReject=false,bool fastMeadowFrame=false,bool scenicMineral=false,bool naturalHillGrain=true,bool contrast=contrastDaylight){
     const char* specialization=pass==MaterialPass::Terrain?"#define AINCRAD_ENVIRONMENT_ONLY 1\n#define AINCRAD_TERRAIN_ONLY 1\n":
         pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
-    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(fastMeadowFrame&&pass==MaterialPass::Terrain?"#define AINCRAD_FAST_MEADOW_FRAME 1\n":"")+(terrainReject&&pass==MaterialPass::Terrain?"#define AINCRAD_TERRAIN_REJECT 1\n":"")+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+(hillDetail&&naturalHillGrain&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_GRAIN 1\n":"")+(scenicMineral&&pass!=MaterialPass::Actors?"#define AINCRAD_SCENIC_MINERAL 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
+    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(fastMeadowFrame&&pass==MaterialPass::Terrain?"#define AINCRAD_FAST_MEADOW_FRAME 1\n":"")+(terrainReject&&pass==MaterialPass::Terrain?"#define AINCRAD_TERRAIN_REJECT 1\n":"")+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+(hillDetail&&naturalHillGrain&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_GRAIN 1\n":"")+(scenicMineral&&pass!=MaterialPass::Actors?"#define AINCRAD_SCENIC_MINERAL 1\n":"")+precision+daylightPreamble(contrast)+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
 uniform mediump int uDetail,uShadowQuality,uAtmosphere;
 #if defined(AINCRAD_TERRAIN_REJECT) && defined(GL_FRAGMENT_PRECISION_HIGH)
 uniform sampler2D uTerrainCoverage;
@@ -750,7 +769,7 @@ vec3 reliefNormal(vec3 n,float material){
     if(uDetail==2&&grassSurface)occlusion*=vColor.a;
 #endif
     vec3 base=surface*surface; // approximate linear conversion
-    vec3 ambient=mix(vec3(0.23,0.25,0.27),vec3(0.42,0.53,0.65),hemi);
+    vec3 ambient=mix(AIN_GROUND,AIN_SKY,hemi);
 #if defined(AINCRAD_MICROFACET_METAL) && !defined(AINCRAD_ENVIRONMENT_ONLY)
     // Preserve every other material and lower-preset lighting exactly.
     if(forged&&uDetail==2){
@@ -763,7 +782,7 @@ vec3 reliefNormal(vec3 n,float material){
         return;
     }
 #endif
-    vec3 lit=base*(ambient*occlusion+direct*vec3(0.94,0.85,0.64));
+    vec3 lit=base*(ambient*occlusion+direct*AIN_SUN);
 #ifdef AINCRAD_TERRAIN_ONLY
     float spec=max(dot(n,normalize(L+viewDir)),0.0);
 #else
@@ -830,7 +849,7 @@ vec3 reliefNormal(vec3 n,float material){
 })GLSL";}
 // Photo facing on continuous vertical tower shafts. Uses the same
 // packed light visibility and scene projection as ordinary opaque world.
-inline std::string stoneFragment(bool weather=false){return std::string(precision)+R"GLSL(
+inline std::string stoneFragment(bool weather=false){return std::string(precision)+daylightPreamble(contrastDaylight)+R"GLSL(
 uniform sampler2D uStoneColor,uStoneDetail,uShadowMap;
 uniform mediump int uStoneTier,uShadowQuality,uAtmosphere;
 uniform mediump vec2 uShadowTexel;
@@ -863,8 +882,8 @@ varying mediump float vDepth;
     if(uStoneTier==2)weatherStone(vPosition,vDepth,surface,roughness,occlusion);
 #endif
     float hemi=.5+.5*n.y;
-    vec3 ambient=mix(vec3(.23,.25,.27),vec3(.42,.53,.65),hemi);
-    vec3 lit=surface*surface*(ambient*occlusion+direct*vec3(.94,.85,.64));
+    vec3 ambient=mix(AIN_GROUND,AIN_SKY,hemi);
+    vec3 lit=surface*surface*(ambient*occlusion+direct*AIN_SUN);
     vec3 viewDir=normalize(uEye-vPosition);
     float spec=max(dot(n,normalize(L+viewDir)),0.0);
     spec*=spec;spec*=spec;
@@ -877,7 +896,7 @@ varying mediump float vDepth;
 // Compact instanced opaque foliage. Only the shared tuft geometry is
 // per-vertex; the four standard attributes carry local position, origin,
 // rotation/size and normalized per-instance color. No material sampling.
-inline std::string grassVertex(bool lighting=false,bool sky=false,bool pigment=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+(sky?"#define AINCRAD_GRASS_SKY 1\n":"")+(pigment?"#define AINCRAD_BLADE_PIGMENT 1\n":"")+R"GLSL(attribute vec3 aPosition;
+inline std::string grassVertex(bool lighting=false,bool sky=false,bool pigment=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+(sky?"#define AINCRAD_GRASS_SKY 1\n":"")+(pigment?"#define AINCRAD_BLADE_PIGMENT 1\n":"")+daylightPreamble(contrastDaylight)+R"GLSL(attribute vec3 aPosition;
 attribute vec3 aNormal;
 attribute vec4 aColor;
 attribute vec4 aMaterial;
@@ -932,7 +951,7 @@ varying mediump float vDepth;
     float incidence=abs(dot(N,L)); // two sided blades, no normal-sign popping
     float direct=mix(.48,1.00,incidence);
     float transmit=.20*(1.0-incidence);
-    vBladeSun=direct*vec3(.94,.85,.64)+transmit*vec3(.32,.55,.12);
+    vBladeSun=direct*AIN_SUN+transmit*vec3(.32,.55,.12);
     float tip=smoothstep(.48,.95,aPosition.y);
     GRASS_RGB*=aInstance.w*mix(vec3(.98,1.00,.98),vec3(1.06,1.02,.86),tip);
 #endif
@@ -942,7 +961,7 @@ varying mediump float vDepth;
         (f+n)/(f-n)*z-2.0*f*n/(f-n),z);
     vDepth=z;
 })GLSL";}
-inline std::string grassFragment(bool lighting=false,bool sky=false,bool pigment=false,bool linearAerial=true){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+(sky?"#define AINCRAD_GRASS_SKY 1\n":"")+(pigment?"#define AINCRAD_BLADE_PIGMENT 1\n":"")+(linearAerial&&!pigment?"#define AINCRAD_LINEAR_GRASS_AERIAL 1\n":"")+precision+R"GLSL(uniform sampler2D uShadowMap;
+inline std::string grassFragment(bool lighting=false,bool sky=false,bool pigment=false,bool linearAerial=true){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+(sky?"#define AINCRAD_GRASS_SKY 1\n":"")+(pigment?"#define AINCRAD_BLADE_PIGMENT 1\n":"")+(linearAerial&&!pigment?"#define AINCRAD_LINEAR_GRASS_AERIAL 1\n":"")+precision+daylightPreamble(contrastDaylight)+R"GLSL(uniform sampler2D uShadowMap;
 #ifdef AINCRAD_BLADE_PIGMENT
 uniform sampler2D uBladePigment;
 varying mediump vec2 vBladeUv;
@@ -952,11 +971,11 @@ uniform mediump vec2 uShadowTexel;
 #ifdef AINCRAD_GRASS_SKY
 varying mediump vec4 vGrass;
 #define GRASS_RGB vGrass.rgb
-#define GRASS_AMBIENT (vec3(.42,.53,.65)*vGrass.a)
+#define GRASS_AMBIENT (AIN_SKY*vGrass.a)
 #else
 varying mediump vec3 vGrass;
 #define GRASS_RGB vGrass
-#define GRASS_AMBIENT vec3(.42,.53,.65)
+#define GRASS_AMBIENT AIN_SKY
 #endif
 varying mediump float vDepth;
 #ifdef AINCRAD_BLADE_LIGHT
@@ -995,7 +1014,7 @@ float visibility(vec3 L){
     float direct=L.y*visibility(L);
     // Leaf roots and tips have original tonal variation; a softly
     // upward diffuse normal avoids metallic specular and extra samplers.
-    vec3 linearLight=max(base*(GRASS_AMBIENT+direct*vec3(.94,.85,.64)),vec3(0.0));
+    vec3 linearLight=max(base*(GRASS_AMBIENT+direct*AIN_SUN),vec3(0.0));
 #endif
 #if defined(AINCRAD_LINEAR_GRASS_AERIAL) && defined(GL_FRAGMENT_PRECISION_HIGH)
     // In clear-aerial mode the existing grass light is already linear.
@@ -1027,7 +1046,7 @@ float visibility(vec3 L){
     gl_FragColor=vec4(applyAerial(srgb,vDepth,uAtmosphere),1.0);
 })GLSL";}
 // Alpha testing is deliberately isolated from the opaque world and grass.
-inline std::string leafFragment(){return std::string(precision)+R"GLSL(
+inline std::string leafFragment(){return std::string(precision)+daylightPreamble(contrastDaylight)+R"GLSL(
 uniform sampler2D uLeaves,uShadowMap;
 uniform mediump int uShadowQuality,uAtmosphere,uPhotoLeaf;
 varying mediump vec4 vColor,vMaterial;
@@ -1049,7 +1068,7 @@ varying mediump float vDepth;
     // Photo RGB is actual foliage albedo; the old RGB texture is a
     // relative multiplier. Keep their color spaces independent.
     vec3 base=uPhotoLeaf!=0?leaf.rgb*clamp(vColor.rgb/vec3(.30,.43,.20),vec3(0.0),vec3(1.25))*.91:vColor.rgb*leaf.rgb;
-    vec3 rgb=base*sqrt(vec3(.54,.65,.67)+shadow*(diffuse+transmission)*vec3(.85,.83,.55));
+    vec3 rgb=base*sqrt(AIN_LEAF_SKY+shadow*(diffuse+transmission)*AIN_LEAF_SUN);
     gl_FragColor=vec4(applyAerial(rgb,vDepth,uAtmosphere),1.0);
 })GLSL";}
 // Shared foliage fragment with a compact instanced fern vertex layout.
@@ -1104,7 +1123,7 @@ void main(){
     vDepth=z;
 }
 )GLSL";}
-inline std::string forestFragment(){return std::string(precision)+R"GLSL(
+inline std::string forestFragment(){return std::string(precision)+daylightPreamble(contrastDaylight)+R"GLSL(
 uniform sampler2D uMaterials,uCanopy;
 uniform mediump int uAtmosphere;
 varying mediump vec4 vColor;
@@ -1122,8 +1141,8 @@ varying mediump float vDepth;
         surface*=clamp(1.0+(bark-.68)*1.3,.45,1.30);
     }
     float hemi=.5+.5*n.y,sun=max(dot(n,L),0.0);
-    vec3 ambient=mix(vec3(.23,.25,.27),vec3(.42,.53,.65),hemi);
-    vec3 rgb=surface*sqrt(ambient+sun*vec3(.94,.85,.64));
+    vec3 ambient=mix(AIN_GROUND,AIN_SKY,hemi);
+    vec3 rgb=surface*sqrt(ambient+sun*AIN_SUN);
     gl_FragColor=vec4(applyAerial(rgb,vDepth,uAtmosphere),1.0);
 }
 )GLSL";}
@@ -1158,7 +1177,7 @@ void main(){
     vDepth=depth;
 }
 )GLSL";}
-inline std::string forestImpostorFragment(bool scaledNormal=false){return std::string(precision)+(scaledNormal?"#define AINCRAD_SCALED_IMPOSTOR_NORMAL 1\n":"")+R"GLSL(
+inline std::string forestImpostorFragment(bool scaledNormal=false){return std::string(precision)+daylightPreamble(contrastDaylight)+(scaledNormal?"#define AINCRAD_SCALED_IMPOSTOR_NORMAL 1\n":"")+R"GLSL(
 uniform sampler2D uAtlasColor,uAtlasNormal;
 uniform mediump int uAtmosphere;
 varying mediump vec2 vUv,vRotation;
@@ -1181,8 +1200,8 @@ varying mediump float vDepth;
         local.y,-vRotation.y*local.x+vRotation.x*local.z)+vec3(0.0,bias,0.0));
     vec3 L=normalize(vec3(-.42,.82,-.27));
     float hemi=.5+.5*n.y,sun=max(dot(n,L),0.0);
-    vec3 ambient=mix(vec3(.23,.25,.27),vec3(.42,.53,.65),hemi);
-    vec3 rgb=(a.rgb/a.a)*sqrt(ambient+sun*vec3(.94,.85,.64));
+    vec3 ambient=mix(AIN_GROUND,AIN_SKY,hemi);
+    vec3 rgb=(a.rgb/a.a)*sqrt(ambient+sun*AIN_SUN);
     gl_FragColor=vec4(applyAerial(rgb,vDepth,uAtmosphere),1.0);
 }
 )GLSL";}
@@ -1218,7 +1237,7 @@ void main(){
         (f+n)/(f-n)*z-2.0*f*n/(f-n),z);
     vDepth=z;
 })GLSL";}
-inline std::string scannedRockFragment(){return std::string(precision)+R"GLSL(
+inline std::string scannedRockFragment(){return std::string(precision)+daylightPreamble(contrastDaylight)+R"GLSL(
 uniform sampler2D uRockColor,uRockDetail,uShadowMap;
 uniform mediump int uShadowQuality,uRelief,uAtmosphere;
 uniform mediump vec3 uEye;
@@ -1256,8 +1275,8 @@ varying mediump float vHand,vDepth;
         rough=clamp(detail.b,.35,1.0);
     }
     float direct=max(dot(N,L),0.0)*visibility*smoothstep(0.0,.16,slope);
-    vec3 ambient=mix(vec3(.23,.25,.27),vec3(.42,.53,.65),.5+.5*N.y);
-    vec3 lit=base.rgb*base.rgb*(ambient*occlusion+direct*vec3(.94,.85,.64));
+    vec3 ambient=mix(AIN_GROUND,AIN_SKY,.5+.5*N.y);
+    vec3 lit=base.rgb*base.rgb*(ambient*occlusion+direct*AIN_SUN);
     float spec=max(dot(N,normalize(L+normalize(uEye-vPoint))),0.0);spec*=spec;spec*=spec;
     lit+=spec*direct*mix(.055,.017,rough)*vec3(1.0,.92,.78);
     vec3 rgb=sqrt(max(lit,vec3(0.0)));
