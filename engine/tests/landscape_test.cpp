@@ -2,6 +2,7 @@
 #include "../client/scenery.hpp"
 #include "../client/woodland_floor.hpp"
 #include "../client/scenic_mosaic.hpp"
+#include "../client/rock_apron.hpp"
 #include <cassert>
 #include <chrono>
 #include <cstring>
@@ -13,8 +14,78 @@
 #include <tuple>
 using namespace aincrad_render;
 using namespace landscape;
+void testRockApron(){
+    using namespace aincrad_render;
+    const auto rocks=rock_apron::anchors();assert(rocks.size()==42);
+    for(const auto& a:rocks){
+        const auto f=rock_apron::influence(a.x,a.z,rocks);
+        assert(f.soil>.50f&&f.soil<=.72f&&f.skyLoss>.25f&&f.skyLoss<=.42f);
+    }
+    for(float x:{-24.f,0.f,24.f,45.f,90.f})for(float z:{-24.f,0.f,24.f}){
+        const auto f=rock_apron::influence(x,z,rocks);assert(f.soil==0.f&&f.skyLoss==0.f);
+    }
+    const auto mesh=topology();SampleCache samples(true,true);SurfaceNormals normals(mesh,samples);
+    unsigned split=0,changed=0,unchanged=0,oldShared=0,newFaces=0,skyChanges=0;
+    float maxGroundError=0.f,maxAreaError=0.f,maxNormalError=0.f;
+    std::map<std::pair<float,float>,Sample> seen;
+    const auto samePoint=[](flora::Point a,flora::Point b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+    for(const auto& face:mesh){
+        const auto get=[&](GridPoint p){auto q=samples.get(p);q.n=normals.get(p,q.n);return scenic_mosaic::pigment(q);};
+        const rock_apron::Face raw{get(face[0]),get(face[1]),get(face[2])};
+        const auto refined=rock_apron::refine(raw,rocks,true),again=rock_apron::refine(raw,rocks,true);
+        assert(refined.count==again.count&&(refined.count==1||refined.count==3));
+        split+=refined.count==3;newFaces+=refined.count;
+        const auto normal=flora::cross(raw[1].p-raw[0].p,raw[2].p-raw[0].p);
+        float area=0.f;
+        for(unsigned i=0;i<refined.count;++i){
+            const auto& f=refined.faces[i];
+            const auto n=flora::cross(f[1].p-f[0].p,f[2].p-f[0].p);
+            assert(flora::dot(n,normal)>0.f);
+            area+=std::sqrt(flora::dot(n,n));
+            for(unsigned j=0;j<3;++j){
+                const auto& q=f[j];const auto& r=again.faces[i][j];
+                assert(samePoint(q.p,r.p)&&samePoint(q.n,r.n)&&q.rgb==r.rgb&&q.sky==r.sky);
+                const auto w=rock_apron::barycentric(raw,q.p.x,q.p.z);
+                assert(std::min({w[0],w[1],w[2]})>=-1e-5f);
+                const auto base=rock_apron::interpolate(raw,w);
+                maxGroundError=std::max(maxGroundError,std::abs(q.p.y-ground(q.p.x,q.p.z)));
+                maxNormalError=std::max(maxNormalError,std::abs(flora::dot(q.n,q.n)-1.f));
+                assert(std::abs(q.p.y-base.p.y)<1e-4f&&q.sky<=base.sky);
+                const auto at=seen.emplace(std::make_pair(q.p.x,q.p.z),q);
+                if(!at.second){assert(samePoint(at.first->second.p,q.p)&&samePoint(at.first->second.n,q.n)&&at.first->second.rgb==q.rgb&&at.first->second.sky==q.sky);++oldShared;}
+                bool original=false;
+                for(const auto& old:raw)if(samePoint(q.p,old.p)){
+                    assert(samePoint(q.n,old.n));
+                    const auto expected=rock_apron::pigment(old,rock_apron::influence(old.p.x,old.p.z,rocks),true);
+                    assert(expected.rgb==q.rgb&&expected.sky==q.sky);
+                    const bool diff=q.rgb!=old.rgb||q.sky!=old.sky;
+                    changed+=diff;unchanged+=!diff;
+                    skyChanges+=q.sky!=old.sky;original=true;
+                }
+                if(!original){
+                    assert(refined.count==3&&j==2&&std::min({w[0],w[1],w[2]})>.07f);
+                    assert(q.rgb==rock_apron::pigment(base,rock_apron::influence(q.p.x,q.p.z,rocks),true).rgb);
+                }
+            }
+        }
+        maxAreaError=std::max(maxAreaError,std::abs(area-std::sqrt(flora::dot(normal,normal))));
+        if(refined.count==3){
+            const auto off=rock_apron::refine(raw,rocks,false);
+            for(unsigned j=0;j<off.count;++j)for(const auto& q:off.faces[j]){
+                const auto w=rock_apron::barycentric(raw,q.p.x,q.p.z);
+                assert(q.sky==rock_apron::interpolate(raw,w).sky);
+            }
+        }
+    }
+    assert(split>=25&&split<=110&&changed>100&&unchanged>5000&&oldShared>5000&&skyChanges>80);
+    assert(newFaces==mesh.size()+2*split&&maxGroundError<.0001f&&maxAreaError<.001f&&maxNormalError<.02f);
+    std::cout<<"Rock apron: "<<split<<" split faces, "<<newFaces<<" total, "<<changed<<" tinted shared corners, "
+        <<skyChanges<<" diffuse-sky changes, "<<unchanged<<" exact original corners, "<<oldShared<<" exact shared repeats; ground/area/normal errors "
+        <<maxGroundError<<"/"<<maxAreaError<<"/"<<maxNormalError<<" PASS\n";
+}
 int main(int argc,char** argv){
     if(argc>2||(argc==2&&std::string_view(argv[1])!="--benchmark"))return 2;
+    testRockApron();
     // Independent original Gram-Schmidt vs analytical X/Z frame.
     // The shader's meadow branch requires n.y>.15, so yz² is bounded.
     unsigned normalChecks=0;float maxNormalError=0.f;
