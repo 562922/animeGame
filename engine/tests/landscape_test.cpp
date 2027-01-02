@@ -1,6 +1,7 @@
 #include "../client/landscape.hpp"
 #include "../client/scenery.hpp"
 #include "../client/woodland_floor.hpp"
+#include "../client/scenic_mosaic.hpp"
 #include <cassert>
 #include <chrono>
 #include <cstring>
@@ -110,6 +111,28 @@ int main(int argc,char** argv){
         }
         assert(std::abs(ground(x,z)-y)<1e-4f);
     }
+    // Authored mosaic is deterministic at the exact shared sample,
+    // changes only exterior lowland RGB, and leaves the full playable
+    // seam, geological distance, normals and sky visibility intact.
+    unsigned mosaicChanged=0,mosaicDry=0,mosaicWet=0,mosaicExact=0,mosaicDelta=0;
+    for(const auto& g:paletteSamples){
+        const auto old=sample({g.first,g.second},true,true);
+        const auto cover=scenic_mosaic::cover(old);
+        const auto a=scenic_mosaic::pigment(old),b=scenic_mosaic::pigment(old);
+        for(float f:{cover.wet,cover.dry,cover.growth,cover.weight})assert(std::isfinite(f)&&f>=0.f&&f<=1.f);
+        assert(a.rgb==b.rgb&&a.sky==old.sky&&a.p.x==old.p.x&&a.p.y==old.p.y&&a.p.z==old.p.z);
+        assert(a.n.x==old.n.x&&a.n.y==old.n.y&&a.n.z==old.n.z);
+        const float edge=std::max(std::abs(old.p.x),std::abs(old.p.z));
+        if(edge<=24.f||edge>=98.f){assert(a.rgb==old.rgb);++mosaicExact;}
+        if(a.rgb!=old.rgb){
+            ++mosaicChanged;mosaicDry+=cover.dry>.55f&&cover.weight>.4f;
+            mosaicWet+=cover.wet>.55f&&cover.weight>.4f;
+            for(unsigned c=0;c<3;++c)mosaicDelta=std::max(mosaicDelta,unsigned(std::abs(int(a.rgb[c])-old.rgb[c])));
+        }
+    }
+    assert(mosaicChanged>300&&mosaicExact>100&&mosaicDry>10&&mosaicWet>10&&mosaicDelta>15&&mosaicDelta<100);
+    std::cout<<"Scenic mosaic: "<<mosaicChanged<<" changed unique grid samples, "<<mosaicWet
+        <<" damp / "<<mosaicDry<<" dry and "<<mosaicExact<<" exact boundary/outer controls; max channel "<<mosaicDelta<<" PASS\n";
     assert(areaSum==double(2*extent)*double(2*extent)-double(2*playable)*double(2*playable));
     for(const auto& e:edges){
         const auto a=e.first.first,b=e.first.second;

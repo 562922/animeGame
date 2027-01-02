@@ -268,6 +268,17 @@ current first-floor assets all three position streams fit: 1,189,152 to
 478,104 bytes (59.8% less immutable caster storage). This is a memory/vertex
 reuse optimization, not a guarantee of physical-device FPS.
 
+The surrounding original lowland hills use a high-detail scenic mosaic
+pigment (`--scenic-mosaic`) with connected cooler damp hollows, transitional
+green growth, and warmer drier grasses. The field uses shared static
+vertex colors and a bounded slope, elevation, and distance envelope;
+the playable-square seam and outer mineral watershed remain unchanged.
+It adds no vertices, textures, shadow casters, shader samples, or draw
+calls, and existing indexed static payload size is unchanged. Every
+shared grid color is evaluated once at scene construction.
+Use `--legacy-scenic-pigment` for a direct color comparison; low presets,
+legacy landscapes, and scenery-off remain unchanged.
+
 The high-detail original meadow includes a bounded flat color grid for
 wet/dry grass and woodland litter, shared with the instanced vegetation
 palette. Shorter, drier grass borders the road. A narrow irregular gravel
