@@ -1158,7 +1158,7 @@ void main(){
     vDepth=depth;
 }
 )GLSL";}
-inline std::string forestImpostorFragment(){return std::string(precision)+R"GLSL(
+inline std::string forestImpostorFragment(bool scaledNormal=false){return std::string(precision)+(scaledNormal?"#define AINCRAD_SCALED_IMPOSTOR_NORMAL 1\n":"")+R"GLSL(
 uniform sampler2D uAtlasColor,uAtlasNormal;
 uniform mediump int uAtmosphere;
 varying mediump vec2 vUv,vRotation;
@@ -1167,9 +1167,18 @@ varying mediump float vDepth;
     vec4 a=texture2D(uAtlasColor,vUv);
     if(a.a<.40)discard;
     vec4 b=texture2D(uAtlasNormal,vUv);
+#if defined(AINCRAD_SCALED_IMPOSTOR_NORMAL) && defined(GL_FRAGMENT_PRECISION_HIGH)
+    // Normalization cancels the positive coverage divisor. Scale the
+    // stabilizing bias by the same amount, retaining the decoded direction.
+    float coverage=max(b.a,.001);
+    vec3 local=b.rgb*2.0-vec3(coverage);
+    float bias=.0001*coverage;
+#else
     vec3 local=b.rgb/max(b.a,.001)*2.0-1.0;
+    float bias=.0001;
+#endif
     vec3 n=normalize(vec3(vRotation.x*local.x+vRotation.y*local.z,
-        local.y,-vRotation.y*local.x+vRotation.x*local.z)+vec3(0.0,.0001,0.0));
+        local.y,-vRotation.y*local.x+vRotation.x*local.z)+vec3(0.0,bias,0.0));
     vec3 L=normalize(vec3(-.42,.82,-.27));
     float hemi=.5+.5*n.y,sun=max(dot(n,L),0.0);
     vec3 ambient=mix(vec3(.23,.25,.27),vec3(.42,.53,.65),hemi);
