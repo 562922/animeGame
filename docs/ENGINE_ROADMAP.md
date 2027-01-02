@@ -7793,3 +7793,60 @@ result as a speedup; the wide route and larger memory/restore
 work favor the original default. This option is deliberately
 not adopted automatically, and no physical-device 120 FPS or
 AAA fidelity claim is supported.
+
+### Pigmented and prebuilt boar torso
+
+The natural boar's longitudinal body now reuses four tiny local
+sculpts (Low/High and brown/red variants). They are generated once
+from the original profile contour with its actual positions,
+analytic normals, UVs, collapsed poles, and topology. Every pose
+still applies its original yaw, bob, translation, and size. The
+intrinsic coat pigment layers a warmer ochre flank over the dark
+dorsal saddle and a restrained cooler underside; the belly and
+neck transitions remain smooth and the seam/poles agree.
+The old natural profile is retained for exact comparison, and the
+legacy non-natural model is unchanged.
+
+This replaces per-body construction of the profile normals, colors
+and topology with the already used sculpt placement path; the
+same 56/88 vertices and 72/120 triangles are submitted per
+Low/High body. Four templates add roughly 15 KiB of local CPU
+geometry/pigment payload, excluding allocator overhead; no extra
+GPU vertex, shader sample, texture, shadow caster or draw.
+A 64-pair actual pose/tier regression verifies 1,456 recolored
+vertices with exactly equal positions, normals, UVs, topology,
+unrelated materials, and SDL/indexed pigment and geometry parity.
+
+Actual 960 × 600 standard-shadow captures have 3,118 (wide) and
+3,741 (close) changed pixels, including 1,944 and 2,469 with a
+channel change over three. Inspection shows a warmer, more
+legible body flank while the silhouette and lighting remain
+unchanged. GLES3 and forced GLES2 wide rendering are byte-exact.
+Native strict C++17 build, regression tests, eight JS tests,
+title/solo/combat, touch, SDL fallback, input, mesh and cache
+smokes passed.
+
+The temporary same-process body-only CPU timing harness (not
+shipped) alternated 24 ABBA/BAAB blocks per tier, 4,096 builds
+per sample, after warmup, with pre-reserved vectors and mixed
+variant, bob, size and yaw. All 24 paired block means per tier
+favored the baked body. Mean old/new local construction cost:
+
+| Tier | Original | Prebuilt |
+| --- | ---: | ---: |
+| Low | 2.118 µs | 0.728 µs |
+| High | 3.275 µs | 1.178 µs |
+
+These are isolated CPU timings, not a whole-game speedup claim.
+Four 1,024-pose full actor mesh runs had identical geometry
+digests and counts; average old/new low medians were .0794/.0737
+ms, high .1405/.1349 ms, while variable High means were
+.1649/.1881 ms. Matched software-GLES wide and close ABBA
+routes (120 frames, 30 warmup) retained the same submitted-count
+digests, shadow updates, and route final state. Average loop times
+were 34.415/27.964 ms wide and 32.236/29.776 ms close, but
+software timing variability does not establish a causal
+whole-game gain. The new coat is the natural model default
+because its local construction cost is consistently lower,
+geometry is exact and intrinsic pigmentation improves.
+No physical-device FPS or AAA equivalence claim.
