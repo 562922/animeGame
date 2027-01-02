@@ -26,10 +26,10 @@ int main(){
         if(mesh){assert(instanced_index::exact(vertices,*mesh));++packedCases;}
         else ++arrayCases;
     };
-    for(bool layer:{false,true})for(bool compact:{false,true})for(bool cluster:{false,true})for(bool rounded:{false,true}){
-        const auto current=makeTemplates(layer,compact,cluster,rounded);
+    for(bool layer:{false,true})for(bool compact:{false,true})for(bool cluster:{false,true})for(bool rounded:{false,true})for(bool coherent:{false,true}){
+        const auto current=makeTemplates(layer,compact,cluster,rounded,coherent);
         for(const auto& v:current.meshes)checkPack(v);
-        if(layer||compact)checkPack(fitLayeredConifer(current.bounds[1],false,compact,rounded));
+        if(layer||compact)checkPack(fitLayeredConifer(current.bounds[1],false,compact,rounded,coherent));
         if(cluster)checkPack(fitClusteredBroadleaf(current.bounds[0],false));
     }
     auto colorful=t.meshes[2].front();colorful.b=255;colorful.kind=255;
@@ -192,6 +192,67 @@ int main(){
     std::cout<<"Rounded compact conifers: exact geometry/UV/bounds, "<<shaded<<" relit vertices; "
         <<seamPairs<<" shared-point pairs, relative normal seam "<<smoothSeam/flatSeam
         <<"; minimum outward agreement "<<minHemisphere<<" PASS\n";
+    // Coherent branch normals must be identical only at the safely
+    // sharable corners, never alter topology, texture/color or lower LODs.
+    const auto shared=makeTemplates(false,true,false,true,true);
+    assert(validTemplates(shared));
+    for(unsigned i=0;i<5;++i)
+        assert(std::memcmp(shared.meshes[i].data(),rounded.meshes[i].data(),rounded.meshes[i].size()*sizeof(distant_forest::Vertex))==0);
+    const auto sharedMid=fitLayeredConifer(t.bounds[1],false,true,true,true);
+    unsigned relit=0;float sharedMinimum=1.f;
+    for(bool near:{false,true}){
+        const auto& ref=near?rounded.meshes[5]:roundMid;
+        const auto& mesh=near?shared.meshes[5]:sharedMid;
+        const auto rebuilt=fitLayeredConifer(t.bounds[1],near,true,true,true);
+        assert(mesh.size()==ref.size()&&rebuilt.size()==mesh.size());
+        assert(std::memcmp(mesh.data(),rebuilt.data(),mesh.size()*sizeof(distant_forest::Vertex))==0);
+        const auto packed=instanced_index::pack<distant_forest::Vertex,8>(mesh);
+        assert(packed&&instanced_index::exact(mesh,*packed)&&packed->vertices.size()<mesh.size()*.60);
+        for(std::size_t i=0;i<mesh.size();i+=3){
+            const auto& a=mesh[i];const auto& b=mesh[i+1];const auto& c=mesh[i+2];
+            const auto n=flora::unit(flora::cross({c.x-a.x,c.y-a.y,c.z-a.z},{b.x-a.x,b.y-a.y,b.z-a.z}));
+            for(std::size_t k=i;k<i+3;k++){
+                const auto q=mesh[k],p=ref[k];
+                assert(q.x==p.x&&q.y==p.y&&q.z==p.z&&q.u==p.u&&q.v==p.v&&q.kind==p.kind&&q.r==p.r&&q.g==p.g&&q.b==p.b);
+                if(std::memcmp(&q,&p,sizeof(q))!=0){
+                    assert(q.kind==255);++relit;
+                    const float agreement=flora::dot(n,{q.nx,q.ny,q.nz});
+                    sharedMinimum=std::min(sharedMinimum,agreement);
+                    assert(agreement>.1f&&std::abs(q.nx*q.nx+q.ny*q.ny+q.nz*q.nz-1.f)<.003f);
+                }
+            }
+        }
+        for(bool compact:{false,true})for(bool smooth:{false,true})if(!compact||!smooth){
+            const auto old=fitLayeredConifer(t.bounds[1],near,compact,smooth,false);
+            const auto control=fitLayeredConifer(t.bounds[1],near,compact,smooth,true);
+            assert(old.size()==control.size()&&std::memcmp(old.data(),control.data(),old.size()*sizeof(distant_forest::Vertex))==0);
+        }
+        std::cout<<"Coherent conifer "<<(near?"near":"mid")<<": "<<mesh.size()<<" -> "<<packed->vertices.size()<<" exact vertices\n";
+    }
+    double splitSeam=0,sharedSeam=0;unsigned safePairs=0;
+    for(unsigned seed=1;seed<=128;++seed){
+        const float reach=.3f+2.f*flora::random(seed),yaw=2*flora::pi*flora::random(seed+1000);
+        const flora::Point root{0,2,0},tip=root+flora::Point{reach*std::cos(yaw),.3f*(flora::random(seed+360)-.5f),reach*std::sin(yaw)};
+        const float width=reach*(.24f+.12f*flora::random(seed+200)),thickness=reach*(.18f+.13f*flora::random(seed+400));
+        std::vector<flora::Face> old,newer;
+        triangularNeedleSpray(old,root,tip,width,thickness,{52,92,48},seed,true,false);
+        triangularNeedleSpray(newer,root,tip,width,thickness,{52,92,48},seed,true,true);
+        assert(old.size()==6&&newer.size()==6);
+        for(unsigned i=0;i<newer.size();++i)for(unsigned k=0;k<3;k++){
+            const auto& f=newer[i];const auto n=flora::unit(flora::cross(f.points[2]-f.points[0],f.points[1]-f.points[0]));
+            assert(key(f.points[k])==key(old[i].points[k])&&f.uv[k]==old[i].uv[k]&&f.color==old[i].color);
+            assert(flora::dot(n,f.normals[k])>.19f);
+            for(unsigned j=i+1;j<newer.size();++j)for(unsigned l=0;l<3;l++)
+                if(key(f.points[k])==key(newer[j].points[l])){
+                    ++safePairs;
+                    splitSeam+=1.f-flora::dot(old[i].normals[k],old[j].normals[l]);
+                    sharedSeam+=1.f-flora::dot(f.normals[k],newer[j].normals[l]);
+                }
+        }
+    }
+    assert(relit>800&&safePairs>1000&&sharedSeam<splitSeam*.65);
+    std::cout<<"Coherent conifer: "<<relit<<" relit corners, minimum outward agreement "<<sharedMinimum
+        <<"; "<<safePairs<<" seams, relative energy "<<sharedSeam/splitSeam<<" PASS\n";
     // Compact rounded foliage is a closed two-ring volume, not a
     // pointy billboarding fan. Check every seam shares exactly two
     // incident faces and each face winds outward.
@@ -423,6 +484,7 @@ int main(){
     assert(atlas.rgba==forest_impostor::makeAtlas(compact).rgba&&natural.rgba==forest_impostor::makeAtlas(compact,true).rgba);
     assert(atlas.rgba==forest_impostor::makeAtlas(clustered).rgba&&natural.rgba==forest_impostor::makeAtlas(clustered,true).rgba);
     assert(atlas.rgba==forest_impostor::makeAtlas(rounded).rgba&&natural.rgba==forest_impostor::makeAtlas(rounded,true).rgba);
+    assert(atlas.rgba==forest_impostor::makeAtlas(shared).rgba&&natural.rgba==forest_impostor::makeAtlas(shared,true).rgba);
     std::cout<<"Both impostor atlases byte-identical after live conifer/broadleaf refinement PASS\n";
     unsigned silhouetteChanges=0,coniferPartial=0,originalConiferPartial=0;
     for(unsigned v=0;v<2;v++){
@@ -463,6 +525,7 @@ int main(){
         <<originalConiferPartial<<" -> "<<coniferPartial<<"; 1614/6098 bake faces, exact extent, deterministic directional source PASS\n";
     const auto high=forest_impostor::makeAtlas(t,true,true),highAgain=forest_impostor::makeAtlas(clustered,true,true);
     assert(high.rgba==forest_impostor::makeAtlas(rounded,true,true).rgba);
+    assert(high.rgba==forest_impostor::makeAtlas(shared,true,true).rgba);
     assert(high.tile==128&&high.size()==512&&forest_impostor::validAtlas(high)&&high.rgba==highAgain.rgba);
     assert(high.rgba[0].size()==natural.rgba[0].size()*4);
     for(unsigned type=0;type<2;type++){

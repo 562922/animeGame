@@ -123,7 +123,7 @@ inline void needleSpray(std::vector<flora::Face>& out,flora::Point root,flora::P
 // triangular cross section. This retains volume and underside shading
 // while removing two faces per branch (no flat two-sided billboard).
 inline void triangularNeedleSpray(std::vector<Face>& out,Point root,Point tip,
-                                  float width,float thickness,Rgb color,std::uint32_t seed,bool rounded=false){
+                                  float width,float thickness,Rgb color,std::uint32_t seed,bool rounded=false,bool coherent=false){
     const auto axis=unit(tip-root),side=unit(cross(axis,Point{0,1,0})),up=unit(cross(side,axis));
     const auto center=root+(tip-root)*.43f;
     // The underside corners are lowered to preserve most of the prior
@@ -154,11 +154,18 @@ inline void triangularNeedleSpray(std::vector<Face>& out,Point root,Point tip,
         face(1,2+j,2+i,outward,tone,i+4);
     }
     for(auto& n:total)n=unit(n);
+    // A shared corner normal removes a lighting seam and permits exact
+    // vertex reuse only when it is comfortably outward on every face.
+    // Keep the existing per-face rounded blend at sharp creases.
+    std::array<bool,5> share{};share.fill(rounded&&coherent);
+    for(const auto& t:triangles)for(unsigned k:t.ids)
+        share[k]=share[k]&&dot(total[k],t.normal)>=.20f;
     const auto uv=[&](Point p){const auto delta=p-root;return std::array<float,2>{dot(delta,axis)*1.7f,dot(delta,side)*3.f};};
     const Rgb shared=tint(color,.96f*(.96f+.08f*random(seed+19)));
     for(const auto& t:triangles){
         const auto norm=[&](unsigned k){
             if(!rounded)return t.normal;
+            if(share[k])return total[k];
             // Preserve a small crease at the branch shoulders and keep
             // every interpolated vertex normal in its face hemisphere.
             const auto n=total[k];
@@ -173,7 +180,7 @@ inline void triangularNeedleSpray(std::vector<Face>& out,Point root,Point tip,
 // Only the High-detail live conifer tiers use these radial branches.
 // Five or six overlapping central whorls maintain a dense inner crown,
 // and the separate tapered boughs leave natural gaps at the silhouette.
-inline std::vector<Face> layeredConifer(std::uint32_t seed,bool near=true,bool compact=false,bool rounded=false){
+inline std::vector<Face> layeredConifer(std::uint32_t seed,bool near=true,bool compact=false,bool rounded=false,bool coherent=false){
     std::vector<Face> faces;faces.reserve(compact?(near?compactConiferBudget:compactMidConiferBudget):(near?layeredConiferBudget:layeredMidConiferBudget));
     const float h=.94f+.12f*random(seed+1),w=.87f+.20f*random(seed+2);
     const Rgb bark{84,64,43},green=tint({48,88,50},.94f+.14f*random(seed+5));
@@ -198,15 +205,15 @@ inline std::vector<Face> layeredConifer(std::uint32_t seed,bool near=true,bool c
             const Rgb color=tint(green,(.94f+.027f*tier)*(.86f+.24f*random(k+4)));
             const float width=reach*((near?.25f:.31f)+.045f*random(k+8));
             const float thickness=reach*((near?.21f:.25f)+.045f*random(k+9));
-            if(compact)triangularNeedleSpray(faces,root+dir*.035f,tip,width,thickness,color,k+20,rounded);
+            if(compact)triangularNeedleSpray(faces,root+dir*.035f,tip,width,thickness,color,k+20,rounded,coherent);
             else needleSpray(faces,root+dir*.035f,tip,width,thickness,color,k+20);
         }
     }
     coniferTier(faces,{.07f,4.91f*h,.04f},.39f*w,.83f*h,tint(green,1.13f),seed+9471,near?1:0);
     return faces;
 }
-inline std::vector<Vertex> fitLayeredConifer(const Bounds& reference,bool near=true,bool compact=false,bool rounded=false){
-    const auto faces=layeredConifer(7139,near,compact,rounded);
+inline std::vector<Vertex> fitLayeredConifer(const Bounds& reference,bool near=true,bool compact=false,bool rounded=false,bool coherent=false){
+    const auto faces=layeredConifer(7139,near,compact,rounded,coherent);
     Bounds source;
     for(const auto& face:faces)for(const auto p:face.points)source.include({p.x,p.y,p.z});
     // Fit each horizontal axis around the old ground anchor, while
@@ -333,7 +340,7 @@ inline std::vector<Vertex> fitClusteredBroadleaf(const Bounds& reference,bool ne
     for(const auto& face:crowns)append(face,true);
     return mesh;
 }
-inline Templates makeTemplates(bool layered=false,bool compact=false,bool clustered=false,bool rounded=false){
+inline Templates makeTemplates(bool layered=false,bool compact=false,bool clustered=false,bool rounded=false,bool coherent=false){
     Templates t;
     for(unsigned i=0;i<t.meshes.size();i++){
         const unsigned tier=i%3;
@@ -353,7 +360,7 @@ inline Templates makeTemplates(bool layered=false,bool compact=false,bool cluste
     }
     // Keep the original union of all tiers, even with the high mesh
     // replaced. Placement, projected extent and atlas charts stay exact.
-    if(layered||compact)t.meshes[5]=fitLayeredConifer(t.bounds[1],true,compact,rounded);
+    if(layered||compact)t.meshes[5]=fitLayeredConifer(t.bounds[1],true,compact,rounded,coherent);
     if(clustered)t.meshes[2]=fitClusteredBroadleaf(t.bounds[0],true);
     return t;
 }

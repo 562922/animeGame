@@ -1915,11 +1915,11 @@ public:
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);gl.UseProgram(program);
     }
-    void initForest(bool fullLod=false,bool impostors=true,bool natural=false,bool wide=false,bool layered=false,bool compact=false,bool clustered=false,bool highAtlas=false,bool roundedConifer=false,bool scaledNormal=false){
+    void initForest(bool fullLod=false,bool impostors=true,bool natural=false,bool wide=false,bool layered=false,bool compact=false,bool clustered=false,bool highAtlas=false,bool roundedConifer=false,bool scaledNormal=false,bool coherentConifer=false){
         fullForestLod=fullLod;wideForestRequested=wide;
         if(!gl.DrawInstanced||!gl.Divisor)return;
         try{
-            auto t=distant_forest::makeTemplates(layered,compact,clustered,roundedConifer);
+            auto t=distant_forest::makeTemplates(layered,compact,clustered,roundedConifer,coherentConifer);
             if(!distant_forest::validTemplates(t))throw std::runtime_error("Invalid forest templates");
             forestPlacements=distant_forest::placements(t);
             if(forestPlacements.empty())throw std::runtime_error("No forest placements");
@@ -1941,13 +1941,13 @@ public:
                 // The natural atlas still reads the unchanged reference
                 // mid mesh. Only High scene rendering uses the refined
                 // mid template; lower presets and fallback retain it.
-                const auto richMid=distant_forest::fitLayeredConifer(t.bounds[1],false,compact,roundedConifer);
+                const auto richMid=distant_forest::fitLayeredConifer(t.bounds[1],false,compact,roundedConifer,coherentConifer);
                 if(richMid.empty()||richMid.size()%3||richMid.size()/3>(compact?distant_forest::compactMidConiferBudget:distant_forest::layeredMidConiferBudget))
                     throw std::runtime_error("Invalid layered mid conifer");
                 gl.GenBuffers(1,&forestRichMid);
                 uploadInstancedTemplate<distant_forest::Vertex,8>(forestRichMid,forestRichMidElements,forestRichMidCount,forestRichMidUnique,
                     richMid,forestTemplateIndexRequested,forestTemplateBefore,forestTemplateAfter);
-                if(forestRichMidElements)forestRichMidSource=forestRichMid;
+                if(forestRichMidElements){forestRichMidSource=forestRichMid;std::cout<<"Forest conifer mid indexed "<<forestRichMidCount<<" -> "<<forestRichMidUnique<<" unique\n";}
                 if(!forestRichMid)throw std::runtime_error("Layered mid conifer GPU buffer failed");
             }
             if(clustered){
@@ -1963,7 +1963,7 @@ public:
             if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Forest GPU allocation failed");
             forestReady=true;
             if(impostors&&!fullLod)initForestImpostors(t,natural,highAtlas,scaledNormal);
-            std::cout<<"Distant woodland "<<forestPlacements.size()<<" placements, six shared meshes; "<<(compact?(roundedConifer?"rounded compact High-detail conifers":"flat compact High-detail conifers"):layered?"layered High-detail conifers":"original conifers")<<"; "<<(clustered?"clustered High-detail broadleaf":"original broadleaf")<<"\n";
+            std::cout<<"Distant woodland "<<forestPlacements.size()<<" placements, six shared meshes; "<<(compact?(roundedConifer?(coherentConifer?"coherent compact High-detail conifers":"rounded compact High-detail conifers"):"flat compact High-detail conifers"):layered?"layered High-detail conifers":"original conifers")<<"; "<<(clustered?"clustered High-detail broadleaf":"original broadleaf")<<"\n";
         }catch(const std::exception& e){
             std::cerr<<"Optional distant forest fallback: "<<e.what()<<"\n";releaseForest();
             for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
@@ -2799,11 +2799,11 @@ public:
     // Compare the original expanded geometry and actual indexed
     // instanced renderer with identical instances and atlas state.
     // Temporary reference VBOs are never retained by normal gameplay.
-    bool forestIndexedSmoke(bool layered,bool compact,bool clustered,bool rounded){
+    bool forestIndexedSmoke(bool layered,bool compact,bool clustered,bool rounded,bool coherent=false){
         const bool any=std::any_of(std::begin(forestElements),std::end(forestElements),[](GLuint b){return b!=0;})||
             forestRichMidElements||forestBroadMidElements||forestImpostorElements[0]||forestImpostorElements[1];
         if(!any)return true;
-        const auto t=distant_forest::makeTemplates(layered,compact,clustered,rounded);
+        const auto t=distant_forest::makeTemplates(layered,compact,clustered,rounded,coherent);
         begin(96,96);if(!scaledTarget(96,96))return false;
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
@@ -2828,7 +2828,7 @@ public:
         };
         for(unsigned i=0;i<distant_forest::templateCount;++i)
             valid=meshCheck(i,t.meshes[i],forestTemplates[i],forestElements[i],forestCounts[i],forestUnique[i])&&valid;
-        if(forestRichMidElements)valid=meshCheck(4,distant_forest::fitLayeredConifer(t.bounds[1],false,compact,rounded),
+        if(forestRichMidElements)valid=meshCheck(4,distant_forest::fitLayeredConifer(t.bounds[1],false,compact,rounded,coherent),
             forestRichMid,forestRichMidElements,forestRichMidCount,forestRichMidUnique)&&valid;
         if(forestBroadMidElements)valid=meshCheck(1,distant_forest::fitClusteredBroadleaf(t.bounds[0],false),
             forestBroadMid,forestBroadMidElements,forestBroadMidCount,forestBroadMidUnique)&&valid;
@@ -3024,16 +3024,16 @@ public:
             <<" equal-count tests; lower controls="<<controls<<"; valid="<<valid<<"; clean="<<clean<<"\n";
         return valid&&tests==8&&controls==4&&clean;
     }
-    // Isolate the compact-conifer lighting change on the actual GPU path.
-    // Same instance, camera, triangles, coverage, shader and texture data;
-    // swap only flat and rounded compact template buffers.
-    bool roundedConiferSmoke(){
+    // Isolate compact-conifer lighting on the actual GPU path.
+    // Same camera, triangles, coverage, shader and texture; compare the
+    // active normals to the rounded (coherent mode) or flat reference.
+    bool roundedConiferSmoke(bool coherent=false){
         if(!forestRichMid||forestCounts[5]!=GLsizei(distant_forest::compactConiferBudget*3))return true;
         begin(192,192);if(!scaledTarget(192,192))return false;
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,192,192);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
-        const auto old=distant_forest::makeTemplates(false,true);
-        const auto mid=distant_forest::fitLayeredConifer(old.bounds[1],false,true);
+        const auto old=distant_forest::makeTemplates(false,true,false,coherent);
+        const auto mid=distant_forest::fitLayeredConifer(old.bounds[1],false,true,coherent);
         GLuint flat[2]{};
         gl.GenBuffers(2,flat);
         for(unsigned i=0;i<2;i++){
@@ -3075,7 +3075,7 @@ public:
                     diff+=std::abs(int(a[k])-int(b[k]))>3||std::abs(int(a[k+1])-int(b[k+1]))>3||
                           std::abs(int(a[k+2])-int(b[k+2]))>3;
                 }
-                valid=valid&&pixels>500&&mask==0&&diff>100;
+                valid=valid&&pixels>500&&mask==0&&diff>(coherent?0u:100u);
                 covered+=pixels;changed+=diff;++tests;
             }
             valid=valid&&read(false,2,false)==read(true,2,false);++controls;
@@ -3085,7 +3085,7 @@ public:
         forestPlacements=std::move(saved);forestSelection.reset(forestPlacements.size());fullForestLod=savedFull;wideForestRequested=savedWide;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
         const bool clean=check();
-        std::cout<<"Rounded conifer actual coverage="<<covered<<"; relit pixels="<<changed
+        std::cout<<(coherent?"Coherent conifer":"Rounded conifer")<<" actual coverage="<<covered<<"; relit pixels="<<changed
             <<"; exact silhouette, cached redraw and same triangles in "<<tests<<" views; lower/atlas controls="
             <<controls<<"; valid="<<valid<<"; clean="<<clean<<"\n";
         return valid&&tests==8&&controls==8&&clean;
