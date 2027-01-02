@@ -8,6 +8,9 @@
 #include "scenery.hpp"
 #include <cstdint>
 #include <cstddef>
+#include <cstring>
+#include <optional>
+#include <type_traits>
 
 namespace aincrad_render::dense_grass {
 using flora::Point;
@@ -242,6 +245,39 @@ inline std::vector<BladeVertex> bakedPigmentTuft(bool detailed,bool curved,bool 
         offset+=stride;
     }
     return mesh;
+}
+// Pack only identical complete blade vertices (including normals,
+// tint and signed zero). The static template is tiny, so a bounded
+// linear search avoids a hash table and preserves first occurrence
+// and the original triangle order. Low and non-saving layouts
+// continue to use the existing array template.
+struct IndexedTuft {
+    std::vector<BladeVertex> vertices;
+    std::vector<std::uint16_t> indices;
+};
+inline std::optional<IndexedTuft> indexedTuft(const std::vector<BladeVertex>& expanded){
+    static_assert(std::is_trivially_copyable_v<BladeVertex>);
+    if(expanded.empty()||expanded.size()%3||expanded.size()>highBlades*9u)return std::nullopt;
+    IndexedTuft out;out.vertices.reserve(expanded.size());out.indices.reserve(expanded.size());
+    for(const auto& v:expanded){
+        for(float x:{v.p.x,v.p.y,v.p.z,v.n.x,v.n.y,v.n.z,v.tint})
+            if(!std::isfinite(x))return std::nullopt;
+        auto index=out.vertices.size();
+        for(std::size_t j=0;j<out.vertices.size();++j)
+            if(std::memcmp(&v,&out.vertices[j],sizeof(v))==0){index=j;break;}
+        if(index==out.vertices.size())out.vertices.push_back(v);
+        out.indices.push_back(std::uint16_t(index));
+    }
+    if(out.vertices.size()*sizeof(BladeVertex)+out.indices.size()*sizeof(std::uint16_t)>=
+        expanded.size()*sizeof(BladeVertex))return std::nullopt;
+    return out;
+}
+inline bool exactTuft(const std::vector<BladeVertex>& expanded,const IndexedTuft& packed) noexcept{
+    if(expanded.size()!=packed.indices.size()||packed.vertices.empty())return false;
+    for(std::size_t i=0;i<expanded.size();++i)
+        if(packed.indices[i]>=packed.vertices.size()||
+           std::memcmp(&expanded[i],&packed.vertices[packed.indices[i]],sizeof(BladeVertex))!=0)return false;
+    return true;
 }
 struct Instance {
     float x{},y{},z{},cs{},sn{},width{},height{};

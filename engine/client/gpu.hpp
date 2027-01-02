@@ -72,8 +72,9 @@ struct Gl {
     PFNGLMULTIDRAWARRAYSEXTPROC MultiDrawArrays{};
     PFNGLMULTIDRAWELEMENTSEXTPROC MultiDrawElements{};
     using DrawInstancedProc=void (GL_APIENTRYP)(GLenum,GLint,GLsizei,GLsizei);
+    using DrawElementsInstancedProc=void (GL_APIENTRYP)(GLenum,GLsizei,GLenum,const void*,GLsizei);
     using DivisorProc=void (GL_APIENTRYP)(GLuint,GLuint);
-    DrawInstancedProc DrawInstanced{};DivisorProc Divisor{};
+    DrawInstancedProc DrawInstanced{};DrawElementsInstancedProc DrawElementsInstanced{};DivisorProc Divisor{};
     using BlitFramebufferProc=void (GL_APIENTRYP)(GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLbitfield,GLenum);
     BlitFramebufferProc BlitFramebuffer{};
     TransientDepth transientDepth;
@@ -93,16 +94,17 @@ struct Gl {
         // used below. Do not infer extension support from a non-null proc.
         transientDepth.load(core,SDL_GL_ExtensionSupported("GL_EXT_discard_framebuffer"),SDL_GL_GetProcAddress);
         if(core)BlitFramebuffer=reinterpret_cast<BlitFramebufferProc>(SDL_GL_GetProcAddress("glBlitFramebuffer"));
-        const auto instancing=[&](const char* draw,const char* divisor,const char* path){
+        const auto instancing=[&](const char* draw,const char* elements,const char* divisor,const char* path){
             const auto d=reinterpret_cast<DrawInstancedProc>(SDL_GL_GetProcAddress(draw));
             const auto a=reinterpret_cast<DivisorProc>(SDL_GL_GetProcAddress(divisor));
-            if(d&&a){DrawInstanced=d;Divisor=a;instancePath=path;return true;}
+            if(d&&a){DrawInstanced=d;DrawElementsInstanced=reinterpret_cast<DrawElementsInstancedProc>(SDL_GL_GetProcAddress(elements));
+                Divisor=a;instancePath=path;return true;}
             return false;
         };
-        if(!(core&&instancing("glDrawArraysInstanced","glVertexAttribDivisor","GLES3 core"))){
-            if(!(SDL_GL_ExtensionSupported("GL_EXT_instanced_arrays")&&instancing("glDrawArraysInstancedEXT","glVertexAttribDivisorEXT","EXT"))&&
+        if(!(core&&instancing("glDrawArraysInstanced","glDrawElementsInstanced","glVertexAttribDivisor","GLES3 core"))){
+            if(!(SDL_GL_ExtensionSupported("GL_EXT_instanced_arrays")&&instancing("glDrawArraysInstancedEXT","glDrawElementsInstancedEXT","glVertexAttribDivisorEXT","EXT"))&&
                 SDL_GL_ExtensionSupported("GL_ANGLE_instanced_arrays"))
-                instancing("glDrawArraysInstancedANGLE","glVertexAttribDivisorANGLE","ANGLE");
+                instancing("glDrawArraysInstancedANGLE","glDrawElementsInstancedANGLE","glVertexAttribDivisorANGLE","ANGLE");
         }
         if(SDL_GL_ExtensionSupported("GL_EXT_multi_draw_arrays")){
             MultiDrawArrays=reinterpret_cast<PFNGLMULTIDRAWARRAYSEXTPROC>(SDL_GL_GetProcAddress("glMultiDrawArraysEXT"));
@@ -170,7 +172,10 @@ class Gpu {
     std::size_t leafVertices{},leafDraws{};
     bool leafReady{},leafPhotoReady{},fineLeafReady{},fineLeafRequested{};
     GLuint grassProgram{},grassTufts[2]{},grassStream[2]{},grassPigmentProgram{},grassPigmentTexture{},grassPigmentUv{};
-    std::array<GLsizei,2> grassVertices{};
+    std::array<GLsizei,2> grassVertices{},grassUnique{};
+    GLuint grassIndexedTufts[2]{},grassElements[2]{},grassIndexedSource[2]{};
+    bool grassIndexRequested{true};
+    std::size_t grassIndexedDraws{},grassTemplateInputs{};
     std::array<std::uint64_t,2> uploadedGrassRevision{UINT64_MAX,UINT64_MAX};
     struct GrassUniforms{GLint eye,right,up,forward,projection,wind,shadowQuality,shadowTexel,atmosphere,meadow,sky;} grassU{},grassPigmentU{};
     dense_grass::Field grassField;
@@ -1033,7 +1038,12 @@ class Gpu {
     }
     void releaseDense(){
         releaseGrassPigment();
-        if(gl.DeleteBuffers){gl.DeleteBuffers(2,grassTufts);gl.DeleteBuffers(2,grassStream);}
+        if(gl.DeleteBuffers){
+            gl.DeleteBuffers(2,grassTufts);gl.DeleteBuffers(2,grassStream);
+            gl.DeleteBuffers(2,grassIndexedTufts);gl.DeleteBuffers(2,grassElements);
+        }
+        for(unsigned i=0;i<2;++i)grassIndexedTufts[i]=grassElements[i]=grassIndexedSource[i]=0;
+        grassUnique={};
         if(grassProgram&&gl.DeleteProgram)gl.DeleteProgram(grassProgram);
         grassTufts[0]=grassTufts[1]=grassStream[0]=grassStream[1]=grassProgram=0;grassReady=activeDense=grassBakedReady=false;
         grassField={};grassSelection={};uploadedGrassRevision={UINT64_MAX,UINT64_MAX};
@@ -1079,6 +1089,33 @@ class Gpu {
             }
             if(!grassTufts[0]||!grassTufts[1]||!grassStream[0]||!grassStream[1]||gl.GetError()!=GL_NO_ERROR)
                 throw std::runtime_error("Dense grass buffer initialization failed");
+            // Keep the tiny original expanded VBO for optional sampled
+            // pigment UVs and alternate diagnostic templates. Use an
+            // exact compact companion only when elements instancing is
+            // advertised by this same instancing path.
+            if(grassIndexRequested&&gl.DrawElementsInstanced){
+                for(unsigned i=0;i<2;++i){
+                    const auto expanded=dense_grass::bakedPigmentTuft(i==1,curvedGrass,fineGrass,spreadGrass,grassLighting?baked:nullptr);
+                    const auto mesh=dense_grass::indexedTuft(expanded);
+                    if(!mesh||!dense_grass::exactTuft(expanded,*mesh))continue;
+                    gl.GenBuffers(1,&grassIndexedTufts[i]);gl.GenBuffers(1,&grassElements[i]);
+                    if(grassIndexedTufts[i]&&grassElements[i]){
+                        gl.BindBuffer(GL_ARRAY_BUFFER,grassIndexedTufts[i]);
+                        gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh->vertices.size()*sizeof(mesh->vertices[0])),mesh->vertices.data(),GL_STATIC_DRAW);
+                        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,grassElements[i]);
+                        gl.BufferData(GL_ELEMENT_ARRAY_BUFFER,GLsizeiptr(mesh->indices.size()*sizeof(mesh->indices[0])),mesh->indices.data(),GL_STATIC_DRAW);
+                    }
+                    if(!grassIndexedTufts[i]||!grassElements[i]||gl.GetError()!=GL_NO_ERROR){
+                        gl.DeleteBuffers(1,&grassIndexedTufts[i]);gl.DeleteBuffers(1,&grassElements[i]);
+                        grassIndexedTufts[i]=grassElements[i]=0;
+                        for(unsigned k=0;k<8&&gl.GetError()!=GL_NO_ERROR;++k){}
+                        continue;
+                    }
+                    grassIndexedSource[i]=grassTufts[i];grassUnique[i]=GLsizei(mesh->vertices.size());
+                    std::cout<<"Dense grass template "<<i<<" indexed "<<expanded.size()<<" -> "<<grassUnique[i]<<" unique corners\n";
+                }
+                gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+            }
             grassReady=true;grassBakedReady=grassLighting&&baked&&baked->rgb.size()==grass_pigment::rgbBytes;
         }catch(const std::exception& e){
             std::cerr<<"Dense grass optional fallback: "<<e.what()<<"\n";releaseDense();
@@ -1117,10 +1154,11 @@ class Gpu {
         gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);gl.ActiveTexture(GL_TEXTURE0);
         gl.UseProgram(program);
     }
-    void grassBatch(unsigned tier,const std::vector<dense_grass::Instance>& instances,bool upload,bool lighting,bool pigment=false){
-        if(instances.empty())return;
+    bool grassBatch(unsigned tier,const std::vector<dense_grass::Instance>& instances,bool upload,bool lighting,bool pigment=false,bool forceArray=false){
+        if(instances.empty())return false;
+        const bool indexed=!forceArray&&!pigment&&grassElements[tier]&&grassIndexedSource[tier]==grassTufts[tier];
         using dense_grass::Instance;using dense_grass::BladeVertex;
-        attributes((lighting?31:15)|(pigment?32:0));gl.BindBuffer(GL_ARRAY_BUFFER,grassTufts[tier]);
+        attributes((lighting?31:15)|(pigment?32:0));gl.BindBuffer(GL_ARRAY_BUFFER,indexed?grassIndexedTufts[tier]:grassTufts[tier]);
         gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(BladeVertex),nullptr);
         gl.Divisor(0,0);
         if(lighting){
@@ -1138,10 +1176,15 @@ class Gpu {
         gl.VertexAttribPointer(2,4,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(offsetof(Instance,cs)));
         gl.VertexAttribPointer(3,4,GL_UNSIGNED_BYTE,GL_TRUE,sizeof(Instance),reinterpret_cast<void*>(offsetof(Instance,r)));
         for(unsigned i=1;i<4;i++)gl.Divisor(i,1);
-        gl.DrawInstanced(GL_TRIANGLES,0,grassVertices[tier],GLsizei(instances.size()));
+        if(indexed){
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,grassElements[tier]);
+            gl.DrawElementsInstanced(GL_TRIANGLES,grassVertices[tier],GL_UNSIGNED_SHORT,nullptr,GLsizei(instances.size()));
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+        }else gl.DrawInstanced(GL_TRIANGLES,0,grassVertices[tier],GLsizei(instances.size()));
         // Divisors are vertex-array state, not program state. Restore them
         // even when the following draw uses a different shader/layout.
         for(unsigned i=1;i<4;i++)gl.Divisor(i,0);
+        return indexed;
     }
     template<class Camera>
     void drawDense(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,float wind,int atmosphere,bool cache,bool sky){
@@ -1169,7 +1212,8 @@ class Gpu {
                 usedPigment=true;
             }
             const bool upload=!cache||uploadedGrassRevision[i]!=grassSelection.revision[i];
-            grassBatch(i,list,upload,grassLighting,pigment);
+            const bool indexed=grassBatch(i,list,upload,grassLighting,pigment);
+            grassIndexedDraws+=indexed;grassTemplateInputs+=list.size()*std::size_t(indexed?grassUnique[i]:grassVertices[i]);
             if(upload){uploadedGrassRevision[i]=grassSelection.revision[i];grassBytes+=list.size()*sizeof(dense_grass::Instance);++grassUploads;}else ++grassReuses;
             ++grassDraws;grassInstances+=list.size();grassTriangles+=list.size()*std::size_t(grassVertices[i])/3;
         }
@@ -1415,6 +1459,7 @@ public:
         return result;
     }
     Gpu()=default;
+    void useIndexedGrassTemplate(bool enabled){grassIndexRequested=enabled;}
     void useGrassTerrainLane(bool enabled){grassTerrainRequested=enabled;}
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
@@ -1826,7 +1871,7 @@ public:
     }
     void begin(int w,int h){
         terrainVertices=terrainDraws=0;
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;edgeResolveActive=false;activeSky=0;activeShadow=0;activePhoto=0;activeMeadow=0;activeStone=0;activeBark=0;stoneVertices=stoneDraws=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;forestInstances=forestTriangles=forestDraws=forestBytes=forestImpostors=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;edgeResolveActive=false;activeSky=0;activeShadow=0;activePhoto=0;activeMeadow=0;activeStone=0;activeBark=0;stoneVertices=stoneDraws=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;forestInstances=forestTriangles=forestDraws=forestBytes=forestImpostors=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=grassIndexedDraws=grassTemplateInputs=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -2047,6 +2092,8 @@ public:
     bool denseGrassActive()const{return activeDense;}
     const char* denseGrassPath()const{return grassReady?gl.instancePath:"legacy";}
     std::size_t denseGrassDraws()const{return grassDraws;}
+    std::size_t denseGrassIndexedDraws()const{return grassIndexedDraws;}
+    std::size_t denseGrassTemplateInputs()const{return grassTemplateInputs;}
     std::size_t denseGrassInstances()const{return grassInstances;}
     std::size_t denseGrassTriangles()const{return grassTriangles;}
     std::size_t denseGrassBytes()const{return grassBytes;}
@@ -2204,6 +2251,50 @@ public:
         for(std::size_t i=0;i<image.size();i+=4)if(image[i]!=windy[i]||image[i+1]!=windy[i+1]||image[i+2]!=windy[i+2])++changed;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
         return red>10&&green>10&&wrong==0&&image==reused&&changed>10&&check();
+    }
+    // Same program, actual instanced array and indexed draw entry
+    // points, identical cached instance bytes. The live expanded VBO
+    // remains available as a reference and fallback for pigment UVs.
+    bool grassIndexedSmoke(){
+        if(!grassElements[1])return true;
+        begin(96,96);if(!scaledTarget(96,96))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        gl.UseProgram(grassProgram);
+        gl.Uniform3f(grassU.eye,0,.30f,0);gl.Uniform3f(grassU.right,1,0,0);
+        gl.Uniform3f(grassU.up,0,1,0);gl.Uniform3f(grassU.forward,0,0,1);gl.Uniform2f(grassU.projection,1.72f,1.72f);
+        gl.Uniform1i(grassU.shadowQuality,0);gl.Uniform1i(grassU.sky,woodlandSky);
+        using Image=std::array<unsigned char,96*96*4>;
+        unsigned pairs=0,covered=0,mismatch=0,paths=0,lowControls=0;
+        const auto read=[&](unsigned tier,const std::vector<dense_grass::Instance>& sample,bool array,bool upload){
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            const bool indexed=grassBatch(tier,sample,upload,grassLighting,false,array);
+            paths+=indexed!=(tier==1&&!array);
+            Image img{};gl.ReadPixels(0,0,96,96,GL_RGBA,GL_UNSIGNED_BYTE,img.data());return img;
+        };
+        for(float yaw:{0.f,.73f,1.56f,2.61f})for(float wind:{0.f,3.14159265f})
+            for(float distance:{1.f,8.f})for(int atmosphere:{0,2}){
+                gl.Uniform1f(grassU.wind,wind);gl.Uniform1i(grassU.atmosphere,atmosphere);
+                gl.Uniform1i(grassU.meadow,2);
+                const std::vector<dense_grass::Instance> sample{
+                    {-.48f*distance,0,1.50f*distance,std::cos(yaw),std::sin(yaw),.70f*distance,.85f*distance,106,145,62,118},
+                    {.48f*distance,0,1.65f*distance,std::cos(yaw+.72f),std::sin(yaw+.72f),.66f*distance,.92f*distance,91,125,56,255}};
+                const auto a=read(1,sample,true,true),b=read(1,sample,false,false);
+                const auto repeat=read(1,sample,false,false);++pairs;
+                for(std::size_t j=0;j<a.size();j+=4){
+                    covered+=a[j]||a[j+1]||a[j+2];
+                    for(unsigned c=0;c<4;++c)mismatch+=a[j+c]!=b[j+c]||b[j+c]!=repeat[j+c];
+                }
+                const auto lowArray=read(0,sample,true,true);
+                const auto lowFallback=read(0,sample,false,false);
+                if(lowArray==lowFallback)++lowControls;
+            }
+        GLint binding=0;gl.GetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING,&binding);
+        gl.UseProgram(program);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);attributes(15);
+        const bool clean=check()&&binding==GLint(indexStream);
+        std::cout<<"Grass indexed template: "<<pairs<<" actual draw pairs; covered pixels="<<covered
+            <<"; differing channels="<<mismatch<<"; wrong draw path="<<paths<<"; low controls="<<lowControls<<"; clean="<<clean<<"\n";
+        return pairs==32&&covered>10000&&mismatch==0&&paths==0&&lowControls==pairs&&clean;
     }
     // Render identical cached grass fragments before/after the linear
     // aerial fusion, including the two exact optical breakpoints,

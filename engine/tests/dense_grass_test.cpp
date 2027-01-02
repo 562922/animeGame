@@ -194,6 +194,25 @@ int main(int argc,char** argv){
         assert(offset==mesh.size());
     }
     assert(uvVertices>500&&sharedUVs>100);
+    unsigned packedCases=0,lowArray=0;
+    for(bool detail:{false,true})for(bool curve:{false,true})for(bool fineMode:{false,true})for(bool spreadMode:{false,true}){
+        const auto expanded=spreadLitTuft(detail,curve,fineMode,spreadMode);
+        const auto compact=indexedTuft(expanded);
+        if(detail){
+            assert(compact&&exactTuft(expanded,*compact)&&compact->vertices.size()<expanded.size());
+            auto bad=*compact;bad.indices[0]=std::uint16_t(bad.vertices.size());
+            assert(!exactTuft(expanded,bad));
+            ++packedCases;
+        }else{assert(!compact);++lowArray;}
+    }
+    auto invalid=highLit;invalid[0].n.x=std::numeric_limits<float>::quiet_NaN();assert(!indexedTuft(invalid));
+    invalid=highLit;invalid.pop_back();assert(!indexedTuft(invalid));
+    // Signed zero and distinct tint are different complete attributes,
+    // even when positions are identical.
+    auto altered=fine;altered[3].p.y=-0.f;altered[4].tint+=.001f;
+    const auto originalPacked=indexedTuft(fine),alteredPacked=indexedTuft(altered);
+    assert(originalPacked&&alteredPacked&&exactTuft(altered,*alteredPacked)&&alteredPacked->vertices.size()>originalPacked->vertices.size());
+    std::cout<<"Indexed tuft: "<<packedCases<<" exact High templates, "<<lowArray<<" no-saving Low controls; malformed/signed-zero/tint controls PASS\n";
     std::vector<std::uint8_t> pigmentRaw(grass_pigment::rgbBytes+12,128);
     std::copy(grass_pigment::magic.begin(),grass_pigment::magic.end(),pigmentRaw.begin());
     const auto rehash=[&](){
@@ -229,6 +248,9 @@ int main(int argc,char** argv){
             const auto baked=bakedPigmentTuft(detail,curve,fineMode,spreadMode,&*real);
             const auto bakedAgain=bakedPigmentTuft(detail,curve,fineMode,spreadMode,&*real);
             const auto neutralMesh=bakedPigmentTuft(detail,curve,fineMode,spreadMode,&neutral);
+            const auto packedBaked=indexedTuft(baked);
+            if(detail)assert(packedBaked&&exactTuft(baked,*packedBaked));
+            else assert(!packedBaked);
             const auto missing=bakedPigmentTuft(detail,curve,fineMode,spreadMode,nullptr);
             assert(mesh.size()==baked.size()&&mesh.size()==neutralMesh.size()&&mesh.size()==missing.size());
             for(unsigned i=0;i<mesh.size();i++){
