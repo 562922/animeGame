@@ -135,7 +135,7 @@ class Gpu {
     scanned_rock::Selection rockSelection;
     std::array<std::vector<scanned_rock::Instance>,3> rockUploaded;
     struct RockUniforms{GLint eye,right,up,forward,projection,shadow,shadowTexel,relief,atmosphere;} rockU{};
-    bool rockReady{},activeRock{};
+    bool rockReady{},activeRock{},rockVaried{};
     std::size_t rockInstances{},rockTriangles{},rockDraws{},rockBytes{};
     GLuint leafProgram{},leafMesh{},leafTexture{},airyTreeMesh{},airyLeafMesh{};
     std::vector<VegetationObject> airyTrees;
@@ -1564,14 +1564,14 @@ public:
         }
     }
     void initScannedRock(const scanned_rock::Asset& asset,const std::vector<scanned_rock::Placement>& rocks,
-                         const std::vector<Vertex>& filtered,const std::vector<SpatialRange>& ranges,const std::vector<Vertex>& casters){
+                         const std::vector<Vertex>& filtered,const std::vector<SpatialRange>& ranges,const std::vector<Vertex>& casters,bool varied=false){
         if(!gl.DrawInstanced||!gl.Divisor||rocks.empty())return;
         try{
             if(!completeRanges(ranges,filtered.size()))throw std::runtime_error("Invalid filtered scene ranges");
             rockPlacements=rocks;rockStaticRanges=ranges;rockSelection.reset(rocks.size());
             if(terrainProgram)terrainMarked[2]=terrain_spans::mark(filtered);
             for(auto& v:rockUploaded)v.reserve(rocks.size());
-            rockProgram=link(shaders::scannedRockVertex(),shaders::scannedRockFragment());
+            rockVaried=varied;rockProgram=link(shaders::scannedRockVertex(varied),shaders::scannedRockFragment());
             gl.UseProgram(rockProgram);
             const auto loc=[&](const char* name){return gl.GetUniformLocation(rockProgram,name);};
             rockU={loc("uEye"),loc("uRight"),loc("uUp"),loc("uForward"),loc("uProjection"),
@@ -2372,18 +2372,32 @@ public:
             const auto before=rockBytes;rockBatch(2,list);if(i==1)reusedBytes=rockBytes-before;
             gl.ReadPixels(0,0,192,192,GL_RGBA,GL_UNSIGNED_BYTE,images[i].data());
         }
-        unsigned left=0,right=0,changed=0;
+        // Identical instances and textures, opposite geometric variant. A
+        // real readback checks silhouettes, not merely shader compilation.
+        const GLuint other=link(shaders::scannedRockVertex(!rockVaried),shaders::scannedRockFragment());
+        gl.UseProgram(other);const auto loc=[&](const char* name){return gl.GetUniformLocation(other,name);};
+        gl.Uniform1i(loc("uRockColor"),0);gl.Uniform1i(loc("uRockDetail"),7);gl.Uniform1i(loc("uShadowMap"),2);
+        gl.Uniform3f(loc("uEye"),0,0,0);gl.Uniform3f(loc("uRight"),1,0,0);gl.Uniform3f(loc("uUp"),0,1,0);gl.Uniform3f(loc("uForward"),0,0,1);
+        gl.Uniform2f(loc("uProjection"),1.72f,1.72f);gl.Uniform1i(loc("uShadowQuality"),0);
+        gl.Uniform1i(loc("uAtmosphere"),0);gl.Uniform1i(loc("uRelief"),1);
+        gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        const auto before=rockBytes;rockBatch(2,list);const auto shapeBytes=rockBytes-before;
+        std::array<unsigned char,192*192*4> shape{};gl.ReadPixels(0,0,192,192,GL_RGBA,GL_UNSIGNED_BYTE,shape.data());
+        gl.UseProgram(rockProgram);gl.DeleteProgram(other);
+        unsigned left=0,right=0,changed=0,silhouette=0;
         for(unsigned y=0;y<192;y++)for(unsigned x=0;x<192;x++){
             const auto k=(y*192+x)*4;
             if(images[0][k]>20&&images[0][k+1]>20){if(x<96)++left;else ++right;}
             if(std::abs(int(images[0][k])-int(images[2][k]))>3)++changed;
+            const auto covered=[&](const auto& img){return img[k]>0||img[k+1]>0||img[k+2]>0;};
+            silhouette+=covered(images[0])!=covered(shape);
         }
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
         gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);
         const bool clean=check();
-        std::cout<<"Scanned rock test left/right/relief="<<left<<"/"<<right<<"/"<<changed<<"; cached equal="<<(images[0]==images[1])<<"; reused bytes="<<reusedBytes<<"; clean="<<clean<<"\n";
-        return left>60&&right>60&&changed>40&&images[0]==images[1]&&reusedBytes==0&&clean;
+        std::cout<<"Scanned rock test left/right/relief="<<left<<"/"<<right<<"/"<<changed<<"; cached equal="<<(images[0]==images[1])<<"; reused bytes="<<reusedBytes<<"; shape silhouette="<<silhouette<<"; shape reused bytes="<<shapeBytes<<"; clean="<<clean<<"\n";
+        return left>60&&right>60&&changed>40&&images[0]==images[1]&&reusedBytes==0&&silhouette>60&&shapeBytes==0&&clean;
     }
     bool distantForestSmoke(){
         if(!forestReady)return false;

@@ -1152,7 +1152,7 @@ varying mediump float vDepth;
 )GLSL";}
 // A separate instanced photo-rock pipeline. Two material samplers and the
 // existing shadow sampler, never sampled by the ordinary world shader.
-inline std::string scannedRockVertex(){return std::string(R"GLSL(
+inline std::string scannedRockVertex(bool varied=false){return std::string(varied?"#define AINCRAD_VARIED_ROCKS 1\n":"")+R"GLSL(
 attribute vec3 aPosition,aNormal;
 attribute vec4 aColor,aInstance;
 attribute vec2 aMaterial,aRotation;
@@ -1161,11 +1161,21 @@ uniform mediump vec2 uProjection;
 varying mediump vec3 vNormal,vTangent,vPoint;
 varying mediump vec2 vUv;
 varying mediump float vHand,vDepth;
-)GLSL")+lightVarying+lightCoordinates+R"GLSL(
+)GLSL"+lightVarying+lightCoordinates+R"GLSL(
 vec3 rotateY(vec3 p){return vec3(aRotation.x*p.x+aRotation.y*p.z,p.y,-aRotation.y*p.x+aRotation.x*p.z);}
 void main(){
+#ifdef AINCRAD_VARIED_ROCKS
+    // Positive diagonal local deformation. The cofactor gives a normal
+    // proportional to the inverse transpose without vertex division.
+    // Fragment normalization/Gram-Schmidt already reconstruct the basis.
+    vec3 shape=vec3(1.0+.20*aRotation.x,.91+.25*aRotation.y,1.0-.20*aRotation.x);
+    vec3 p=aInstance.xyz+rotateY(aPosition*shape)*aInstance.w;
+    vNormal=rotateY(aNormal*shape.yzx*shape.zxy);vTangent=rotateY(aColor.xyz*shape);
+#else
     vec3 p=aInstance.xyz+rotateY(aPosition)*aInstance.w;
-    vNormal=rotateY(aNormal);vTangent=rotateY(aColor.xyz);vHand=aColor.w;vUv=aMaterial;
+    vNormal=rotateY(aNormal);vTangent=rotateY(aColor.xyz);
+#endif
+    vHand=aColor.w;vUv=aMaterial;
     vPoint=p;vShadow=lightCoordinates(p);
     vec3 d=p-uEye;float z=dot(d,uForward);const float n=.42,f=180.0;
     gl_Position=vec4(dot(d,uRight)*uProjection.x,dot(d,uUp)*uProjection.y-z*.04,

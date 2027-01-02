@@ -80,12 +80,23 @@ struct Placement {Instance instance;Bounds bounds;bool caster;};
 inline CullPoint transform(const Instance& i,CullPoint p){
     return {i.x+(i.cosine*p.x+i.sine*p.z)*i.scale,i.y+p.y*i.scale,i.z+(-i.sine*p.x+i.cosine*p.z)*i.scale};
 }
-inline Placement placement(const Asset& asset,const scenery::Placement& p,float ground){
+// Rotation already contains two deterministic per-placement seed channels.
+// Shape only the scanned rocks, not the forest/fern users of Instance.
+// Entire LOD family and static shadow caster use the same local factors,
+// preserving both placement anchors and the existing 24-byte instance.
+inline CullPoint rockFactors(const Instance& i){
+    return {1.f+.20f*i.cosine,.91f+.25f*i.sine,1.f-.20f*i.cosine};
+}
+inline CullPoint rockTransform(const Instance& i,CullPoint p,bool varied){
+    if(varied){const auto f=rockFactors(i);p={p.x*f.x,p.y*f.y,p.z*f.z};}
+    return transform(i,p);
+}
+inline Placement placement(const Asset& asset,const scenery::Placement& p,float ground,bool varied=false){
     const float angle=2*flora::pi*flora::random(p.seed+867);
     const Instance instance{p.x,ground,p.z,p.scale,std::cos(angle),std::sin(angle)};
     Placement out{instance,{},p.kind==scenery::Kind::Boulder};
     for(float x:{asset.bounds.lo.x,asset.bounds.hi.x})for(float y:{asset.bounds.lo.y,asset.bounds.hi.y})for(float z:{asset.bounds.lo.z,asset.bounds.hi.z})
-        out.bounds.include(transform(instance,{x,y,z}));
+        out.bounds.include(rockTransform(instance,{x,y,z},varied));
     return out;
 }
 struct Selection {
