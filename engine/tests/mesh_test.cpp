@@ -21,6 +21,26 @@ int main(){
     assert(m.indices[0]==65535&&m.valid());
     threw=false;try{(void)m.baseFor(1);}catch(const std::length_error&){threw=true;}
     assert(threw);
+    // Bulk face append preserves exact ordering and rebases correctly
+    // across arbitrary local batches and the full uint16 boundary.
+    IndexedMesh reference,batch;
+    const std::vector<std::array<unsigned,3>> faces{{0,2,1},{1,2,3},{3,0,2}};
+    for(std::size_t offset:{0u,4u,65532u}){
+        reference.vertices.resize(offset+4);batch.vertices.resize(offset+4);
+        for(const auto& face:faces)reference.face(offset,face);
+        batch.appendFaces(offset,faces);
+        assert(reference.indices==batch.indices&&batch.valid());
+    }
+    assert(batch.indices[batch.indices.size()-3]==65535);
+    const auto before=batch.indices;
+    for(const auto& bad:std::vector<std::vector<std::array<unsigned,3>>>{{{0,1,4}},{{0,1,2},{0,3,999999}},{{0,1,std::numeric_limits<unsigned>::max()}}}){
+        threw=false;try{batch.appendFaces(65532,bad);}catch(const std::out_of_range&){threw=true;}
+        assert(threw&&batch.indices==before);
+    }
+    threw=false;try{batch.appendFaces(65536,faces);}catch(const std::out_of_range&){threw=true;}
+    assert(threw&&batch.indices==before);
+    batch.appendFaces(999999,{});assert(batch.indices==before);
+    std::cout<<"Batch actor indices: exact ordered rebasing, full uint16 range, invalid rollback and empty control PASS\n";
     // Lossless static compaction uses complete attribute bits, not
     // position equivalence. Exact old draw/range offsets and signed zero.
     Vertex a{1,2,3,0,1,0,.2f,.3f,.4f,1,0,0,1,.85f};

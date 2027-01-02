@@ -600,7 +600,7 @@ public:
                 indexed->vertices.push_back({p.x,p.y,p.z,n.x,n.y,n.z,color.r/255.f,color.g/255.f,color.b/255.f,color.a/255.f,
                     uv[0]*desc.repeats,uv[1]*desc.repeats,float(material),desc.roughness});
             }
-            for(const auto& f:sphere.faces)indexed->face(base,f);
+            indexed->appendFaces(base,sphere.faces);
         }else for(const auto& f:sphere.faces){
             mesh->push_back({positions[f[0]],positions[f[1]],positions[f[2]],color,material,true,false,
                 {normals[f[0]],normals[f[1]],normals[f[2]]},
@@ -720,7 +720,7 @@ public:
                 indexed->vertices.push_back({p.x,p.y,p.z,n.x,n.y,n.z,c.r/255.f,c.g/255.f,c.b/255.f,c.a/255.f,
                     v.uv[0]*desc.repeats,v.uv[1]*desc.repeats,float(material),desc.roughness});
             }
-            for(const auto& f:shape.f)indexed->face(base,f);
+            indexed->appendFaces(base,shape.f);
         }else for(const auto& f:shape.f){
             const auto& a=shape.v[f[0]];const auto& b=shape.v[f[1]];const auto& c=shape.v[f[2]];
             Triangle t{position(a),position(b),position(c),a.color,material,true,false,
