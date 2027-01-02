@@ -7909,3 +7909,60 @@ does not establish physical-frame-rate gain. Reduced geometry,
 the prebuilt contour, consistent pose validity, and the visible
 continuous neck favor the connected natural model as default.
 No AAA or physical 120 FPS claim.
+
+### Tucked boar shoulder and thigh profiles
+
+The natural boar's formerly prominent pale, rounded upper-leg
+caps are now anatomically tapered foreleg/thigh meshes. A
+proximal inset sits beneath the connected torso and smooths the
+flank-to-leg transition, while the knee remains tightly
+overlapped with the existing lower segment and the pigment
+darkens toward its fur. The original hip, knee, hoof, length,
+ground contacts, pose and gameplay rules are not changed.
+The new bone frame projects the actor's lateral axis onto
+the perpendicular plane; this prevents the generic limb-basis
+helper from reversing the inward direction on a near-horizontal
+trot pose. Local shear normals account for the inset, and the
+existing oriented sculpt path applies the current length
+inverse-transpose and actor transform.
+
+Sixteen small prebuilt variants cover drawing tiers, size,
+fore/hind and left/right. The original five rings, 35/55
+vertices and 36/60 triangles per low/high upper leg are
+retained, with the skin texture, shader, light-map path and
+draw count unchanged. The nominal local CPU template payload
+is about 35 KiB, excluding allocator overhead. The original
+legacy non-natural path is byte-exact. A 2,048-sample geometric
+regression checks the actual connected torso intersection and
+both closed segments at the knee across the full stride,
+phase, size and tier grid. An additional 32 natural and
+32 legacy pose/tier comparisons verify vertex/index counts,
+unaffected materials, cache and SDL/indexed positions and
+pigment. The previous gait/toe-contact, eye, and neck tests
+also still pass.
+
+Actual 960 × 600 screenshots change 403 wide and 545 close
+pixels (371 and 468 above three channel values). The bright
+shoulder circle is smaller and blends into the coat. GLES3
+and forced GLES2 wide outputs are byte-identical. Strict
+C++17 build, established native regression, eight JS tests,
+actual title-to-solo/combat, touch, SDL fallback, actor cache,
+input and mesh tests pass.
+
+The temporary same-process isolated upper-leg timing harness
+(not shipped) precomputed actual gait poses and alternated
+24 ABBA/BAAB blocks of 4,096 upper-leg constructions per sample
+after warmup. Mean old/new local time: 1.354/.894 µs Low
+and 1.848/1.480 µs High. All 24 Low and 22/24 High paired
+block means favored the inset path. Full 1,024-pose mesh
+runs retained the exact same counts and had old/new mean
+medians .0691/.0657 ms Low and .1246/.1206 ms High.
+Matched whole-route software-GLES measurements preserve the
+same submitted-count digests, camera/light indices, shadow
+updates and final simulation state. Wide loop means were
+36.550/37.015 ms and close 30.489/31.633 ms; timing scatter
+does not demonstrate a whole-game speedup or a physical-device
+regression. The new profiles are the natural model default
+because the observed blend improves, topology/draw workload
+is unchanged, geometric attachment checks pass and isolated
+construction typically costs less. No physical 120 FPS or AAA claim.
