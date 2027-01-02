@@ -1,5 +1,6 @@
 #pragma once
 #include "material.hpp"
+#include <algorithm>
 #include <array>
 #include <vector>
 #include <cmath>
@@ -36,11 +37,19 @@ inline Ring rectangle(float l,float r,float b,float t,float z){return {{{l,b,z},
 inline constexpr float shaftBottom=.55f,shaftTop=8.45f,shaftHalf=1.2f,gateZ=23.f;
 inline constexpr float slitBottom=5.35f,slitTop=6.42f,slitHalf=.28f,slitDepth=.62f;
 inline constexpr std::size_t shaftPhotoVertices=2*7*6; // two towers, seven photo quads each
-inline std::vector<Face> shaft(float x){
-    std::vector<Face> out;out.reserve(14);
+// High visual shaft has actual cut corner quoins rather than a
+// mathematically sharp, rectangular tower. The same seven photo
+// panels remain vertical and the recessed opening is unchanged.
+inline constexpr float shaftChamfer=.185f;
+inline constexpr std::size_t chamferedShaftFaces=22;
+inline std::vector<Face> shaft(float x,bool chamfered=false){
+    std::vector<Face> out;out.reserve(chamfered?chamferedShaftFaces:14);
     const float z=gateZ-shaftHalf;
-    const auto front=rectangle(x-shaftHalf,x+shaftHalf,shaftBottom,shaftTop,z);
-    const auto back=rectangle(x-shaftHalf,x+shaftHalf,shaftBottom,shaftTop,gateZ+shaftHalf);
+    const float cut=chamfered?shaftChamfer:0.f;
+    const auto front=rectangle(x-shaftHalf+cut,x+shaftHalf-cut,shaftBottom,shaftTop,z);
+    const auto back=rectangle(x-shaftHalf+cut,x+shaftHalf-cut,shaftBottom,shaftTop,gateZ+shaftHalf);
+    const auto frontSide=chamfered?rectangle(x-shaftHalf,x+shaftHalf,shaftBottom,shaftTop,z+cut):front;
+    const auto backSide=chamfered?rectangle(x-shaftHalf,x+shaftHalf,shaftBottom,shaftTop,gateZ+shaftHalf-cut):back;
     const auto opening=rectangle(x-slitHalf,x+slitHalf,slitBottom,slitTop,z);
     const auto recess=rectangle(x-.13f,x+.13f,slitBottom+.12f,slitTop-.10f,z+slitDepth);
     // Continuous trapezoids keep the front plane watertight around the
@@ -49,11 +58,30 @@ inline std::vector<Face> shaft(float x){
         const unsigned j=(i+1)%4;
         face(out,{front[i],front[j],opening[j],opening[i]},{0,0,-1},.91f,Surface::Masonry,true);
     }
-    face(out,{front[1],back[1],back[2],front[2]},{1,0,0},.88f,Surface::Masonry,true);
+    face(out,{frontSide[1],backSide[1],backSide[2],frontSide[2]},{1,0,0},.88f,Surface::Masonry,true);
     face(out,back,{0,0,1},.94f,Surface::Masonry,true);
-    face(out,{front[0],back[0],back[3],front[3]},{-1,0,0},.80f,Surface::Masonry,true);
-    face(out,{front[3],front[2],back[2],back[3]},{0,1,0},1.f,Surface::Masonry);
-    face(out,{front[0],front[1],back[1],back[0]},{0,-1,0},.75f,Surface::Masonry);
+    face(out,{frontSide[0],backSide[0],backSide[3],frontSide[3]},{-1,0,0},.80f,Surface::Masonry,true);
+    if(chamfered){
+        // Four continuous, diagonal cut-stone faces. The main texture
+        // chart does not wrap through a false hard corner or duplicate
+        // a face under the quoin. Corner pigment follows the original
+        // restrained shaft palette.
+        face(out,{front[1],frontSide[1],frontSide[2],front[2]},{1,0,-1},.91f);
+        face(out,{backSide[1],back[1],back[2],backSide[2]},{1,0,1},.93f);
+        face(out,{back[0],backSide[0],backSide[3],back[3]},{-1,0,1},.87f);
+        face(out,{frontSide[0],front[0],front[3],frontSide[3]},{-1,0,-1},.86f);
+        const auto cap=[&](bool top){
+            const unsigned l=top?3:0,r=top?2:1;
+            const std::array<Point,8> p{{front[l],front[r],frontSide[r],backSide[r],
+                                         back[r],back[l],backSide[l],frontSide[l]}};
+            for(unsigned j=1;j+2<p.size();j+=2)
+                face(out,{p[0],p[j],p[j+1],p[j+2]},{0,top?1.f:-1.f,0},top?1.f:.75f,Surface::Masonry);
+        };
+        cap(true);cap(false);
+    }else{
+        face(out,{front[3],front[2],back[2],back[3]},{0,1,0},1.f,Surface::Masonry);
+        face(out,{front[0],front[1],back[1],back[0]},{0,-1,0},.75f,Surface::Masonry);
+    }
     constexpr std::array<Point,4> inward{{{0,1,0},{-1,0,0},{0,-1,0},{1,0,0}}};
     constexpr std::array<float,4> shade{.80f,.68f,.53f,.72f};
     for(unsigned i=0;i<4;i++){
@@ -62,6 +90,41 @@ inline std::vector<Face> shaft(float x){
     }
     face(out,recess,{0,0,-1},.23f,Surface::Flat);
     return out;
+}
+// The closing caps at the exact plinth/shaft and shaft/cornice
+// joins are completely buried. Keep them in the closed authoring
+// shell for validation, omit only these two planes on the chamfered
+// renderer/caster path. The slit liner is never on either plane.
+inline bool shaftVisibleFace(const Face& f) noexcept{
+    if(f.material!=Surface::Masonry||f.photo)return true;
+    const auto on=[&](float y){return std::all_of(f.p.begin(),f.p.end(),[&](Point p){return p.y==y;});};
+    return !on(shaftBottom)&&!on(shaftTop);
+}
+inline std::vector<Face> visibleShaft(float x,bool chamfered=false){
+    auto faces=shaft(x,chamfered);
+    if(chamfered)faces.erase(std::remove_if(faces.begin(),faces.end(),
+        [](const Face& f){return !shaftVisibleFace(f);}),faces.end());
+    return faces;
+}
+// Cutting the corners exposes four little triangular soffit areas
+// under the unchanged square cornice footprint. Close these new
+// exposed areas, rather than keeping a buried full shaft cap or
+// introducing a gap beneath the cornice. The lower plinth already
+// has an upward-facing top covering its newly exposed corners.
+using Shoulder=std::array<Point,3>;
+inline std::array<Shoulder,4> shaftShoulders(float x){
+    std::array<Shoulder,4> result{};
+    unsigned i=0;
+    for(float sx:{-1.f,1.f})for(float sz:{-1.f,1.f}){
+        const Point corner{x+sx*shaftHalf,shaftTop,gateZ+sz*shaftHalf};
+        // Match the original rectangle expression order exactly.
+        const float innerX=sx<0?x-shaftHalf+shaftChamfer:x+shaftHalf-shaftChamfer;
+        const float innerZ=sz<0?gateZ-shaftHalf+shaftChamfer:gateZ+shaftHalf-shaftChamfer;
+        const Point a{innerX,shaftTop,corner.z},b{corner.x,shaftTop,innerZ};
+        auto& q=result[i++];q={corner,a,b};
+        if(cross(q[2]-q[0],q[1]-q[0]).y>0.f)std::swap(q[1],q[2]);
+    }
+    return result;
 }
 // Original dressed stone mouldings. All footprints stay inside the
 // existing architectural envelope. Ring slopes shape the actual stone

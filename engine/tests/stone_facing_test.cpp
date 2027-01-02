@@ -123,6 +123,74 @@ int main(){
     split({{0,offset}},highMarks,base,photo);
     std::size_t exposed=0,rest=0;for(auto v:photo)exposed+=v.count;for(auto v:base)rest+=v.count;
     assert(exposed==84&&rest==84);
+    // Chamfered shaft replaces the original sharp corners with
+    // diagonal cut stone, retaining the aperture, seven photo
+    // panels and the original visual envelope.
+    unsigned chamferPhoto=0,chamferQuads=0;
+    for(float x:{-6.f,6.f}){
+        const auto prior=gate::shaft(x),next=gate::shaft(x,true);
+        assert(next.size()==gate::chamferedShaftFaces);closed(next,0,next.size());
+        const auto visible=gate::visibleShaft(x,true);
+        assert(visible.size()==16&&gate::visibleShaft(x).size()==prior.size());
+        unsigned hidden=0;for(const auto& f:next)if(!gate::shaftVisibleFace(f)){
+            ++hidden;
+            assert(std::all_of(f.p.begin(),f.p.end(),[&](auto p){return p.y==f.p[0].y&&
+                (p.y==gate::shaftBottom||p.y==gate::shaftTop)&&std::abs(p.x-x)<=gate::shaftHalf+.0001f&&
+                std::abs(p.z-gate::gateZ)<=gate::shaftHalf+.0001f;}));
+        }
+        assert(hidden==6);
+        const auto shoulders=gate::shaftShoulders(x);
+        float shoulderArea=0;
+        for(const auto& q:shoulders){
+            const auto n=gate::cross(q[2]-q[0],q[1]-q[0]);
+            assert(n.y<0&&n.x==0&&n.z==0);
+            shoulderArea-=n.y*.5f;
+            assert(q[0].y==gate::shaftTop&&q[1].y==gate::shaftTop&&q[2].y==gate::shaftTop);
+            assert(std::abs(std::abs(q[0].x-x)-gate::shaftHalf)<.0001f&&std::abs(std::abs(q[0].z-gate::gateZ)-gate::shaftHalf)<.0001f);
+            // The inner boundary must be the actual bevel's top edge.
+            unsigned shared=0;
+            const auto edgeMatch=[&](gate::Point a,gate::Point b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+            for(const auto& f:visible)if(f.outward.x!=0&&f.outward.z!=0){
+                for(unsigned j=0;j<4;++j){
+                    const auto a=f.p[j],b=f.p[(j+1)%4];
+                    shared+=(edgeMatch(a,q[1])&&edgeMatch(b,q[2]))||(edgeMatch(a,q[2])&&edgeMatch(b,q[1]));
+                }
+            }
+            assert(shared==1);
+        }
+        assert(std::abs(shoulderArea-2.f*gate::shaftChamfer*gate::shaftChamfer)<.0001f);
+
+        unsigned front=0,diag=0;float frontArea=0;
+        const auto same=[](const gate::Face& a,const gate::Face& b){
+            if(a.photo!=b.photo||a.material!=b.material||a.tint!=b.tint||
+               a.outward.x!=b.outward.x||a.outward.y!=b.outward.y||a.outward.z!=b.outward.z)return false;
+            for(unsigned j=0;j<4;++j)if(a.p[j].x!=b.p[j].x||a.p[j].y!=b.p[j].y||a.p[j].z!=b.p[j].z)return false;
+            return true;
+        };
+        // Slit recess and its four lining panels remain exactly seated.
+        for(unsigned j=1;j<=5;++j)assert(same(prior[prior.size()-j],next[next.size()-j]));
+        for(const auto& f:next){
+            chamferPhoto+=f.photo;++chamferQuads;
+            if(f.photo&&f.outward.z<0){
+                ++front;const auto a=gate::cross(f.p[2]-f.p[0],f.p[1]-f.p[0]),b=gate::cross(f.p[3]-f.p[0],f.p[2]-f.p[0]);
+                frontArea+=(std::sqrt(gate::dot(a,a))+std::sqrt(gate::dot(b,b)))*.5f;
+            }
+            if(f.outward.x!=0&&f.outward.z!=0){
+                assert(!f.photo&&f.material==Surface::CutStone);++diag;
+                const auto a=gate::cross(f.p[2]-f.p[0],f.p[1]-f.p[0]);
+                assert(std::abs(std::abs(a.x)-std::abs(a.z))<.00002f&&a.y==0.f);
+            }
+            for(auto p:f.p){
+                assert(std::abs(p.x-x)<=gate::shaftHalf+.0001f&&std::abs(p.z-gate::gateZ)<=gate::shaftHalf+.0001f);
+                assert(p.y>=gate::shaftBottom&&p.y<=gate::shaftTop);
+            }
+        }
+        const float expected=2*(gate::shaftHalf-gate::shaftChamfer)*(gate::shaftTop-gate::shaftBottom)
+            -2*gate::slitHalf*(gate::slitTop-gate::slitBottom);
+        assert(front==4&&diag==4&&std::abs(frontArea-expected)<.0001f);
+    }
+    assert(chamferPhoto*6==gate::shaftPhotoVertices&&chamferQuads==44);
+    std::cout<<"Chamfered tower shafts: closed 44 authoring quads, 12 buried caps omitted, 8 diagonal stone faces and 8 cornice shoulder closures, exact slit and 84 photo vertices PASS\n";
     const auto stones=gate::arch();
     assert(stones.size()==gate::coreFaces+gate::segments*gate::wedgeFaces);
     closed(stones,0,gate::coreFaces);
