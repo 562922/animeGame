@@ -942,7 +942,7 @@ varying mediump float vDepth;
         (f+n)/(f-n)*z-2.0*f*n/(f-n),z);
     vDepth=z;
 })GLSL";}
-inline std::string grassFragment(bool lighting=false,bool sky=false,bool pigment=false){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+(sky?"#define AINCRAD_GRASS_SKY 1\n":"")+(pigment?"#define AINCRAD_BLADE_PIGMENT 1\n":"")+precision+R"GLSL(uniform sampler2D uShadowMap;
+inline std::string grassFragment(bool lighting=false,bool sky=false,bool pigment=false,bool linearAerial=true){return std::string(lighting?"#define AINCRAD_BLADE_LIGHT 1\n":"")+(sky?"#define AINCRAD_GRASS_SKY 1\n":"")+(pigment?"#define AINCRAD_BLADE_PIGMENT 1\n":"")+(linearAerial&&!pigment?"#define AINCRAD_LINEAR_GRASS_AERIAL 1\n":"")+precision+R"GLSL(uniform sampler2D uShadowMap;
 #ifdef AINCRAD_BLADE_PIGMENT
 uniform sampler2D uBladePigment;
 varying mediump vec2 vBladeUv;
@@ -990,13 +990,31 @@ float visibility(vec3 L){
 #ifdef AINCRAD_BLADE_LIGHT
     // Interpolated directional leaf response; preserve the existing
     // shadow lookup and root-to-tip pigment.
-    vec3 srgb=sqrt(max(base*(GRASS_AMBIENT+visibility(L)*vBladeSun),vec3(0.0)));
+    vec3 linearLight=max(base*(GRASS_AMBIENT+visibility(L)*vBladeSun),vec3(0.0));
 #else
     float direct=L.y*visibility(L);
     // Leaf roots and tips have original tonal variation; a softly
     // upward diffuse normal avoids metallic specular and extra samplers.
-    vec3 srgb=sqrt(max(base*(GRASS_AMBIENT+direct*vec3(.94,.85,.64)),vec3(0.0)));
+    vec3 linearLight=max(base*(GRASS_AMBIENT+direct*vec3(.94,.85,.64)),vec3(0.0));
 #endif
+#if defined(AINCRAD_LINEAR_GRASS_AERIAL) && defined(GL_FRAGMENT_PRECISION_HIGH)
+    // In clear-aerial mode the existing grass light is already linear.
+    // Applying sqrt and immediately squaring it again before mixing
+    // with the squared horizon has no visual purpose. Keep exact
+    // optical density and horizon, resolve once after that mix.
+    // Optional photo-pigment and mediump fallback stay on the reference.
+    if(uAtmosphere==2){
+        float z=max(vDepth,0.0);
+        float optical=.0065*max(z-3.0,0.0)+.006*max(z-25.0,0.0);
+        if(optical>0.0){
+            const vec3 horizon=vec3(.65,.765,.82);
+            linearLight=mix(linearLight,horizon*horizon,1.0-exp(-optical));
+        }
+        gl_FragColor=vec4(sqrt(linearLight),1.0);
+        return;
+    }
+#endif
+    vec3 srgb=sqrt(linearLight);
 #ifdef AINCRAD_BLADE_PIGMENT
     // Relative source pigment: 128 is neutral, no alpha test, normal
     // or geometry change. Preserve instance palette and lighting.

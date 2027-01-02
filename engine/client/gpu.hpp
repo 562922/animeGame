@@ -2140,6 +2140,55 @@ public:
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);gl.UseProgram(program);
         return red>10&&green>10&&wrong==0&&image==reused&&changed>10&&check();
     }
+    // Render identical cached grass fragments before/after the linear
+    // aerial fusion, including the two exact optical breakpoints,
+    // low/high geometry, ordinary atmosphere and sky variants.
+    bool grassLinearAerialSmoke(){
+        if(!grassReady)return false;
+        begin(96,96);if(!scaledTarget(96,96))return false;
+        const GLuint prior=link(shaders::grassVertex(grassLighting,woodlandSky),
+            shaders::grassFragment(grassLighting,woodlandSky,false,false));
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        using Image=std::array<unsigned char,96*96*4>;
+        const auto render=[&](GLuint p,unsigned tier,float depth,int atmosphere,int meadow,std::uint8_t sky){
+            gl.UseProgram(p);const auto loc=[&](const char* name){return gl.GetUniformLocation(p,name);};
+            gl.Uniform3f(loc("uEye"),0,0,0);gl.Uniform3f(loc("uRight"),1,0,0);
+            gl.Uniform3f(loc("uUp"),0,1,0);gl.Uniform3f(loc("uForward"),0,0,1);
+            gl.Uniform2f(loc("uProjection"),1.72f,1.72f);gl.Uniform1f(loc("uWind"),.72f);
+            gl.Uniform1i(loc("uShadowQuality"),0);gl.Uniform1i(loc("uShadowMap"),2);
+            gl.Uniform1i(loc("uAtmosphere"),atmosphere);gl.Uniform1i(loc("uPhotoMeadow"),meadow);
+            gl.Uniform1i(loc("uGrassSky"),woodlandSky);
+            // Diagnostic projected size stays constant at greater
+            // depth, exercising enough sample pixels around each break.
+            const std::vector<dense_grass::Instance> sample{
+                {-.23f*depth,-.18f*depth,depth,1,0,.36f*depth,.46f*depth,106,145,62,sky},
+                {.23f*depth,-.18f*depth,depth,0,1,.36f*depth,.46f*depth,174,118,31,sky}
+            };
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            grassBatch(tier,sample,true,grassLighting);
+            Image image{};gl.ReadPixels(0,0,96,96,GL_RGBA,GL_UNSIGNED_BYTE,image.data());return image;
+        };
+        unsigned samples=0,covered=0,peak=0,controlPeak=0,mask=0,changed=0;
+        for(unsigned tier:{0u,1u})for(float depth:{1.5f,3.f,3.1f,12.f,25.f,25.1f,48.f})
+            for(int atm:{0,1,2})for(int meadow:{0,2})for(std::uint8_t sky:{std::uint8_t(118),std::uint8_t(255)}){
+                const auto a=render(prior,tier,depth,atm,meadow,sky),b=render(grassProgram,tier,depth,atm,meadow,sky);++samples;
+                for(std::size_t i=0;i<a.size();i+=4){
+                    const bool av=a[i]||a[i+1]||a[i+2],bv=b[i]||b[i+1]||b[i+2];
+                    covered+=av;mask+=av!=bv;
+                    for(unsigned c=0;c<4;c++){
+                        const unsigned d=unsigned(std::abs(int(a[i+c])-int(b[i+c])));peak=std::max(peak,d);
+                        if(atm!=2)controlPeak=std::max(controlPeak,d);
+                        changed+=d!=0;
+                    }
+                }
+            }
+        gl.UseProgram(program);gl.DeleteProgram(prior);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);
+        gl.Disable(GL_DEPTH_TEST);attributes(15);const bool clean=check();
+        std::cout<<"Grass linear aerial: "<<samples<<" GPU draws pairs, "<<covered<<" covered pixels; max channel difference="<<peak
+            <<"; other modes max="<<controlPeak<<"; changed channels="<<changed<<"; mask differences="<<mask<<"; clean="<<clean<<"\n";
+        return covered>20000&&peak<=1&&controlPeak==0&&mask==0&&clean;
+    }
     // Real shader A/B on identical template positions and instance bytes.
     // Lighting may change only existing covered pixels, not geometry,
     // wind displacement, tier prefix, or ground placement.

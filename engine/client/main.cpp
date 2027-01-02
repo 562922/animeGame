@@ -6405,6 +6405,7 @@ int main(int argc,char** argv){
                 }else{
                     if(smoke&&gpu->denseGrassAvailable()){
                         if(!gpu->denseGrassSmoke())throw std::runtime_error("Dense grass instancing readback failed");
+                        if(!gpu->grassLinearAerialSmoke())throw std::runtime_error("Grass linear aerial parity failed");
                         std::cout<<"Dense grass instance placement, color, cached redraw and wind readback: PASS\n";
                         if(gpu->bladeLightingAvailable()){
                             if(!gpu->grassLightSmoke())throw std::runtime_error("Blade lighting A/B readback failed");
