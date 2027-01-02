@@ -1372,7 +1372,7 @@ public:
     void init(const std::vector<Vertex>& low,const std::vector<Vertex>& high,
               const std::vector<Vertex>& lowCast,const std::vector<Vertex>& highCast,
               const std::vector<SpatialRange>& lowRanges,const std::vector<SpatialRange>& highRanges,
-              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false,bool staticIndex=false,bool foliageIndex=false,bool scenicMineralRequested=false,bool wideFoliageIndex=false,bool spreadGrassRequested=false,const grass_pigment::Asset* grassPigment=nullptr,bool bakedGrassPigment=false,bool sculptedClouds=false,bool scenicGrassRequested=false){
+              const std::vector<Vertex>& treeVertices,const std::vector<VegetationObject>& treeRanges,const GroundAsset* photoAsset=nullptr,const GroundAsset* meadowAsset=nullptr,const std::vector<Vertex>& leafMeshVertices={},const std::vector<leaf_cards::Object>& leafObjects={},const leaf_cards::Image* photoLeaves=nullptr,bool fullMeadow=false,bool splitMaterials=true,bool meadowPalette=true,bool bladeLighting=true,bool curvedTufts=true,bool weatherStone=false,bool microfacetMetal=false,bool forgeDetail=false,bool terrainSpecialization=false,bool hammered=true,bool pebbled=true,bool scenicDetail=false,bool woodlandSkyRequested=false,bool fineGrassRequested=false,bool terrainShadowReject=false,bool fastMeadowFrame=false,bool seamlessGrassRequested=false,bool rootContactRequested=true,bool bilinearShadow=false,bool fineLeaf=false,bool staticIndex=false,bool foliageIndex=false,bool scenicMineralRequested=false,bool wideFoliageIndex=false,bool spreadGrassRequested=false,const grass_pigment::Asset* grassPigment=nullptr,bool bakedGrassPigment=false,bool sculptedClouds=false,bool scenicGrassRequested=false,bool veinedCanopy=true){
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
@@ -1448,7 +1448,7 @@ public:
             gl.GenerateMipmap(GL_TEXTURE_2D);
         }
         gl.ActiveTexture(GL_TEXTURE5);gl.GenTextures(1,&canopyTexture);gl.BindTexture(GL_TEXTURE_2D,canopyTexture);
-        const auto canopy=flora::makeCanopyTexture();
+        const auto canopy=flora::makeCanopyTexture(veinedCanopy);
         gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,flora::canopyTextureSize,flora::canopyTextureSize,0,GL_RGBA,GL_UNSIGNED_BYTE,canopy.data());
         gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
         gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
@@ -3112,6 +3112,55 @@ public:
         }
         gl.Uniform1i(detail,0);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         return changed>500&&high-low>15&&check();
+    }
+    // Compare both real texture variants in the ordinary environment
+    // shader. Keep opacity, all geometry and all non-canopy paths fixed.
+    bool canopyPigmentSmoke(bool liveVeined){
+        begin(96,96);if(!scaledTarget(96,96))return false;
+        GLuint other{};gl.GenTextures(1,&other);
+        gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,other);
+        const auto tile=flora::makeCanopyTexture(!liveVeined);
+        gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,flora::canopyTextureSize,flora::canopyTextureSize,0,GL_RGBA,GL_UNSIGNED_BYTE,tile.data());
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+        gl.GenerateMipmap(GL_TEXTURE_2D);gl.ActiveTexture(GL_TEXTURE0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        gl.UseProgram(program);gl.Uniform1i(shadowQuality,0);
+        gl.Uniform3f(eye,0,2,0);gl.Uniform3f(right,1,0,0);gl.Uniform3f(up,0,0,1);
+        gl.Uniform3f(forward,0,-1,0);gl.Uniform2f(projection,1,1);
+        using Image=std::array<unsigned char,96*96*4>;
+        const auto read=[&](GLuint texture,float material,int tier,float repeat){
+            gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,texture);gl.ActiveTexture(GL_TEXTURE0);
+            const Vertex a{-2,0,-2,0,1,0,.4f,.65f,.3f,1,0,0,material,.85f},
+                b{2,0,-2,0,1,0,.4f,.65f,.3f,1,repeat,0,material,.85f},
+                c{2,0,2,0,1,0,.4f,.65f,.3f,1,repeat,repeat,material,.85f},
+                d{-2,0,2,0,1,0,.4f,.65f,.3f,1,0,repeat,material,.85f};
+            upload(stream,{a,b,c,a,c,d},GL_STREAM_DRAW);
+            gl.Uniform1i(detail,tier);gl.ClearColor(0,0,0,0);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            gl.DrawArrays(GL_TRIANGLES,0,6);
+            Image image{};gl.ReadPixels(0,0,96,96,GL_RGBA,GL_UNSIGNED_BYTE,image.data());return image;
+        };
+        unsigned changed=0,mask=0,controlPeak=0,pairs=0;
+        for(float repeat:{.5f,1.f,2.f})for(int tier:{0,1,2})for(auto material:{Surface::Canopy,Surface::Bark}){
+            const auto a=read(canopyTexture,float(material),tier,repeat),b=read(other,float(material),tier,repeat);++pairs;
+            for(std::size_t k=0;k<a.size();k+=4){
+                const bool av=a[k]||a[k+1]||a[k+2],bv=b[k]||b[k+1]||b[k+2];
+                mask+=av!=bv;
+                const auto delta=std::max({std::abs(int(a[k])-int(b[k])),std::abs(int(a[k+1])-int(b[k+1])),
+                    std::abs(int(a[k+2])-int(b[k+2]))});
+                if(material==Surface::Canopy&&tier!=0)changed+=delta>3;
+                else controlPeak=std::max(controlPeak,unsigned(delta));
+                if(a[k+3]!=b[k+3])++mask;
+            }
+        }
+        gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,canopyTexture);gl.ActiveTexture(GL_TEXTURE0);
+        gl.DeleteTextures(1,&other);gl.Uniform1i(detail,0);
+        gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        const bool clean=check();std::cout<<"Canopy pigment: "<<pairs<<" actual draw pairs, "<<changed
+            <<" changed pixels >3; noncanopy/Low max="<<controlPeak<<"; mask differences="<<mask<<"; clean="<<clean<<"\n";
+        return changed>2000&&controlPeak==0&&mask==0&&clean;
     }
     bool rockSmoke(){
         begin(64,64);if(!scaledTarget(64,64))return false;

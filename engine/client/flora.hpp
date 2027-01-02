@@ -92,11 +92,12 @@ inline void fringe(std::vector<Face>& out,Point center,Point radius,Rgb base,std
 // A tileable original leaf-litter pattern for the crown shells, with
 // elliptical tapered overlapping blades, fine central veins, and dark gaps.
 // It colors the surface, not its opacity: the fringe supplies real geometry.
-inline float canopyValue(float u,float v){
+inline std::array<float,3> canopyPigment(float u,float v,bool veined=false){
     constexpr int cells=9;
     const float px=u*cells,py=v*cells;
     const int ix=int(std::floor(px)),iy=int(std::floor(py));
-    float value=.20f,layer=-1.f;
+    std::array<float,3> value=veined?std::array<float,3>{.12f,.13f,.16f}:std::array<float,3>{.20f,.20f,.20f};
+    float layer=-1.f;
     for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
         const int x=ix+dx,y=iy+dy;
         for(unsigned j=0;j<2;j++){
@@ -110,7 +111,13 @@ inline float canopyValue(float u,float v){
             const float s=(qx*std::cos(a)+qy*std::sin(a))/rx;
             const float t=(-qx*std::sin(a)+qy*std::cos(a))/ry;
             if(std::abs(s)>=1.f)continue;
-            const float width=1.f-s*s;
+            float width=1.f-s*s;
+            if(veined){
+                // A little serration at the margin, not a high-frequency
+                // screen-space effect. This is baked at texture creation.
+                const float tooth=.5f+.5f*std::cos((s+1.f)*pi*9.f);
+                width*=1.f-.075f*tooth;
+            }
             if(std::abs(t)>=width)continue;
             const float z=lattice(x,y,cells,cells,917+salt);
             if(z<layer)continue;
@@ -118,19 +125,47 @@ inline float canopyValue(float u,float v){
             const float border=std::clamp((width-std::abs(t))*5.f,0.f,1.f);
             const float vein=std::max(0.f,1.f-std::abs(t)*22.f)*width;
             const float color=.51f+.34f*lattice(x,y,cells,cells,63+salt);
-            value=std::clamp(color*(.72f+.28f*border)+.15f*vein,0.f,1.f);
+            const float plain=std::clamp(color*(.72f+.28f*border)+.15f*vein,0.f,1.f);
+            if(!veined){value={plain,plain,plain};continue;}
+            // The blade is not a flat painted ellipse: darkened rim,
+            // central fold and branching, tapered secondary veins.
+            // The staggered slant travels toward the leaf tip.
+            const float side=std::abs(t),phase=(s-.48f*side)*3.5f+.25f;
+            const float distance=std::abs(phase-std::floor(phase+.5f));
+            const float rib=std::max(0.f,1.f-11.f*distance)*
+                std::clamp((width-side)*4.f,0.f,1.f)*std::clamp(side*4.f,0.f,1.f);
+            const float fold=.045f*t/std::max(width,.001f);
+            const float lamina=color*(.62f+.39f*border)+.18f*vein+.075f*rib+fold;
+            const float hue=lattice(x,y,cells,cells,1993+salt)-.5f;
+            // Independent channels modulate the existing warm/cool
+            // palette without any new lookup or shader arithmetic.
+            value={std::clamp(lamina+.11f*hue+.025f*vein,0.f,1.f),
+                   std::clamp(lamina-.025f*hue+.035f*rib,0.f,1.f),
+                   std::clamp(lamina-.10f*hue-.035f*border,0.f,1.f)};
         }
+    }
+    if(veined){
+        // Crown-scale variation survives coarse mip levels. Separate
+        // clusters of shaded mature foliage and warmer new growth,
+        // rather than reducing every distant shell to one flat color.
+        const float broad=periodicNoise(u,v,2,2,18073)-.5f;
+        const float patch=periodicNoise(u,v,3,3,19639)-.5f;
+        const float tone=.62f*broad+.19f*patch+.072f;
+        value[0]=std::clamp(value[0]+tone*1.10f,0.f,1.f);
+        value[1]=std::clamp(value[1]+tone*.90f,0.f,1.f);
+        value[2]=std::clamp(value[2]+tone*.60f,0.f,1.f);
     }
     return value;
 }
+inline float canopyValue(float u,float v){return canopyPigment(u,v)[0];}
 inline constexpr int canopyTextureSize=256;
-inline std::vector<std::uint8_t> makeCanopyTexture(){
+inline std::vector<std::uint8_t> makeCanopyTexture(bool veined=false){
     std::vector<std::uint8_t> texels(std::size_t(canopyTextureSize)*canopyTextureSize*4);
     for(int y=0;y<canopyTextureSize;y++)for(int x=0;x<canopyTextureSize;x++){
-        const float value=canopyValue((x+.5f)/canopyTextureSize,(y+.5f)/canopyTextureSize);
-        const auto v=std::uint8_t(std::lround(value*255.f));
+        const auto value=canopyPigment((x+.5f)/canopyTextureSize,(y+.5f)/canopyTextureSize,veined);
         const auto p=(std::size_t(y)*canopyTextureSize+x)*4;
-        texels[p]=texels[p+1]=texels[p+2]=v;texels[p+3]=255;
+        for(unsigned c=0;c<3;c++)texels[p+c]=std::uint8_t(std::lround(value[c]*255.f));
+        texels[p+3]=255;
     }
     return texels;
 }

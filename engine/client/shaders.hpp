@@ -670,7 +670,7 @@ vec3 reliefNormal(vec3 n,float material){
         surface*=vec3(.83,.87,.80);
     }
     else if(uDetail!=0&&material>9.5&&material<10.5){
-        float leaf=texture2D(uCanopy,vMaterial.xy).r;
+        vec3 leaf=texture2D(uCanopy,vMaterial.xy).rgb;
         surface*=mix(vec3(.59,.64,.63),vec3(1.24,1.18,1.04),leaf);
     }
 #endif
@@ -1115,7 +1115,7 @@ varying mediump float vDepth;
     vec3 n=normalize(vNormal),L=normalize(vec3(-.42,.82,-.27));
     vec3 surface=vColor.rgb;
     if(vColor.a>.5){
-        float leaf=texture2D(uCanopy,vUv).r;
+        vec3 leaf=texture2D(uCanopy,vUv).rgb;
         surface*=mix(vec3(.59,.64,.63),vec3(1.24,1.18,1.04),leaf);
     }else{
         float bark=texture2D(uMaterials,vUv).a;

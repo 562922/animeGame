@@ -57,5 +57,48 @@ int main(){
     assert(*mm.second-*mm.first>120);
     for(float u:{.013f,.39f,.87f})for(float v:{.081f,.52f,.985f})
         assert(std::abs(canopyValue(u,v)-canopyValue(u+1,v-1))<.0001f);
+    const auto veined=makeCanopyTexture(true);
+    assert(veined==makeCanopyTexture(true)&&veined.size()==tile.size());
+    std::array<double,3> mean{},original{},sq{},originalSq{};
+    unsigned distinct=0,changed=0;
+    for(std::size_t i=0;i<tile.size();i+=4){
+        assert(tile[i+3]==255&&veined[i+3]==255);
+        distinct+=veined[i]!=veined[i+1]||veined[i+1]!=veined[i+2];
+        changed+=veined[i]!=tile[i]||veined[i+1]!=tile[i+1]||veined[i+2]!=tile[i+2];
+        for(unsigned c=0;c<3;c++){
+            const double v=veined[i+c]/255.,o=tile[i+c]/255.;
+            mean[c]+=v;original[c]+=o;sq[c]+=v*v;originalSq[c]+=o*o;
+        }
+    }
+    const double count=double(tile.size()/4);
+    for(unsigned c=0;c<3;c++){
+        mean[c]/=count;original[c]/=count;
+        assert(std::abs(mean[c]-original[c])<.05);
+        assert(sq[c]/count-mean[c]*mean[c]>originalSq[c]/count-original[c]*original[c]);
+    }
+    assert(distinct>50000&&changed>50000);
+    // A coarse box-filtered mip must retain meaningful broad tonal
+    // structure, not only detail that vanishes at ordinary distance.
+    std::array<double,3> coarse{},oldCoarse{};
+    constexpr int block=32,coarseSize=canopyTextureSize/block;
+    for(int by=0;by<coarseSize;by++)for(int bx=0;bx<coarseSize;bx++){
+        std::array<double,3> a{},b{};
+        for(int y=0;y<block;y++)for(int x=0;x<block;x++){
+            const auto k=std::size_t((by*block+y)*canopyTextureSize+bx*block+x)*4;
+            for(unsigned c=0;c<3;c++){a[c]+=veined[k+c]/255.;b[c]+=tile[k+c]/255.;}
+        }
+        for(unsigned c=0;c<3;c++){
+            const double v=a[c]/(block*block)-mean[c],o=b[c]/(block*block)-original[c];
+            coarse[c]+=v*v;oldCoarse[c]+=o*o;
+        }
+    }
+    for(unsigned c=0;c<3;c++)assert(coarse[c]>oldCoarse[c]*1.5);
+
+    for(float u:{.013f,.39f,.87f})for(float v:{.081f,.52f,.985f}){
+        const auto a=canopyPigment(u,v,true),b=canopyPigment(u+1,v-1,true);
+        for(unsigned c=0;c<3;c++)assert(std::isfinite(a[c])&&a[c]>=0.f&&a[c]<=1.f&&std::abs(a[c]-b[c])<.0001f);
+    }
+    std::cout<<"Veined canopy: exact size/opacity; "<<distinct<<" chromatic and "<<changed
+        <<" changed texels; increased variance, bounded mean, periodic deterministic tile PASS\n";
     std::cout<<"Deterministic tree geometry, normal, shadow and detail budgets passed ("<<broadleaf(7,Detail::High).size()<<"/"<<broadleaf(7,Detail::Low).size()<<"/"<<broadleaf(7,Detail::Distant).size()<<" triangles)\n";
 }
