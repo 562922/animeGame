@@ -458,6 +458,34 @@ int main(){
     std::cout<<"128px natural atlas: "<<lowPartial<<" -> "<<highPartial
         <<" partial coverage samples; "<<differing<<" changed downsampled texels; same extents and deterministic source PASS\n";
     auto invalidHigh=high;invalidHigh.tile=64;assert(!forest_impostor::validAtlas(invalidHigh));
+    // Compare actual production color/normal impostor texels on both
+    // resolutions; only broadleaf pigment may change.
+    for(const auto* refined:{&natural,&high}){
+        const auto reference=forest_impostor::makeAtlas(t,true,refined->tile==forest_impostor::highTileSize,false);
+        assert(forest_impostor::validAtlas(reference)&&reference.rgba[1]==refined->rgba[1]);
+        assert(reference.tile==refined->tile&&reference.rgba[0].size()==refined->rgba[0].size());
+        for(unsigned type=0;type<2;++type){
+            const auto a=reference.extent[type],b=refined->extent[type];
+            assert(a.halfWidth==b.halfWidth&&a.bottom==b.bottom&&a.top==b.top);
+        }
+        unsigned changed=0,largest=0;
+        const auto count=refined->rgba[0].size()/4;
+        for(std::size_t pixel=0;pixel<count;++pixel){
+            const auto offset=pixel*4;
+            assert(reference.rgba[0][offset+3]==refined->rgba[0][offset+3]);
+            bool different=false;
+            for(unsigned c=0;c<3;++c){
+                const unsigned before=reference.rgba[0][offset+c],after=refined->rgba[0][offset+c];
+                assert(after<=before);
+                different|=after!=before;largest=std::max(largest,before-after);
+            }
+            if(different){assert(pixel<count/2&&reference.rgba[0][offset+3]!=0);++changed;}
+        }
+        assert(changed>500&&largest>=10&&largest<=50);
+        std::cout<<"Crown depth atlas "<<refined->tile<<": "<<changed
+            <<" broadleaf pigment texels, max channel "<<largest
+            <<"; exact normals, coverage, conifer, dimensions PASS\n";
+    }
     auto invalid=atlas;invalid.rgba[1][3]=255;assert(!forest_impostor::validAtlas(invalid));
     // Aligned 64/128 tiles mip independently through a 1x1 tile.
     // Premultiplication keeps transparent colors zero and both alpha fields

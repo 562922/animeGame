@@ -239,7 +239,60 @@ void checkWoodlandPlots(){
         <<"; slope "<<minSlope<<"; minimum separation "<<minPair<<"; conservative boulder gap "<<minClear
         <<"; "<<contacts<<" basal samples no hovering; maximum center sink "<<maxSink<<" m, maximum ground offset "<<maxRootGap<<" m PASS\n";
 }
+void checkCrownDepth(){
+    const CrownRegion low{{0,3,0},{1,1,1}},upper{{0,4,0},{1,1,1}},
+        lateral{{3,3,0},{1,1,1}},remote{{0,20,0},{1,1,1}};
+    assert(crownSkyLoss(low,upper)>.25f);
+    assert(crownSkyLoss(upper,low)==0.f&&crownSkyLoss(low,lateral)==0.f);
+    assert(crownSkyLoss(low,remote)<crownSkyLoss(low,upper));
+    // Nearby detail must not darken principal crowns. Synthetic lobe and
+    // leaf ranges exercise the exact same field used by all three tiers.
+    std::vector<Face> plain(4),detailed(4),cards(5);
+    for(auto& f:plain)f.color={100,120,80};
+    detailed=plain;for(auto& f:cards)f.color={100,120,80};
+    auto first=low,second=upper,extra=upper;
+    first.major=second.major=true;first.first=0;first.last=1;first.cardFirst=1;first.cardLast=2;
+    second.first=1;second.last=2;second.cardFirst=2;second.cardLast=3;
+    extra.major=false;extra.first=2;extra.last=3;extra.cardFirst=3;extra.cardLast=4;
+    bakeCrownDepth(plain,nullptr,{first,second});
+    bakeCrownDepth(detailed,&cards,{first,second,extra});
+    assert(plain[0].color==detailed[0].color&&plain[1].color==detailed[1].color);
+    assert(detailed[0].color==cards[1].color&&detailed[1].color==cards[2].color);
+    assert(detailed[2].color==cards[3].color);
+    const Rgb original{100,120,80};
+    assert(plain[0].color!=original&&plain[1].color==original);
+    assert(cards.front().color==original&&cards.back().color==original&&detailed.back().color==original);
+    unsigned crowns=0,cardFaces=0,wood=0,changed=0,maxDelta=0;
+    for(unsigned seed: {0u,7u,100u,163u,638u,9999u,0xffffffffu})
+    for(auto tier:{Detail::Distant,Detail::Low,Detail::High})for(bool airy:{false,true}){
+        std::vector<Face> oldCards,newCards;
+        const auto old=organicBroadleaf(seed,tier,&oldCards,airy,true,true,false);
+        auto refined=organicBroadleaf(seed,tier,&newCards,airy,true,true,true);
+        const auto verify=[&](const std::vector<Face>& a,std::vector<Face>& b,bool cards){
+            assert(a.size()==b.size());
+            for(unsigned i=0;i<a.size();++i){
+                const auto& x=a[i];auto& y=b[i];
+                if(x.surface==Surface::Bark){assert(!cards&&sameFace(x,y));++wood;continue;}
+                cards?++cardFaces:++crowns;
+                if(x.color!=y.color)++changed;
+                for(unsigned k=0;k<3;++k){
+                    assert(y.color[k]<=x.color[k]);
+                    const unsigned delta=unsigned(x.color[k]-y.color[k]);
+                    maxDelta=std::max(maxDelta,delta);
+                    assert(float(y.color[k])>=float(x.color[k])*.65f-.5f);
+                }
+                y.color=x.color;assert(sameFace(x,y));
+            }
+        };
+        verify(old,refined,false);verify(oldCards,newCards,true);
+    }
+    assert(crowns>10000&&cardFaces>5000&&wood>1000&&changed>9000&&maxDelta>=15&&maxDelta<=50);
+    std::cout<<"Crown depth: "<<crowns<<" opaque foliage, "<<cardFaces<<" card faces, "<<wood
+        <<" exact wood faces, "<<changed<<" pigment changes, max channel "<<maxDelta
+        <<"; all positions, normals, UVs, topology, caster flags exact PASS\n";
+}
 int main(){
+    checkCrownDepth();
     checkWoodlandPlots();
     checkTreeForms();
     for(unsigned i=0;i<128;i++){checkRoot(hash(i*19731u));checkBranches(hash(i*19731u));}

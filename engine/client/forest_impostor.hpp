@@ -87,9 +87,9 @@ inline std::vector<flora::Face> bakeConifer(std::uint32_t seed){
         tint(green,1.13f),seed+9471,2);
     return faces;
 }
-inline std::vector<distant_forest::Vertex> naturalBakeMesh(const distant_forest::Templates& t,unsigned variant){
+inline std::vector<distant_forest::Vertex> naturalBakeMesh(const distant_forest::Templates& t,unsigned variant,bool bakedCrownDepth=true){
     using namespace flora;
-    const auto faces=variant==0?organicBroadleaf(4137,Detail::High):bakeConifer(7139);
+    const auto faces=variant==0?organicBroadleaf(4137,Detail::High,nullptr,false,true,true,bakedCrownDepth):bakeConifer(7139);
     float inputRadius=0,inputTop=0,referenceRadius=0,referenceLow=0,referenceTop=0;
     for(const auto& f:faces)for(const auto p:f.points){
         inputRadius=std::max(inputRadius,std::hypot(p.x,p.z));inputTop=std::max(inputTop,p.y);
@@ -114,7 +114,7 @@ inline std::vector<distant_forest::Vertex> naturalBakeMesh(const distant_forest:
     }
     return out;
 }
-inline Atlas makeAtlas(const distant_forest::Templates& t,bool natural=false,bool high=false){
+inline Atlas makeAtlas(const distant_forest::Templates& t,bool natural=false,bool high=false,bool bakedCrownDepth=true){
     Atlas result;result.tile=high?highTileSize:tileSize;
     const int tile=result.tile,atlas=result.size();
     for(auto& m:result.rgba)m.resize(std::size_t(atlas)*atlas*4);
@@ -124,7 +124,7 @@ inline Atlas makeAtlas(const distant_forest::Templates& t,bool natural=false,boo
     std::vector<Sample> samples(std::size_t(res)*res);
     for(unsigned type=0;type<2;type++){
         const auto e=extent(t,type);result.extent[type]=e;
-        const auto rich=natural?naturalBakeMesh(t,type):std::vector<distant_forest::Vertex>{};
+        const auto rich=natural?naturalBakeMesh(t,type,bakedCrownDepth):std::vector<distant_forest::Vertex>{};
         const auto& mesh=natural?rich:t.meshes[type*3+1];
         for(unsigned angle=0;angle<views;angle++){
             const float theta=2*flora::pi*angle/views,cs=std::cos(theta),sn=std::sin(theta);

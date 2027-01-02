@@ -204,7 +204,48 @@ inline void organicLobe(std::vector<Face>& out,Point center,Point radius,Rgb bas
         else{face(a,b,c,color);face(a,c,d,color);}
     }
 }
-inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::vector<Face>* cards=nullptr,bool airy=false,bool naturalRoots=true,bool connectedBranches=true){
+// Immutable crown pigment, derived from the authored ellipsoid layout.
+// Approximate the diffuse overhead sky blocked by neighbouring crowns.
+// Shade a whole lobe and its leaf fringe/cards consistently, without
+// per-fragment work or a false baked direct-light shadow.
+struct CrownRegion {
+    Point center{},radius{};
+    std::size_t first{},last{},cardFirst{},cardLast{};
+    bool major{};
+};
+inline float crownSkyLoss(const CrownRegion& a,const CrownRegion& b){
+    constexpr float maxLoss=.80f;
+    const Point d=b.center-a.center;
+    const float horizontal=(d.x*d.x)/((a.radius.x+b.radius.x)*(a.radius.x+b.radius.x))+
+        (d.z*d.z)/((a.radius.z+b.radius.z)*(a.radius.z+b.radius.z));
+    const float overlap=std::clamp(1.f-.70f*horizontal,0.f,1.f);
+    const float elevation=(d.y+.12f*b.radius.y)/(a.radius.y+b.radius.y);
+    const float vertical=std::clamp(elevation,0.f,1.f);
+    // Distant crowns subtend less of the hemisphere. Neighbouring
+    // elevated foliage has more influence than a lateral or lower lobe.
+    const float distance=1.f/(1.f+.32f*elevation*elevation);
+    return maxLoss*overlap*vertical*distance;
+}
+inline Rgb crownDepthColor(Rgb c,float loss){
+    const float shade=std::clamp(loss,0.f,.48f);
+    const std::array<float,3> multipliers{1.f-.72f*shade,1.f-.61f*shade,1.f-.28f*shade};
+    for(unsigned k=0;k<3;++k)c[k]=std::uint8_t(std::lround(float(c[k])*multipliers[k]));
+    return c;
+}
+inline void bakeCrownDepth(std::vector<Face>& mesh,std::vector<Face>* cards,
+                           const std::vector<CrownRegion>& regions){
+    for(std::size_t i=0;i<regions.size();++i){
+        const auto& a=regions[i];
+        float sky=1.f;
+        for(std::size_t j=0;j<regions.size();++j)if(j!=i&&regions[j].major)
+            sky*=1.f-crownSkyLoss(a,regions[j]);
+        const float loss=std::min(.48f,1.f-sky);
+        for(std::size_t k=a.first;k<a.last;++k)mesh[k].color=crownDepthColor(mesh[k].color,loss);
+        if(cards)for(std::size_t k=a.cardFirst;k<a.cardLast;++k)
+            (*cards)[k].color=crownDepthColor((*cards)[k].color,loss);
+    }
+}
+inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::vector<Face>* cards=nullptr,bool airy=false,bool naturalRoots=true,bool connectedBranches=true,bool bakedCrownDepth=true){
     const bool high=detail==Detail::High,far=detail==Detail::Distant;
     const bool porous=airy&&cards&&!far;
     std::vector<Face> out;out.reserve(high?organicHighBudget:far?organicFarBudget:organicLowBudget);
@@ -228,19 +269,31 @@ inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::
         smoothTube(out,root,bend*.42f,.105f,.18f,6,bark,seed+i*19+45);
     }
     const int sides=high?9:far?5:7,rings=high?4:3;
+    std::vector<CrownRegion> regions;if(bakedCrownDepth)regions.reserve(high?18u:far?6u:12u);
+    // Only the six principal lobes obstruct sky, since those are shared
+    // by all LODs and by solid/airy crowns. Secondary lobes receive the
+    // same field but do not darken high tiers merely for having detail.
+    const auto startRegion=[&](Point p,Point r,bool major){return CrownRegion{p,r,out.size(),0,cards?cards->size():0,0,major};};
+    const auto finishRegion=[&](CrownRegion region){
+        if(bakedCrownDepth){region.last=out.size();region.cardLast=cards?cards->size():0;regions.push_back(region);}
+    };
     const auto clusterMain=[&](Point p,Point r,Rgb c,std::uint32_t h){
+        const auto region=startRegion(p,r,true);
         // The photo-only variant uses a smaller interior scaffold and
         // additional offset leaf sprays in the inner/outer crown shell.
         organicLobe(out,p,porous?r*(high?.62f:.80f):r,c,h,porous&&!high?5:sides,porous&&high?3:rings);
         if(high&&!porous)fringe(out,p,r,c,h+481,9);
         if(cards&&!far)leaf_cards::cluster(*cards,p,r,c,h+991,
             porous?(high?18u:8u):(high?leaf_cards::highSprays:leaf_cards::lowSprays),porous);
+        finishRegion(region);
     };
     const auto clusterSmall=[&](Point p,Point r,Rgb c,std::uint32_t h){
         if(far)return;
+        const auto region=startRegion(p,r,false);
         organicLobe(out,p,porous?r*(high?.57f:.77f):r,c,h,high?7:porous?5:6,high&&!porous?4:3);
         if(high&&!porous)fringe(out,p,r,c,h+781,5);
         if(cards&&(high||porous))leaf_cards::cluster(*cards,p,r,c,h+971,porous?(high?8u:3u):leaf_cards::smallSprays,porous);
+        finishRegion(region);
     };
     // A principal elevated crown; small offset lobes create irregular
     // leaf edges rather than one geometric sphere.
@@ -273,6 +326,7 @@ inline std::vector<Face> organicBroadleaf(std::uint32_t seed,Detail detail,std::
             clusterSmall(lobe,{(high?.52f+.12f*random(h+82+j):.80f)*spread,.58f*height,(high?.56f:.80f)*spread},tint(c,.96f+.10f*random(h+101+j)),h+60+j*13);
         }
     }
+    if(bakedCrownDepth)bakeCrownDepth(out,cards,regions);
     return out;
 }
 } // namespace aincrad_render::flora
