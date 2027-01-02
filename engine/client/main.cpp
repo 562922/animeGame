@@ -849,11 +849,55 @@ public:
             {.65f,.265f,.282f,.01f},{.82f,.185f,.212f,.08f},{1.02f,.128f,.133f,.14f},
             {1.15f,.134f,.107f,.16f},{1.18f,0,0,.16f}},natural);
     }
+    // One closed longitudinal contour replaces the overlapping torso
+    // and head caps. Keep the authored rump/shoulder rings and the exact
+    // muzzle/cheek cross sections. The old head's center was .62 m,
+    // translated here to the shared .60 m torso frame.
+    static Sculpt makeBoarContour(bool full,bool large){
+        const Color fur=large?Color{111,72,59,255}:Color{85,72,57,255};
+        aincrad_render::IndexedMesh local;
+        ModelBuilder builder(local,{0,0},0.f,1.f,full);
+        const Basis forward{{1,0,0},{0,0,1},{0,-1,0}};
+        builder.profile({0,0,0},forward,fur,Surface::Fur,
+            {{-.83f,0,0,.05f},{-.74f,.24f,.26f,.04f},{-.49f,.33f,.34f,.02f},
+             {-.10f,.36f,.36f,-.01f},{.29f,.39f,.43f,-.065f},
+             {.48f,.27f,.30f,-.04f},{.65f,.265f,.282f,-.01f},
+             {.82f,.185f,.212f,.06f},{1.02f,.128f,.133f,.12f},
+             {1.15f,.134f,.107f,.14f},{1.18f,0,0,.14f}},true);
+        const unsigned sectors=full?10u:6u,stride=sectors+1;
+        const auto& circle=aincrad_render::profileCircle(sectors);
+        constexpr std::array<float,11> flankWeight{{0.f,.22f,.70f,1.f,.80f,.12f,0.f,0.f,0.f,0.f,0.f}};
+        Sculpt shape;shape.v.reserve(local.vertices.size());shape.f.reserve(local.indices.size()/3);
+        const auto channel=[](float x){return Uint8(std::lround(std::clamp(x,0.f,255.f)));};
+        for(unsigned i=0;i<local.vertices.size();++i){
+            const auto& v=local.vertices[i];
+            const unsigned row=i/stride,j=i%stride;
+            const auto& c=circle[j];const bool pole=row==0||row==10;
+            const float top=pole?0.f:std::max(0.f,-c.sine),under=pole?0.f:std::max(0.f,c.sine);
+            const float flank=pole?0.f:c.cosine*c.cosine*flankWeight[row];
+            const float saddle=.075f*top*top*flankWeight[row],belly=.07f*under*under*flankWeight[row];
+            const float base=pole?.85f:c.coatFactor;
+            const float headTint=row<5?1.f:row==5?.955f:.91f;
+            const Color paint{channel(fur.r*headTint*(base+.23f*flank-saddle+belly*.42f)),
+                channel(fur.g*headTint*(base+.16f*flank-saddle+belly*.78f)),
+                channel(fur.b*headTint*(base+.085f*flank-saddle*.55f+belly)),255};
+            shape.v.push_back({{v.x,v.y,v.z},{v.nx,v.ny,v.nz},paint,{v.u*.5f,v.v*.5f}});
+        }
+        for(std::size_t i=0;i<local.indices.size();i+=3)
+            shape.f.push_back({local.indices[i],local.indices[i+1],local.indices[i+2]});
+        return shape;
+    }
+    void boarContour(float bob,bool large){
+        static const std::array<Sculpt,4> variants{{makeBoarContour(false,false),makeBoarContour(false,true),
+            makeBoarContour(true,false),makeBoarContour(true,true)}};
+        sculpt(variants[(detailed?2u:0u)+(large?1u:0u)],{0,.60f+bob,0},Surface::Fur);
+    }
     static aincrad_render::IndexedMesh boarHeadMesh(bool full){
-        aincrad_render::IndexedMesh head;
-        ModelBuilder builder(head,{0,0},0.f,1.f,full);
-        builder.boarHead(0.f,{85,72,57,255},Surface::Fur,true);
-        return head;
+        // Actual connected contour used for cheek/eyelid intersections.
+        aincrad_render::IndexedMesh contour;
+        ModelBuilder builder(contour,{0,0},0.f,1.f,full);
+        builder.boarContour(0.f,false);
+        return contour;
     }
     // Outer intersection of a side-facing ray with the actual head
     // triangles, not the continuous ellipse approximated by that mesh.
@@ -2065,7 +2109,7 @@ void playerModel(Mesh& mesh,const aincrad_render::DrawSnapshot& snapshot,bool de
     }
 }
 template<class Mesh>
-void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true,bool cache=true,bool fullGeometry=true,bool cuppedEars=true,bool recessedSnout=true,bool attachedEyes=true,bool clovenHooves=true,bool contactGait=true,bool authoredCoat=true){
+void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,bool natural=true,bool cache=true,bool fullGeometry=true,bool cuppedEars=true,bool recessedSnout=true,bool attachedEyes=true,bool clovenHooves=true,bool contactGait=true,bool authoredCoat=true,bool continuousContour=true){
     const auto& pose=enemy.pose;
     const float scale=enemy.maxHp>40?1.32f:1.f;
     const Color fur=enemy.maxHp>40?Color{111,72,59,255}:Color{85,72,57,255};
@@ -2078,8 +2122,12 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,b
     // A continuous longitudinal body: narrow rump, high shoulder ridge,
     // wedge-shaped head, pronounced jowls, and broad flat snout.
     const Basis forward{{1,0,0},{0,0,1},{0,-1,0}};
-    m.boarBody(bob,fur,coat,natural,enemy.maxHp>40,authoredCoat);
-    m.boarHead(bob,fur,coat,natural);
+    const bool joined=natural&&authoredCoat&&continuousContour;
+    if(joined)m.boarContour(bob,enemy.maxHp>40);
+    else {
+        m.boarBody(bob,fur,coat,natural,enemy.maxHp>40,authoredCoat);
+        m.boarHead(bob,fur,coat,natural);
+    }
     const bool sculptSnout=detailed&&natural&&recessedSnout;
     if(sculptSnout)m.boarSnout(bob);
     else m.oval({0,.46f+bob,1.15f},{.145f,.103f,.045f},snout,Surface::Leather);
@@ -2123,9 +2171,9 @@ void boarModel(Mesh& mesh,const aincrad_render::DrawEnemy& enemy,bool detailed,b
             float t=float(i)/10.f,z=-.43f+.89f*t;
             // Interpolate the existing longitudinal dorsal silhouette.
             // Profile sectors have their uppermost vertices at sin(72°).
-            const auto top=[](float x){
-                constexpr std::array<float,4> pos{-.49f,-.10f,.29f,.52f};
-                constexpr std::array<float,4> y{.9034f,.9524f,1.074f,.996f};
+            const auto top=[joined](float x){
+                const std::array<float,4> pos{-.49f,-.10f,.29f,joined?.48f:.52f};
+                const std::array<float,4> y{.9034f,.9524f,1.074f,joined?.925317f:.996f};
                 for(unsigned k=1;k<pos.size();k++)if(x<=pos[k])
                     return y[k-1]+(y[k]-y[k-1])*(x-pos[k-1])/(pos[k]-pos[k-1]);
                 return y.back();
@@ -4646,9 +4694,9 @@ bool boarCoatSmoke(){
         for(unsigned k=0;k<8;++k){
             const DrawEnemy e{{-3.f,5.f},{k*poseTau/8.f,k*.4f,k%2?1.f:.4f,1.f},k%2?60u:40u,true};
             old.clear();modern.clear();cpu.clear();
-            boarModel(old,e,detailed,natural,true,full,true,true,true,true,true,false);
-            boarModel(modern,e,detailed,natural,true,full,true,true,true,true,true,true);
-            boarModel(cpu,e,detailed,natural,true,full,true,true,true,true,true,true);
+            boarModel(old,e,detailed,natural,true,full,true,true,true,true,true,false,false);
+            boarModel(modern,e,detailed,natural,true,full,true,true,true,true,true,true,false);
+            boarModel(cpu,e,detailed,natural,true,full,true,true,true,true,true,true,false);
             if(old.indices!=modern.indices||old.vertices.size()!=modern.vertices.size()||
                 cpu.size()*3!=modern.indices.size()||!validModelMesh(modern)||!validModelMesh(cpu))return false;
             const unsigned bodyCount=8u*((detailed&&full?10u:6u)+1u);
@@ -4677,6 +4725,84 @@ bool boarCoatSmoke(){
     std::cout<<"Boar coat: "<<checked<<" pose/tier pairs, "<<recolored
         <<" recolored vertices; exact silhouette, normals, UV, indices and CPU pigment PASS\n";
     return checked==64;
+}
+bool continuousBoarContourSmoke(){
+    using namespace aincrad_render;
+    for(bool high:{false,true})for(bool large:{false,true}){
+        const auto c=ModelBuilder::makeBoarContour(high,large);
+        const unsigned sectors=high?10u:6u,stride=sectors+1;
+        if(c.v.size()!=11u*stride||c.f.size()!=18u*sectors)return false;
+        const auto weld=[&](unsigned i){const unsigned row=i/stride,j=i%stride;
+            return row==0?0u:row==10?9u*sectors+1u:1u+(row-1)*sectors+j%sectors;};
+        std::map<std::pair<unsigned,unsigned>,std::pair<unsigned,int>> edges;
+        for(unsigned row=0;row<11;++row){
+            const auto& a=c.v[row*stride];const auto& b=c.v[row*stride+sectors];
+            if(a.p.x!=b.p.x||a.p.y!=b.p.y||a.p.z!=b.p.z||
+                a.color.r!=b.color.r||a.color.g!=b.color.g||a.color.b!=b.color.b||
+                a.uv[0]!=0.f||b.uv[0]!=1.f||a.uv[1]!=b.uv[1])return false;
+        }
+        for(const auto& tri:c.f){
+            for(unsigned i:tri)if(i>=c.v.size())return false;
+            const auto& a=c.v[tri[0]];const auto& b=c.v[tri[1]];const auto& d=c.v[tri[2]];
+            const auto normal=cross(d.p-a.p,b.p-a.p);
+            if(dot(normal,normal)<1e-14f||dot(normal,a.n)<=0||dot(normal,b.n)<=0||dot(normal,d.n)<=0)return false;
+            for(unsigned j=0;j<3;++j){
+                const auto x=weld(tri[j]),y=weld(tri[(j+1)%3]);
+                if(x==y)return false;
+                auto& value=edges[{std::min(x,y),std::max(x,y)}];
+                ++value.first;value.second+=x<y?1:-1;
+            }
+        }
+        for(const auto& edge:edges)if(edge.second.first!=2||edge.second.second!=0)return false;
+        // Preserve exact cheek/muzzle cross-sections to float tolerance
+        // while changing only their lighting interpolation and UV phase.
+        IndexedMesh oldHead;ModelBuilder oldBuilder(oldHead,{0,0},0.f,1.f,high);
+        oldBuilder.boarHead(0.f,{85,72,57,255},Surface::Fur,true);
+        for(unsigned row=1;row<7;++row)for(unsigned j=0;j<stride;++j){
+            const auto& a=oldHead.vertices[row*stride+j];const auto b=c.v[(row+4)*stride+j].p+Vec3{0,.60f,0};
+            if(dot(Vec3{a.x,a.y,a.z}-b,Vec3{a.x,a.y,a.z}-b)>1e-12f)return false;
+        }
+    }
+    unsigned poses=0;
+    IndexedMesh old,joined;std::vector<Triangle> cpu;
+    for(bool detailed:{false,true})for(bool natural:{false,true})for(bool full:{false,true})
+        for(unsigned k=0;k<8;++k){
+            const DrawEnemy e{{-3.f,5.f},{k*poseTau/8.f,k*.4f,k%2?1.f:.4f,1.f},k%2?60u:40u,true};
+            old.clear();joined.clear();cpu.clear();
+            boarModel(old,e,detailed,natural,true,full,true,true,true,true,true,true,false);
+            boarModel(joined,e,detailed,natural,true,full,true,true,true,true,true,true,true);
+            boarModel(cpu,e,detailed,natural,true,full,true,true,true,true,true,true,true);
+            if(!validModelMesh(joined)||!validModelMesh(cpu)||cpu.size()*3!=joined.indices.size())return false;
+            if(!natural){if(!sameActorVertices(old,joined))return false;continue;}
+            const unsigned sec=detailed&&full?10u:6u,stride=sec+1;
+            if(old.vertices.size()!=joined.vertices.size()+4u*stride||
+                old.indices.size()!=joined.indices.size()+12u*sec)return false;
+            for(unsigned i=0;i<joined.indices.size();++i){
+                const auto& v=joined.vertices[joined.indices[i]];
+                const auto& t=cpu[i/3];const std::array<Vec3,3> ps{t.a,t.b,t.c};const auto p=ps[i%3];
+                if(p.x!=v.x||p.y!=v.y||p.z!=v.z)return false;
+                const auto colour=t.blended?t.cornerColors[i%3]:t.color;
+                if(colour.r/255.f!=v.r||colour.g/255.f!=v.g||colour.b/255.f!=v.b)return false;
+            }
+            // Every appendage vertex except the realigned dorsal bristle
+            // anchors remains byte-exact. The fixed count of 33 flat
+            // bristle triangles comes immediately before the legs.
+            const unsigned oldContour=15u*stride,newContour=11u*stride;
+            unsigned changed=0;
+            for(unsigned i=newContour;i<joined.vertices.size();++i){
+                const auto& v=joined.vertices[i];const auto& p=old.vertices[i+(oldContour-newContour)];
+                if(std::memcmp(&v,&p,sizeof(Vertex))!=0){
+                    if(!(detailed&&full&&v.surface==float(Surface::Flat)&&p.surface==v.surface&&
+                         v.r==p.r&&v.g==p.g&&v.b==p.b))return false;
+                    ++changed;
+                }
+            }
+            if(changed>99)return false;
+            ++poses;
+        }
+    std::cout<<"Continuous boar contour: closed welded surface, exact cheek sections, "<<poses
+        <<" pose/tier comparisons; -40 High/-24 Low triangles, CPU/index parity PASS\n";
+    return poses==32;
 }
 bool adaptiveActorSmoke(){
     using namespace aincrad_render;
@@ -6235,7 +6361,7 @@ int main(int argc,char** argv){
     };
     if(bench.frames){const int result=runBenchmark(app,w,r,gpu.get(),bench,swapSetResult);cleanup();return result;}
     for(int i=0;i<SDL_NumJoysticks();i++)app.openPad(i);
-    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||((!originalSmokeHead||layeredHeadPoseSmoke(*originalSmokeHead,*app.importedHead))&&(!originalSmokeCompact||layeredHeadPoseSmoke(*originalSmokeCompact,*app.compactHead))&&cameraViewSmoke()&&variedTreeWorldSmoke()&&clusteredWoodlandSmoke()&&staticRangeSmoke(app.renderScratch.highTerrain)&&curbMeshSmoke()&&economyFlowerMeshSmoke()&&economyTrimMeshSmoke()&&sharedTrimPlaneSmoke()&&coherentHillMeshSmoke()&&groveFloorMeshSmoke()&&scenicMosaicMeshSmoke()&&understoryMeshSmoke()&&sculptedArchMeshSmoke()&&wornRoadMeshSmoke()&&woodlandContactMeshSmoke()&&fittedVambracePoseSmoke()&&fittedPauldronPoseSmoke()&&fittedTassetPoseSmoke()&&fittedGlovePoseSmoke()&&fittedBootPoseSmoke()&&torsoRigPoseSmoke()&&articulatedArmPoseSmoke()&&contactGaitPoseSmoke()&&armorPigmentSmoke()&&cuirassPoseSmoke()&&paddedJacketSmoke()&&craftedPoseSmoke()&&cuppedBoarEarSmoke()&&recessedBoarSnoutSmoke()&&attachedBoarEyeSmoke()&&clovenBoarHoofSmoke()&&articulatedBoarGaitSmoke()&&boarCoatSmoke()&&adaptiveActorSmoke()&&actorWorldCacheSmoke(app.renderScratch,app.importedHead?&*app.importedHead:nullptr,app.compactHead?&*app.compactHead:nullptr)&&(!app.importedHead||(humanEyeTagSmoke(*app.importedHead)&&importedHeadPoseSmoke(*app.importedHead)&&riggedHeadEnvelopeSmoke(*app.importedHead)))&&(!app.compactHead||(humanEyeTagSmoke(*app.compactHead)&&importedHeadPoseSmoke(*app.compactHead)&&riggedHeadEnvelopeSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
+    std::vector<double> renderMs,meshTimes,frameTimes;renderMs.reserve(160);meshTimes.reserve(160);frameTimes.reserve(160);SimulationClock clock;auto old=std::chrono::steady_clock::now();int frame=0;bool saved=shot.empty(),shadowToggleTest=true,shadowTierTest=true,modelTest=!smoke||((!originalSmokeHead||layeredHeadPoseSmoke(*originalSmokeHead,*app.importedHead))&&(!originalSmokeCompact||layeredHeadPoseSmoke(*originalSmokeCompact,*app.compactHead))&&cameraViewSmoke()&&variedTreeWorldSmoke()&&clusteredWoodlandSmoke()&&staticRangeSmoke(app.renderScratch.highTerrain)&&curbMeshSmoke()&&economyFlowerMeshSmoke()&&economyTrimMeshSmoke()&&sharedTrimPlaneSmoke()&&coherentHillMeshSmoke()&&groveFloorMeshSmoke()&&scenicMosaicMeshSmoke()&&understoryMeshSmoke()&&sculptedArchMeshSmoke()&&wornRoadMeshSmoke()&&woodlandContactMeshSmoke()&&fittedVambracePoseSmoke()&&fittedPauldronPoseSmoke()&&fittedTassetPoseSmoke()&&fittedGlovePoseSmoke()&&fittedBootPoseSmoke()&&torsoRigPoseSmoke()&&articulatedArmPoseSmoke()&&contactGaitPoseSmoke()&&armorPigmentSmoke()&&cuirassPoseSmoke()&&paddedJacketSmoke()&&craftedPoseSmoke()&&cuppedBoarEarSmoke()&&recessedBoarSnoutSmoke()&&attachedBoarEyeSmoke()&&clovenBoarHoofSmoke()&&articulatedBoarGaitSmoke()&&boarCoatSmoke()&&continuousBoarContourSmoke()&&adaptiveActorSmoke()&&actorWorldCacheSmoke(app.renderScratch,app.importedHead?&*app.importedHead:nullptr,app.compactHead?&*app.compactHead:nullptr)&&(!app.importedHead||(humanEyeTagSmoke(*app.importedHead)&&importedHeadPoseSmoke(*app.importedHead)&&riggedHeadEnvelopeSmoke(*app.importedHead)))&&(!app.compactHead||(humanEyeTagSmoke(*app.compactHead)&&importedHeadPoseSmoke(*app.compactHead)&&riggedHeadEnvelopeSmoke(*app.compactHead)&&headLodPoseSmoke(*app.importedHead,*app.compactHead))));
     bool motionTrace=true;unsigned smoothSamples=0,turnSamples=0;float previousPresentedZ=0,previousPresentedYaw=0;
     while(app.running){
         const int scripted=motionSmoke?frame/2:frame;

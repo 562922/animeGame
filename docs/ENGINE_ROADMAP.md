@@ -7850,3 +7850,62 @@ whole-game gain. The new coat is the natural model default
 because its local construction cost is consistently lower,
 geometry is exact and intrinsic pigmentation improves.
 No physical-device FPS or AAA equivalence claim.
+
+### Continuous wild boar neck and torso
+
+The two intersecting natural boar head/body profiles are now
+one closed longitudinal contour. Eleven prebuilt rings replace
+the former fifteen rings and their interior caps. The authored
+rump, shoulder hump, cheek and muzzle cross sections remain
+the basis of the shape; one new transition joins the shoulder
+to the cheek instead of dark overlapping collar surfaces.
+The ochre flank/dorsal pigment is carried through the neck with
+a continuous UV along the connected body. Existing bristle
+footprints follow the new dorsal edge, and the conforming eye
+patches are generated against the actual connected mesh. Snout,
+ears, eyes, tusks, articulated legs, hooves, pose and gameplay
+rules remain independent. The non-natural legacy model remains
+exactly unchanged.
+
+Regression checks all four prebuilt contour templates for
+welded manifold closure, opposite directed shared edges,
+continuous seam, nondegenerate winding and exact cheek/muzzle
+cross-sections to float tolerance. Across 32 natural plus
+32 legacy pose/tier comparisons the independent appendages are
+byte-exact except the attached bristle anchors; SDL and indexed
+actual positions and pigment agree. The natural model removes
+40 triangles / 44 vertices per full boar and 24 triangles /
+28 vertices per low-detail boar, including the fixed light
+representation; the static prebuilt profile does not add
+a shader or texture lookup. Prior coat and eye/leg/cache tests
+remain active.
+
+Actual 960 × 600 captures show a substantially cleaner shoulder-
+to-cheek silhouette and remove the dark collar-like overlap.
+Versus the previous natural model, 4,448 wide and 5,363 close
+pixels change (2,763 and 3,695 above three channel values).
+GLES3 and forced GLES2 wide output are byte-exact. Strict C++17,
+native/JS regression, actual title-to-game/combat, touch,
+software fallback, input/cache and mesh smokes pass.
+
+At 960 × 600, repeated ABBA wide/close routes (120 frames after
+30 warmup, uncapped Mesa llvmpipe) have identical final simulation
+state and shadow update count. The summed camera/light indices
+are 2,607,720/2,607,720 before and 2,568,360/2,568,360 after in
+wide view; 3,159,960/2,607,720 and 3,120,600/2,568,360 in close
+view. That is 39,360 fewer submitted indices per route per pass.
+Full actor 1,024-pose cache timings averaged over four measured
+runs show the following means/medians (ms):
+
+| Tier | Old mean / median | New mean / median |
+| --- | ---: | ---: |
+| Low | .0795 / .0729 | .0854 / .0695 |
+| High | .1714 / .1313 | .1497 / .1263 |
+
+Whole-loop averages were 31.891/30.231 ms (wide) and
+27.970/28.873 ms (close); mesh CPU means 3.276/2.370 and
+3.188/2.592 ms, respectively. Software timing is variable and
+does not establish physical-frame-rate gain. Reduced geometry,
+the prebuilt contour, consistent pose validity, and the visible
+continuous neck favor the connected natural model as default.
+No AAA or physical 120 FPS claim.
