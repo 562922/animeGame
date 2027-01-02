@@ -187,7 +187,7 @@ class Gpu {
 
     std::size_t stoneVertices{},stoneDraws{};
     bool photoReady{},meadowReady{},fullMeadowSampling{},naturalMeadow{},stoneWeathering{},metalLighting{},forgeGrain{},hammeredForge{},pebbledLeather{},hillDetail{},scenicMineral{};
-    bool shadowUnavailable{},softwareDriver{};
+    bool shadowUnavailable{},softwareDriver{},highShadowRequested{},highShadowAvailable{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
     // Low, high and optional scanned-rock caster streams. Their draw count
     // continues to mean submitted triangle corners, not unique vertices.
@@ -1147,7 +1147,7 @@ class Gpu {
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.BindTexture(GL_TEXTURE_2D,0);
         targetW=ok?w:0;targetH=ok?h:0;return ok;
     }
-    bool shadowTarget(int size){
+    bool shadowTarget(int size,bool optionalHigh=false){
         if(shadowUnavailable)return false;
         if(size==shadowSize&&shadowFramebuffer)return true;
         if(!shadowFramebuffer){
@@ -1169,11 +1169,28 @@ class Gpu {
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.BindTexture(GL_TEXTURE_2D,0);gl.ActiveTexture(GL_TEXTURE0);
         const bool noError=gl.GetError()==GL_NO_ERROR;
         if(!complete||!noError){
-            shadowUnavailable=true;shadowSize=0;releaseStaticShadow();
-            std::cerr<<"Shadow target unavailable; direct and ambient lighting remain active\n";
+            shadowSize=0;cacheValid=false;releaseStaticShadow();
+            if(optionalHigh){
+                // A failed optional upgrade must not disable the known lower
+                // quality path. Free the partial target before retrying it.
+                gl.DeleteFramebuffers(1,&shadowFramebuffer);gl.DeleteTextures(1,&shadowTexture);
+                gl.DeleteRenderbuffers(1,&shadowDepth);
+                shadowFramebuffer=shadowTexture=shadowDepth=0;
+                for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+                highShadowAvailable=false;
+                std::cerr<<"2048 shadow target unavailable; retrying standard resolution\n";
+            }else{
+                shadowUnavailable=true;
+                std::cerr<<"Shadow target unavailable; direct and ambient lighting remain active\n";
+            }
             return false;
         }
         shadowSize=size;cacheValid=false;liveShadowRestore.invalidate();return true;
+    }
+    bool worldShadowTarget(bool detailed){
+        // Keep the 512/1024 default and constrained tier unchanged.
+        if(detailed&&highShadowAvailable&&shadowTarget(2048,true))return true;
+        return shadowTarget(detailed?1024:512);
     }
     void releaseStaticShadow(){
         if(gl.DeleteFramebuffers)gl.DeleteFramebuffers(1,&staticShadowFramebuffer);
@@ -1764,7 +1781,7 @@ public:
         frameVertices=dynamic.size();frameIndices=indices.size();
         timer.stage(GpuPass::Shadow);
         int shadowLevel=0;
-        if(shadows&&textured&&shadowTarget(detailed?1024:512)){
+        if(shadows&&textured&&worldShadowTarget(detailed)){
             shadowLevel=detailed?2:1;
             if(sameCasters(casterKey,casterVertices,casterIndices)){
                 ++shadowReuses;
@@ -2036,6 +2053,20 @@ public:
     std::uint64_t drawnStaticShadowVertices()const{return staticShadowVertices;}
     bool supportsShadows()const{return !shadowUnavailable;}
     int activeShadowQuality()const{return activeShadow;}
+    // Only opt in after the GLES context is loaded; do not query caps or
+    // allocate the 4x larger buffer on the default performance path.
+    void highShadowResolution(bool requested){
+        highShadowRequested=requested;highShadowAvailable=false;
+        if(!requested)return;
+        GLint textureLimit{},renderbufferLimit{};
+        gl.GetIntegerv(GL_MAX_TEXTURE_SIZE,&textureLimit);
+        gl.GetIntegerv(GL_MAX_RENDERBUFFER_SIZE,&renderbufferLimit);
+        highShadowAvailable=gl.GetError()==GL_NO_ERROR&&textureLimit>=2048&&renderbufferLimit>=2048;
+        if(!highShadowAvailable)std::cout<<"2048 shadow resolution unsupported; using standard resolution\n";
+    }
+    bool highShadowResolutionRequested()const{return highShadowRequested;}
+    bool highShadowResolutionAvailable()const{return highShadowAvailable;}
+    int activeShadowResolution()const{return activeShadow?shadowSize:0;}
     void useVolumeClouds(bool requested){volumeCloudRequested=requested;}
     bool volumeCloudsAvailable()const{return volumeCloudReady;}
     int activeSkyQuality()const{return activeSky;}

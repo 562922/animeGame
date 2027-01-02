@@ -135,6 +135,16 @@ packages compact CC0 gravel and mossy meadow materials, with
 RGB albedo, normal/occlusion detail and gravel roughness, and
 independent procedural fallbacks when either asset is unavailable.
 See [native asset provenance](engine/assets/README.md).
+Optional sharper High-tier shadows: `--high-shadow-resolution` requests a
+2048 × 2048 light map instead of the default 1024 × 1024. The 512 × 512
+reduced-detail tier and shadows-off behavior are unchanged. This is an
+explicit quality/cost tradeoff, not a free performance upgrade; the
+larger live map and optional retained color/depth cache use four times
+their original texels. Unsupported or failed optional live allocations
+fall back to the standard resolution. Use `--standard-shadow-resolution`
+to select the performance default explicitly. The benchmark and smoke
+reports state the actual active resolution. No physical-device speed
+claim is made.
 Optional ground texture filtering: `--terrain-aniso 2|4|8|16` enables
 bounded anisotropic filtering for the loaded road and meadow color/detail
 textures and their shared procedural ground relief when the active GLES

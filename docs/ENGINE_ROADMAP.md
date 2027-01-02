@@ -7738,3 +7738,58 @@ memory, coverage and draw workload and no consistent large
 isolated cost. The full photo detail is still explicitly
 opt-in, and `--legacy-grass-pigment` reproduces the prior
 untextured material. No physical 120 FPS claim.
+
+### Optional 2048 light-map resolution (High only)
+
+`--high-shadow-resolution` opts into a 2048 × 2048 packed-light
+texture and depth attachment at the existing detailed tier. The
+standard 1024 × 1024 High and 512 × 512 reduced-detail maps remain
+the default; the latter and shadows-off behavior are unchanged by
+the option. `--standard-shadow-resolution` restores the original path.
+The option queries both texture and renderbuffer limits once and
+declines unsupported sizes; a failed optional allocation frees
+its target and retries 1024. If the standard allocation fails,
+the existing unshadowed rendering fallback still applies.
+Actual out-of-memory hardware was not reproduced.
+
+Light projection, receiver bias, mesh, shadow filters, shader
+samples and draw counts are unchanged. Texel spacing is halved
+under the same projection, yielding somewhat sharper ground
+contact and silhouette edges at a greater memory/bandwidth cost.
+An RGBA8 + depth16 target has a nominal 24 MiB payload vs 6 MiB;
+with the same-size retained static layer the nominal total is
+48 MiB vs 12 MiB, excluding driver overhead. The existing
+size/key-specific cache and partial restore invalidate correctly
+when the resolution changes.
+
+At 960 × 600 in actual Mesa GLES, standard wide output is
+byte-for-byte identical to the previous commit's screenshot;
+standard close is also identical. High changes 8,995 wide and
+6,649 close pixels, of which 7,412 and 5,185 differ by more than
+three channel values. GLES3 vs forced GLES2 High wide and High
+with partial restore are byte-identical. The native smoke checks
+actual map dimensions when tiers/shadows toggle, including the
+85% touch route, and the standalone static color/depth
+restoration/key/resize readback passes. Strict C++17 build,
+native regressions, eight JS unit regressions and JS simulation,
+SDL fallback, input and mesh/cache checks also pass.
+
+Matched ABBA runs (120 frames after 30 warmup, 960 × 600,
+uncapped; Mesa llvmpipe software-only) used the same submitted
+count digests and identical route final states. Both modes
+updated 120 maps, copied 120 retained regions, submitted zero
+extra static caster vertices and completed 119/120 GPU queries.
+The partial restore totals were 4,261,473 standard vs 16,218,319
+High color+depth texels per route. Mean loop times averaged over
+the two runs per mode:
+
+| Camera | Standard | 2048 |
+| --- | ---: | ---: |
+| Wide | 31.098 ms | 34.628 ms |
+| Close | 34.587 ms | 34.235 ms |
+
+Software measurement variability prevents interpreting the close
+result as a speedup; the wide route and larger memory/restore
+work favor the original default. This option is deliberately
+not adopted automatically, and no physical-device 120 FPS or
+AAA fidelity claim is supported.
