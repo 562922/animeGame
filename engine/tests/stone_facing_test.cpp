@@ -47,6 +47,30 @@ int main(){
     split({{3,12}},terrain,outside,inside);
     assert(outside.size()==1&&outside[0].first==6&&outside[0].count==6);
     assert(inside.size()==2&&inside[0].first==3&&inside[0].count==3&&inside[1].first==12&&inside[1].count==3);
+    const auto interleaved=terrain_spans::outerGrass(ground);
+    assert(interleaved.prefix.size()==1&&interleaved.prefix[0].first==0&&interleaved.suffix.empty());
+    std::vector<Vertex> ordered(24);
+    for(unsigned i=0;i<ordered.size();++i)ordered[i].surface=float(
+        i<3?Surface::Grass:i<6?Surface::Earth:i<9?Surface::Grass:i<12?Surface::Earth:
+        i<15?Surface::Grass:i<18?Surface::Rock:Surface::Grass);
+    ordered[19].surface=float(Surface::Earth); // mixed, not eligible
+    const auto grass=terrain_spans::outerGrass(ordered);
+    assert(grass.prefix.size()==1&&grass.prefix[0].first==0&&grass.prefix[0].count==3);
+    assert(grass.suffix.size()==2&&grass.suffix[0].first==12&&grass.suffix[0].count==3&&grass.suffix[1].first==21&&grass.suffix[1].count==3);
+    for(unsigned i=0;i<256;++i){
+        std::vector<DrawSpan> v;
+        for(unsigned j=0;j<8;++j)if((i>>j)&1u)append(v,j*3,3);
+        std::vector<DrawSpan> rem,allTerrain,mid,afterPrefix,left,right;
+        split(v,terrain_spans::mark(ordered),rem,allTerrain);
+        split(allTerrain,grass.prefix,afterPrefix,left);
+        split(afterPrefix,grass.suffix,mid,right);
+        std::vector<DrawSpan> rejoined;
+        for(const auto* run:{&left,&mid,&right})for(auto span:*run)append(rejoined,span.first,span.count);
+        assert(rejoined.size()==allTerrain.size());
+        for(unsigned j=0;j<allTerrain.size();++j)
+            assert(rejoined[j].first==allTerrain[j].first&&rejoined[j].count==allTerrain[j].count);
+    }
+    ordered.pop_back();assert(terrain_spans::outerGrass(ordered).empty());
     ground.pop_back();assert(terrain_spans::mark(ground).empty());
     std::cout<<"Terrain span validation: complete triangle tags, mixed control, visibility partition and incomplete fallback PASS\n";
     namespace gate=aincrad_render::gate_geometry;

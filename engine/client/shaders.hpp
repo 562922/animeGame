@@ -245,11 +245,11 @@ enum class MaterialPass {Unified,Environment,Actors,Terrain};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false,bool terrainReject=false,bool fastMeadowFrame=false,bool scenicMineral=false,bool naturalHillGrain=true,bool contrast=contrastDaylight){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false,bool terrainReject=false,bool fastMeadowFrame=false,bool scenicMineral=false,bool naturalHillGrain=true,bool contrast=contrastDaylight,bool grassOnly=false){
     const char* specialization=pass==MaterialPass::Terrain?"#define AINCRAD_ENVIRONMENT_ONLY 1\n#define AINCRAD_TERRAIN_ONLY 1\n":
         pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
-    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(fastMeadowFrame&&pass==MaterialPass::Terrain?"#define AINCRAD_FAST_MEADOW_FRAME 1\n":"")+(terrainReject&&pass==MaterialPass::Terrain?"#define AINCRAD_TERRAIN_REJECT 1\n":"")+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+(hillDetail&&naturalHillGrain&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_GRAIN 1\n":"")+(scenicMineral&&pass!=MaterialPass::Actors?"#define AINCRAD_SCENIC_MINERAL 1\n":"")+precision+daylightPreamble(contrast)+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
+    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(grassOnly&&pass==MaterialPass::Terrain?"#define AINCRAD_GRASS_TERRAIN 1\n":"")+(fastMeadowFrame&&pass==MaterialPass::Terrain?"#define AINCRAD_FAST_MEADOW_FRAME 1\n":"")+(terrainReject&&pass==MaterialPass::Terrain?"#define AINCRAD_TERRAIN_REJECT 1\n":"")+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+(hillDetail&&naturalHillGrain&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_GRAIN 1\n":"")+(scenicMineral&&pass!=MaterialPass::Actors?"#define AINCRAD_SCENIC_MINERAL 1\n":"")+precision+daylightPreamble(contrast)+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
 uniform mediump int uDetail,uShadowQuality,uAtmosphere;
 #if defined(AINCRAD_TERRAIN_REJECT) && defined(GL_FRAGMENT_PRECISION_HIGH)
 uniform sampler2D uTerrainCoverage;
@@ -303,7 +303,14 @@ vec3 reliefNormal(vec3 n,float material){
     float sun=max(dot(n,L),0.0);
     float visibility=shadowVisibility(n,L,sun);
     float direct=sun*visibility;
+    #ifdef AINCRAD_GRASS_TERRAIN
+    // The CPU lane admits only whole triangles with all three tags
+    // equal to Grass. Specialize the existing material expressions,
+    // not their lighting, texture coordinates, or normal math.
+    const float material=1.0;
+#else
     float material=vMaterial.z;
+#endif
 #ifndef AINCRAD_ENVIRONMENT_ONLY
     // Human skin is tagged separately from ivory/other legacy Skin.
     // Use exactly the legacy UV/color/roughness treatment at every tier.

@@ -208,14 +208,18 @@ class Gpu {
     std::array<GLsizei,maxBatch> batchCount{};
     std::array<const void*,maxBatch> batchOffsets{};
     GLint eye{},right{},up{},forward{},projection{},materials{},detail{},shadowSampler{},shadowQuality{},shadowTexel{},atmosphereEnabled{},photoMode{},meadowMode{};
-    GLuint actorProgram{},terrainProgram{};
+    GLuint actorProgram{},terrainProgram{},grassTerrainProgram{};
+    bool grassTerrainRequested{};
+    std::array<terrain_spans::GrassRuns,4> grassTerrainMarked;
+    std::vector<DrawSpan> mixedTerrainVisible,grassPrefixVisible,grassSuffixVisible,terrainRemainder;
+    GLint grassTerrainPhoto{-1},grassTerrainMeadow{-1};
     std::array<std::vector<DrawSpan>,4> terrainMarked;
     std::vector<DrawSpan> terrainBase,terrainVisible;
     GLint terrainPhoto{},terrainMeadow{},terrainCoverageEnabled{-1},terrainDynamicCoverage{-1};
     std::array<GLuint,2> terrainCoverage{};
     bool terrainRejectRequested{},fastMeadowFrameRequested{},bilinearShadowRequested{};
     std::size_t terrainVertices{},terrainDraws{};
-    struct ActorUniforms{GLint eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphere;} actorU{},barkU{},terrainU{};
+    struct ActorUniforms{GLint eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphere;} actorU{},barkU{},terrainU{},grassTerrainU{};
     ActorUniforms actorOrUnified()const{
         return actorProgram?actorU:ActorUniforms{eye,right,up,forward,projection,detail,shadowQuality,shadowTexel,atmosphereEnabled};
     }
@@ -623,6 +627,10 @@ class Gpu {
     void releaseTerrain(){
         if(terrainProgram&&gl.DeleteProgram)gl.DeleteProgram(terrainProgram);
         terrainProgram=0;terrainVertices=terrainDraws=0;
+        if(grassTerrainProgram&&gl.DeleteProgram)gl.DeleteProgram(grassTerrainProgram);
+        grassTerrainProgram=0;
+        for(auto& v:grassTerrainMarked)v={};
+        mixedTerrainVisible.clear();grassPrefixVisible.clear();grassSuffixVisible.clear();terrainRemainder.clear();
         if(gl.DeleteTextures)gl.DeleteTextures(2,terrainCoverage.data());
         terrainCoverage={};terrainCoverageEnabled=terrainDynamicCoverage=-1;
         for(auto& v:terrainMarked)v.clear();
@@ -657,6 +665,7 @@ class Gpu {
         if(!actorProgram)return;
         try{
             terrainMarked[1]=terrain_spans::mark(high);
+            if(grassTerrainRequested&&!terrainRejectRequested)grassTerrainMarked[1]=terrain_spans::outerGrass(high);
             if(terrainMarked[1].empty())return;
             try{
                 terrainProgram=link(shaders::worldVertex(),
@@ -679,6 +688,33 @@ class Gpu {
             initTerrainCoverage(0,highCast);
             terrainBase.reserve(256);terrainVisible.reserve(256);
             if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Terrain shader setup failed");
+            // Keep the mixed program for Earth/Grass middle and as a complete
+            // fallback. Shadow occupancy has its own tested path.
+            if(grassTerrainRequested&&!terrainRejectRequested&&!grassTerrainMarked[1].empty()){
+                try{
+                    grassTerrainProgram=link(shaders::worldVertex(),shaders::worldFragment(
+                        fullMeadowSampling,shaders::MaterialPass::Terrain,naturalMeadow,false,false,false,false,false,false,
+                        hillDetail,false,fastMeadowFrameRequested,scenicMineral,true,shaders::contrastDaylight,true));
+                    grassTerrainU=actorLocations(grassTerrainProgram);
+                    const auto grassLoc=[&](const char* n){return gl.GetUniformLocation(grassTerrainProgram,n);};
+                    grassTerrainPhoto=grassLoc("uPhotoGround");grassTerrainMeadow=grassLoc("uPhotoMeadow");
+                    gl.Uniform1i(grassLoc("uGroundRelief"),3);gl.Uniform1i(grassLoc("uMeadowDiffuse"),6);
+                    gl.Uniform1i(grassLoc("uPhotoDiffuse"),7);gl.Uniform1i(grassLoc("uPhotoDetail"),0);
+                    gl.Uniform1i(grassTerrainPhoto,0);gl.Uniform1i(grassTerrainMeadow,0);
+                    mixedTerrainVisible.reserve(256);grassPrefixVisible.reserve(256);grassSuffixVisible.reserve(256);terrainRemainder.reserve(256);
+                    if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Grass terrain lane setup failed");
+                    const auto count=[](const std::vector<DrawSpan>& spans){
+                        std::size_t n=0;for(auto s:spans)n+=s.count;return n;
+                    };
+                    std::cout<<"Grass terrain immutable prefix/suffix corners="<<count(grassTerrainMarked[1].prefix)
+                        <<"/"<<count(grassTerrainMarked[1].suffix)<<" of "<<count(terrainMarked[1])<<"\n";
+                }catch(const std::exception& e){
+                    std::cerr<<"Optional grass terrain lane fallback: "<<e.what()<<"\n";
+                    if(grassTerrainProgram)gl.DeleteProgram(grassTerrainProgram);
+                    grassTerrainProgram=0;
+                    for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+                }
+            }
         }catch(const std::exception& e){
             std::cerr<<"Optional terrain specialization fallback: "<<e.what()<<"\n";
             gl.UseProgram(program);releaseTerrain();
@@ -694,6 +730,31 @@ class Gpu {
             return drawSpans(spans,elements!=0,multi,elements);
         stone_facing::split(spans,terrainMarked[variant],terrainBase,terrainVisible);
         if(terrainVisible.empty())return drawSpans(spans,elements!=0,multi,elements);
+        if(grassTerrainProgram&&!grassTerrainMarked[variant].empty()){
+            const auto& marks=grassTerrainMarked[variant];
+            stone_facing::split(terrainVisible,marks.prefix,terrainRemainder,grassPrefixVisible);
+            stone_facing::split(terrainRemainder,marks.suffix,mixedTerrainVisible,grassSuffixVisible);
+            if(!grassPrefixVisible.empty()||!grassSuffixVisible.empty()){
+                // The two outer pure-grass runs bracket the unchanged
+                // mixed middle. Preserve the old submission order.
+                const float aspect=1.72f*screenH/screenW;
+                for(const auto span:terrainVisible)terrainVertices+=span.count;
+                const auto draw=[&](const std::vector<DrawSpan>& batch,bool grass){
+                    if(batch.empty())return std::size_t(0);
+                    gl.UseProgram(grass?grassTerrainProgram:terrainProgram);
+                    setActorView(grass?grassTerrainU:terrainU,cam,tier,activeShadow,atmosphere,aspect);
+                    gl.Uniform1i(grass?grassTerrainPhoto:terrainPhoto,activePhoto);
+                    gl.Uniform1i(grass?grassTerrainMeadow:terrainMeadow,activeMeadow);
+                    return drawSpans(batch,elements!=0,multi,elements);
+                };
+                terrainDraws=draw(grassPrefixVisible,true);
+                terrainDraws+=draw(mixedTerrainVisible,false);
+                terrainDraws+=draw(grassSuffixVisible,true);
+                gl.UseProgram(program);
+                drawsStatic=drawsStatic-spans.size()+terrainBase.size()+mixedTerrainVisible.size()+grassPrefixVisible.size()+grassSuffixVisible.size();
+                return terrainDraws+drawSpans(terrainBase,elements!=0,multi,elements);
+            }
+        }
         // Reuse the bound static VBO and existing material texture units.
         // Only fully eligible Grass/Earth ranges enter this shader.
         gl.UseProgram(terrainProgram);
@@ -1354,6 +1415,7 @@ public:
         return result;
     }
     Gpu()=default;
+    void useGrassTerrainLane(bool enabled){grassTerrainRequested=enabled;}
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
     ~Gpu(){release();}
     void release(){
@@ -1570,6 +1632,7 @@ public:
             if(!completeRanges(ranges,filtered.size()))throw std::runtime_error("Invalid filtered scene ranges");
             rockPlacements=rocks;rockStaticRanges=ranges;staticGroups[2]=makeRangeGroups(ranges);rockSelection.reset(rocks.size());
             if(terrainProgram)terrainMarked[2]=terrain_spans::mark(filtered);
+            if(grassTerrainProgram)grassTerrainMarked[2]=terrain_spans::outerGrass(filtered);
             for(auto& v:rockUploaded)v.reserve(rocks.size());
             rockVaried=varied;rockProgram=link(shaders::scannedRockVertex(varied),shaders::scannedRockFragment());
             gl.UseProgram(rockProgram);
@@ -1609,6 +1672,7 @@ public:
             if(!completeRanges(ranges,filtered.size()))throw std::runtime_error("Invalid fern-filtered ranges");
             fernPlacements=ferns;fernStaticRanges=ranges;staticGroups[3]=makeRangeGroups(ranges);fernSelection.reset(ferns.size());
             if(terrainProgram)terrainMarked[3]=terrain_spans::mark(filtered);
+            if(grassTerrainProgram)grassTerrainMarked[3]=terrain_spans::outerGrass(filtered);
             for(auto& v:fernUploaded)v.reserve(ferns.size());
             fernProgram=link(shaders::fernVertex(),shaders::leafFragment());
             gl.UseProgram(fernProgram);
@@ -3608,7 +3672,7 @@ public:
             }
             gl.BindTexture(GL_TEXTURE_2D,reliefTextures[1]);gl.ActiveTexture(GL_TEXTURE0);
         }
-        unsigned maxDiff=0,changed=0,large=0,tests=0;
+        unsigned maxDiff=0,changed=0,large=0,tests=0,grassPeak=0,grassCases=0,grassChanged=0;
         std::size_t compared=0;
         using Image=std::array<unsigned char,64*64*4>;
         for(const auto& t:cases)for(const auto surface:{Surface::Grass,Surface::Earth})for(int shadow:{0,2}){
@@ -3637,6 +3701,14 @@ public:
             for(std::size_t k=0;k<base.size();k++){
                 const unsigned delta=unsigned(std::abs(int(base[k])-int(special[k])));
                 maxDiff=std::max(maxDiff,delta);changed+=delta!=0;large+=delta>1;
+            }
+            if(grassTerrainProgram&&surface==Surface::Grass){
+                const auto grass=read(grassTerrainProgram,grassTerrainU,grassTerrainPhoto,grassTerrainMeadow);
+                ++grassCases;
+                for(unsigned k=0;k<special.size();++k){
+                    const unsigned d=unsigned(std::abs(int(grass[k])-int(special[k])));
+                    grassPeak=std::max(grassPeak,d);grassChanged+=d!=0;
+                }
             }
             if(reject&&shadow==2){
                 gl.UseProgram(terrainProgram);gl.Uniform1i(terrainCoverageEnabled,1);
@@ -3671,7 +3743,10 @@ public:
                  <<maxDiff<<"/"<<changed<<"/"<<large<<" of "<<compared<<" channels; clean="<<clean<<"\n";
         if(reject)std::cout<<"Terrain shadow rejection: "<<coverageChecks<<" exact static/dynamic comparisons, mismatched channels="
             <<coverageDiff<<"; deliberate empty-negative changed="<<negativeChanged<<"\n";
-        return tests==64&&large==0&&(!reject||(coverageChecks==64&&coverageDiff==0&&negativeChanged>300))&&clean;
+        if(grassTerrainProgram)std::cout<<"Grass terrain lane: "<<grassCases<<" GPU draw pairs; max channel="<<grassPeak
+            <<"; changed channels="<<grassChanged<<"\n";
+        return tests==64&&large==0&&(!grassTerrainProgram||(grassCases==32&&grassPeak<=1))&&
+            (!reject||(coverageChecks==64&&coverageDiff==0&&negativeChanged>300))&&clean;
     }
     // Vertex alpha on scenic Grass is a baked ambient sky factor, not
     // transparency. Actual shader readback distinguishes its effect
