@@ -9,8 +9,8 @@
 #include <vector>
 
 namespace aincrad_render::instanced_index {
-// These small, validated photo templates contain only tightly packed
-// binary32 attributes. Include every attribute bit: tangent handedness,
+// Small validated templates use tightly packed binary32 attributes,
+// optionally followed by packed colors. Include every attribute bit: tangent handedness,
 // normal and UV seam differences must never collapse into one vertex.
 template<class V>
 using Key=std::array<std::uint32_t,sizeof(V)/sizeof(std::uint32_t)>;
@@ -30,16 +30,17 @@ struct Mesh {
 // Bound CPU startup work independently of external asset lengths.
 // All current photo templates fit well inside this unsigned-short lane.
 inline constexpr std::size_t maximumCorners=4096;
-template<class V>
+template<class V,std::size_t floatWords=sizeof(V)/sizeof(float)>
 inline std::optional<Mesh<V>> pack(const std::vector<V>& expanded){
     static_assert(sizeof(V)==sizeof(Key<V>)&&std::is_trivially_copyable_v<V>);
+    static_assert(floatWords<=sizeof(V)/sizeof(float));
     static_assert(sizeof(float)==sizeof(std::uint32_t)&&std::numeric_limits<float>::is_iec559);
     if(expanded.empty()||expanded.size()%3||expanded.size()>maximumCorners)return std::nullopt;
     Mesh<V> mesh;mesh.vertices.reserve(expanded.size());mesh.indices.reserve(expanded.size());
     std::unordered_map<Key<V>,std::uint16_t,Hash<V>> seen;seen.reserve(expanded.size());
     for(const auto& v:expanded){
         Key<V> key{};std::memcpy(key.data(),&v,sizeof(v));
-        for(auto bits:key)if((bits&0x7f800000u)==0x7f800000u)return std::nullopt;
+        for(std::size_t i=0;i<floatWords;++i)if((key[i]&0x7f800000u)==0x7f800000u)return std::nullopt;
         auto found=seen.find(key);
         if(found!=seen.end()){mesh.indices.push_back(found->second);continue;}
         const auto index=std::uint16_t(mesh.vertices.size());

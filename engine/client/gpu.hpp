@@ -163,14 +163,20 @@ class Gpu {
     bool fernReady{};
     std::size_t fernInstances{},fernTriangles{},fernDraws{},fernBytes{};
     GLuint forestProgram{},forestTemplates[distant_forest::templateCount]{},forestStreams[distant_forest::templateCount]{};
-    GLsizei forestCounts[distant_forest::templateCount]{},forestRichMidCount{},forestBroadMidCount{};
+    GLsizei forestCounts[distant_forest::templateCount]{},forestUnique[distant_forest::templateCount]{},forestRichMidCount{},forestBroadMidCount{},forestRichMidUnique{},forestBroadMidUnique{};
+    GLuint forestElements[distant_forest::templateCount]{},forestIndexedSource[distant_forest::templateCount]{},
+        forestRichMidElements{},forestBroadMidElements{},forestRichMidSource{},forestBroadMidSource{};
+    bool forestTemplateIndexRequested{true},forestCardIndexRequested{};
+    std::size_t forestTemplateBefore{},forestTemplateAfter{},forestImpostorBefore{},forestImpostorAfter{},forestIndexedDraws{},forestTemplateInputs{};
     GLuint forestRichMid{},forestBroadMid{};
     struct ForestUniforms{GLint eye,right,up,forward,projection,atmosphere;} forestU{};
     std::vector<distant_forest::Placement> forestPlacements;
     distant_forest::Selection forestSelection;
     std::array<std::vector<distant_forest::Instance>,distant_forest::templateCount> forestUploaded;
     bool forestReady{},fullForestLod{},forestImpostorReady{},naturalForestAtlas{},wideForestRequested{},forestHighAtlasReady{};
-    GLuint forestImpostorProgram{},forestImpostorTextures[2]{},forestHighImpostorTextures[2]{},forestImpostorQuads[2]{};
+    GLuint forestImpostorProgram{},forestImpostorTextures[2]{},forestHighImpostorTextures[2]{},forestImpostorQuads[2]{},forestImpostorElements[2]{};
+    GLsizei forestImpostorCounts[2]{},forestImpostorUnique[2]{};
+    std::array<forest_impostor::Extent,2> forestImpostorExtent{};
     ForestUniforms forestImpostorU{};
     GLint forestVariant{},forestTileResolution{};
     std::array<float,2> forestImpostorRadius{};
@@ -514,15 +520,15 @@ class Gpu {
             gl.DrawElements(GL_TRIANGLES,count,GL_UNSIGNED_SHORT,nullptr);
         }else gl.DrawArrays(GL_TRIANGLES,0,count);
     }
-    template<class V>
-    void uploadPhotoTemplate(GLuint vertex,GLuint& elements,GLsizei& count,GLsizei& unique,
+    template<class V,std::size_t floatWords=sizeof(V)/sizeof(float)>
+    void uploadInstancedTemplate(GLuint vertex,GLuint& elements,GLsizei& count,GLsizei& unique,
                              const std::vector<V>& expanded,bool requested,std::size_t& before,std::size_t& after){
         if(!vertex||expanded.empty()||gl.GetError()!=GL_NO_ERROR)
             throw std::runtime_error("Photo template preceding allocation failed");
         count=unique=GLsizei(expanded.size());const auto bytes=expanded.size()*sizeof(V);before+=bytes;
         if(requested&&gl.DrawElementsInstanced){
             try{
-                const auto mesh=instanced_index::pack(expanded);
+                const auto mesh=instanced_index::pack<V,floatWords>(expanded);
                 if(mesh&&instanced_index::exact(expanded,*mesh)){
                     gl.GenBuffers(1,&elements);
                     if(elements){
@@ -853,11 +859,11 @@ class Gpu {
         return terrainDraws+drawSpans(terrainBase,elements!=0,multi,elements);
     }
     void releaseForestImpostors(){
-        if(gl.DeleteBuffers)gl.DeleteBuffers(2,forestImpostorQuads);
+        if(gl.DeleteBuffers){gl.DeleteBuffers(2,forestImpostorQuads);gl.DeleteBuffers(2,forestImpostorElements);}
         if(gl.DeleteTextures){gl.DeleteTextures(2,forestImpostorTextures);gl.DeleteTextures(2,forestHighImpostorTextures);}
         if(forestImpostorProgram&&gl.DeleteProgram)gl.DeleteProgram(forestImpostorProgram);
-        for(unsigned i=0;i<2;i++)forestImpostorQuads[i]=forestImpostorTextures[i]=forestHighImpostorTextures[i]=0;
-        forestImpostorProgram=0;forestImpostorReady=false;naturalForestAtlas=false;forestHighAtlasReady=false;
+        for(unsigned i=0;i<2;i++)forestImpostorQuads[i]=forestImpostorElements[i]=forestImpostorTextures[i]=forestHighImpostorTextures[i]=0;
+        forestImpostorProgram=0;forestImpostorBefore=forestImpostorAfter=0;forestImpostorReady=false;naturalForestAtlas=false;forestHighAtlasReady=false;
     }
     void initHighForestAtlas(const distant_forest::Templates& t){
         // The 64px pair remains allocated for lower presets and any
@@ -920,8 +926,11 @@ class Gpu {
                 gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
                 gl.GenerateMipmap(GL_TEXTURE_2D);
                 const auto quad=forest_impostor::quad(atlas.extent[i]);forestImpostorRadius[i]=atlas.extent[i].halfWidth;
-                gl.BindBuffer(GL_ARRAY_BUFFER,forestImpostorQuads[i]);
-                gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(sizeof(quad)),quad.data(),GL_STATIC_DRAW);
+                forestImpostorExtent[i]=atlas.extent[i];
+                const std::vector<forest_impostor::QuadVertex> vertices(quad.begin(),quad.end());
+                uploadInstancedTemplate(forestImpostorQuads[i],forestImpostorElements[i],forestImpostorCounts[i],
+                    forestImpostorUnique[i],vertices,forestCardIndexRequested,forestImpostorBefore,forestImpostorAfter);
+                if(forestImpostorElements[i])std::cout<<"Forest impostor quad "<<i<<" indexed 6 -> "<<forestImpostorUnique[i]<<" unique\n";
                 if(!forestImpostorTextures[i]||!forestImpostorQuads[i])throw std::runtime_error("Forest impostor allocation failed");
             }
             if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Forest impostor GPU initialization failed");
@@ -937,14 +946,67 @@ class Gpu {
     }
     void releaseForest(){
         releaseForestImpostors();
-        if(gl.DeleteBuffers){gl.DeleteBuffers(distant_forest::templateCount,forestTemplates);gl.DeleteBuffers(distant_forest::templateCount,forestStreams);gl.DeleteBuffers(1,&forestRichMid);gl.DeleteBuffers(1,&forestBroadMid);}
+        if(gl.DeleteBuffers){gl.DeleteBuffers(distant_forest::templateCount,forestTemplates);gl.DeleteBuffers(distant_forest::templateCount,forestElements);gl.DeleteBuffers(distant_forest::templateCount,forestStreams);gl.DeleteBuffers(1,&forestRichMid);gl.DeleteBuffers(1,&forestRichMidElements);gl.DeleteBuffers(1,&forestBroadMid);gl.DeleteBuffers(1,&forestBroadMidElements);}
         if(forestProgram&&gl.DeleteProgram)gl.DeleteProgram(forestProgram);
-        for(unsigned i=0;i<distant_forest::templateCount;i++){forestTemplates[i]=forestStreams[i]=0;forestUploaded[i].clear();}
-        forestProgram=forestRichMid=forestBroadMid=0;forestRichMidCount=forestBroadMidCount=0;forestReady=false;forestPlacements.clear();forestSelection={};
+        for(unsigned i=0;i<distant_forest::templateCount;i++){forestTemplates[i]=forestElements[i]=forestIndexedSource[i]=forestStreams[i]=0;forestUploaded[i].clear();}
+        forestProgram=forestRichMid=forestBroadMid=forestRichMidElements=forestBroadMidElements=forestRichMidSource=forestBroadMidSource=0;
+        forestTemplateBefore=forestTemplateAfter=0;forestRichMidCount=forestBroadMidCount=0;forestReady=false;forestPlacements.clear();forestSelection={};
+    }
+    void forestMeshBatch(unsigned tier,const std::vector<distant_forest::Instance>& list,GLuint vertex,GLuint elements,GLsizei count,GLsizei unique){
+        using V=distant_forest::Vertex;using I=distant_forest::Instance;
+        if(list.empty())return;
+        attributes(63);gl.BindBuffer(GL_ARRAY_BUFFER,vertex);
+        gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(V),nullptr);
+        gl.VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(V),reinterpret_cast<void*>(offsetof(V,nx)));
+        gl.VertexAttribPointer(2,4,GL_UNSIGNED_BYTE,GL_TRUE,sizeof(V),reinterpret_cast<void*>(offsetof(V,r)));
+        gl.VertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,sizeof(V),reinterpret_cast<void*>(offsetof(V,u)));
+        gl.BindBuffer(GL_ARRAY_BUFFER,forestStreams[tier]);
+        auto& prior=forestUploaded[tier];
+        if(prior.size()!=list.size()||std::memcmp(prior.data(),list.data(),list.size()*sizeof(I))!=0){
+            gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(list.size()*sizeof(I)),list.data(),GL_STREAM_DRAW);
+            prior=list;forestBytes+=list.size()*sizeof(I);
+        }
+        gl.VertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,sizeof(I),nullptr);
+        gl.VertexAttribPointer(5,2,GL_FLOAT,GL_FALSE,sizeof(I),reinterpret_cast<void*>(offsetof(I,cosine)));
+        gl.Divisor(4,1);gl.Divisor(5,1);
+        if(elements){
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,elements);
+            gl.DrawElementsInstanced(GL_TRIANGLES,count,GL_UNSIGNED_SHORT,nullptr,GLsizei(list.size()));
+        }else gl.DrawInstanced(GL_TRIANGLES,0,count,GLsizei(list.size()));
+        forestIndexedDraws+=elements!=0;forestTemplateInputs+=list.size()*std::size_t(elements?unique:count);
+        gl.Divisor(4,0);gl.Divisor(5,0);attributes(15);
+        forestInstances+=list.size();forestTriangles+=list.size()*std::size_t(count)/3;++forestDraws;
+    }
+    void forestCardBatch(unsigned variant,const std::vector<distant_forest::Instance>& list,GLuint reference=0){
+        using Q=forest_impostor::QuadVertex;using I=distant_forest::Instance;
+        if(list.empty())return;
+        const unsigned tier=variant*3;
+        gl.Uniform1f(forestVariant,float(variant));
+        attributes(57); // position, UV, instance, rotation only
+        const bool indexed=!reference&&forestImpostorElements[variant];
+        gl.BindBuffer(GL_ARRAY_BUFFER,reference?reference:forestImpostorQuads[variant]);
+        gl.VertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,sizeof(Q),nullptr);
+        gl.VertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,sizeof(Q),reinterpret_cast<void*>(offsetof(Q,u)));
+        gl.BindBuffer(GL_ARRAY_BUFFER,forestStreams[tier]);
+        auto& prior=forestUploaded[tier];
+        if(prior.size()!=list.size()||std::memcmp(prior.data(),list.data(),list.size()*sizeof(I))!=0){
+            gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(list.size()*sizeof(I)),list.data(),GL_STREAM_DRAW);
+            prior=list;forestBytes+=list.size()*sizeof(I);
+        }
+        gl.VertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,sizeof(I),nullptr);
+        gl.VertexAttribPointer(5,2,GL_FLOAT,GL_FALSE,sizeof(I),reinterpret_cast<void*>(offsetof(I,cosine)));
+        gl.Divisor(4,1);gl.Divisor(5,1);
+        if(indexed){
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,forestImpostorElements[variant]);
+            gl.DrawElementsInstanced(GL_TRIANGLES,forestImpostorCounts[variant],GL_UNSIGNED_SHORT,nullptr,GLsizei(list.size()));
+        }else gl.DrawInstanced(GL_TRIANGLES,0,6,GLsizei(list.size()));
+        forestIndexedDraws+=indexed;forestTemplateInputs+=list.size()*std::size_t(indexed?forestImpostorUnique[variant]:6);
+        gl.Divisor(4,0);gl.Divisor(5,0);attributes(15);
+        forestInstances+=list.size();forestImpostors+=list.size();forestTriangles+=list.size()*2;++forestDraws;
     }
     template<class Camera>
     void drawForest(const Camera& cam,const Frustum& f,int sceneHeight,bool culling,bool lod,bool detailed,int atmosphere){
-        using V=distant_forest::Vertex;using I=distant_forest::Instance;
+        const auto indexedBefore=forestIndexedDraws;
         const bool highCards=detailed&&forestHighAtlasReady;
         distant_forest::select(forestPlacements,f,cullPoint(cam.eye),sceneHeight,culling,lod,detailed,forestSelection,fullForestLod,forestImpostorReady?&forestImpostorRadius:nullptr,wideForestRequested&&naturalForestAtlas,highCards);
         gl.UseProgram(forestProgram);
@@ -957,30 +1019,16 @@ class Gpu {
         gl.ActiveTexture(GL_TEXTURE0);
         for(unsigned tier=0;tier<distant_forest::templateCount;tier++){
             const auto& list=forestSelection.visible[tier];if(list.empty()||(forestImpostorReady&&tier%3==0))continue;
-            attributes(63);
             const bool richMid=tier==4&&detailed&&forestRichMid;
             const bool broadMid=tier==1&&detailed&&forestBroadMid;
             const GLsizei count=richMid?forestRichMidCount:broadMid?forestBroadMidCount:forestCounts[tier];
-            gl.BindBuffer(GL_ARRAY_BUFFER,richMid?forestRichMid:broadMid?forestBroadMid:forestTemplates[tier]);
-            gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(V),nullptr);
-            gl.VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(V),reinterpret_cast<void*>(offsetof(V,nx)));
-            gl.VertexAttribPointer(2,4,GL_UNSIGNED_BYTE,GL_TRUE,sizeof(V),reinterpret_cast<void*>(offsetof(V,r)));
-            gl.VertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,sizeof(V),reinterpret_cast<void*>(offsetof(V,u)));
-            gl.BindBuffer(GL_ARRAY_BUFFER,forestStreams[tier]);
-            auto& prior=forestUploaded[tier];
-            if(prior.size()!=list.size()||std::memcmp(prior.data(),list.data(),list.size()*sizeof(I))!=0){
-                gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(list.size()*sizeof(I)),list.data(),GL_STREAM_DRAW);
-                prior=list;forestBytes+=list.size()*sizeof(I);
-            }
-            gl.VertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,sizeof(I),nullptr);
-            gl.VertexAttribPointer(5,2,GL_FLOAT,GL_FALSE,sizeof(I),reinterpret_cast<void*>(offsetof(I,cosine)));
-            gl.Divisor(4,1);gl.Divisor(5,1);
-            gl.DrawInstanced(GL_TRIANGLES,0,count,GLsizei(list.size()));
-            gl.Divisor(4,0);gl.Divisor(5,0);attributes(15);
-            forestInstances+=list.size();forestTriangles+=list.size()*std::size_t(count)/3;++forestDraws;
+            const GLuint vertex=richMid?forestRichMid:broadMid?forestBroadMid:forestTemplates[tier];
+            const GLuint source=richMid?forestRichMidSource:broadMid?forestBroadMidSource:forestIndexedSource[tier];
+            const GLuint elements=vertex==source?(richMid?forestRichMidElements:broadMid?forestBroadMidElements:forestElements[tier]):0;
+            const GLsizei unique=richMid?forestRichMidUnique:broadMid?forestBroadMidUnique:forestUnique[tier];
+            forestMeshBatch(tier,list,vertex,elements,count,unique);
         }
         if(forestImpostorReady&&(!forestSelection.visible[0].empty()||!forestSelection.visible[3].empty())){
-            using Q=forest_impostor::QuadVertex;
             gl.UseProgram(forestImpostorProgram);
             const auto& u=forestImpostorU;
             gl.Uniform3f(u.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(u.right,cam.right.x,cam.right.y,cam.right.z);
@@ -993,27 +1041,12 @@ class Gpu {
             gl.ActiveTexture(GL_TEXTURE0);
             for(unsigned variant=0;variant<2;variant++){
                 const unsigned tier=variant*3;const auto& list=forestSelection.visible[tier];if(list.empty())continue;
-                gl.Uniform1f(forestVariant,float(variant));
-                attributes(57); // position, UV, instance, rotation only
-                gl.BindBuffer(GL_ARRAY_BUFFER,forestImpostorQuads[variant]);
-                gl.VertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,sizeof(Q),nullptr);
-                gl.VertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,sizeof(Q),reinterpret_cast<void*>(offsetof(Q,u)));
-                gl.BindBuffer(GL_ARRAY_BUFFER,forestStreams[tier]);
-                auto& prior=forestUploaded[tier];
-                if(prior.size()!=list.size()||std::memcmp(prior.data(),list.data(),list.size()*sizeof(I))!=0){
-                    gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(list.size()*sizeof(I)),list.data(),GL_STREAM_DRAW);
-                    prior=list;forestBytes+=list.size()*sizeof(I);
-                }
-                gl.VertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,sizeof(I),nullptr);
-                gl.VertexAttribPointer(5,2,GL_FLOAT,GL_FALSE,sizeof(I),reinterpret_cast<void*>(offsetof(I,cosine)));
-                gl.Divisor(4,1);gl.Divisor(5,1);
-                gl.DrawInstanced(GL_TRIANGLES,0,6,GLsizei(list.size()));
-                gl.Divisor(4,0);gl.Divisor(5,0);attributes(15);
-                forestInstances+=list.size();forestImpostors+=list.size();forestTriangles+=list.size()*2;++forestDraws;
+                forestCardBatch(variant,list);
             }
             gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
             gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,canopyTexture);gl.ActiveTexture(GL_TEXTURE0);
         }
+        if(forestIndexedDraws!=indexedBefore)gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
         gl.UseProgram(program);
     }
     void releaseAiry(){
@@ -1519,6 +1552,7 @@ public:
         return result;
     }
     Gpu()=default;
+    void useIndexedForestTemplates(bool meshes,bool cards){forestTemplateIndexRequested=meshes;forestCardIndexRequested=cards;}
     void useIndexedPhotoTemplates(bool rocks,bool ferns){rockTemplateIndexRequested=rocks;fernTemplateIndexRequested=ferns;}
     void useIndexedGrassTemplate(bool enabled){grassIndexRequested=enabled;}
     void useGrassTerrainLane(bool enabled){grassTerrainRequested=enabled;}
@@ -1756,7 +1790,7 @@ public:
             }
             for(unsigned i=0;i<3;i++){
                 const auto& t=asset.tiers[i];
-                uploadPhotoTemplate(rockTemplates[i],rockElements[i],rockCounts[i],rockUnique[i],t,rockTemplateIndexRequested,rockTemplateBefore,rockTemplateAfter);
+                uploadInstancedTemplate(rockTemplates[i],rockElements[i],rockCounts[i],rockUnique[i],t,rockTemplateIndexRequested,rockTemplateBefore,rockTemplateAfter);
                 if(rockElements[i])std::cout<<"Scanned rock template "<<i<<" indexed "<<rockCounts[i]<<" -> "<<rockUnique[i]<<" unique\n";
             }
             gl.GenBuffers(1,&rockStatic);gl.GenBuffers(1,&rockCasters);
@@ -1800,7 +1834,7 @@ public:
             gl.GenBuffers(4,fernTemplates);gl.GenBuffers(4,fernStreams);
             for(unsigned i=0;i<4;i++){
                 const auto& mesh=asset.meshes[i];
-                uploadPhotoTemplate(fernTemplates[i],fernElements[i],fernCounts[i],fernUnique[i],mesh,fernTemplateIndexRequested,fernTemplateBefore,fernTemplateAfter);
+                uploadInstancedTemplate(fernTemplates[i],fernElements[i],fernCounts[i],fernUnique[i],mesh,fernTemplateIndexRequested,fernTemplateBefore,fernTemplateAfter);
                 if(fernElements[i])std::cout<<"Photo fern template "<<i<<" indexed "<<fernCounts[i]<<" -> "<<fernUnique[i]<<" unique\n";
                 if(!fernTemplates[i]||!fernStreams[i])throw std::runtime_error("Fern instance buffers failed");
             }
@@ -1897,8 +1931,10 @@ public:
             gl.Uniform1i(loc("uMaterials"),1);gl.Uniform1i(loc("uCanopy"),5);
             gl.GenBuffers(distant_forest::templateCount,forestTemplates);gl.GenBuffers(distant_forest::templateCount,forestStreams);
             for(unsigned i=0;i<distant_forest::templateCount;i++){
-                const auto& mesh=t.meshes[i];forestCounts[i]=GLsizei(mesh.size());
-                gl.BindBuffer(GL_ARRAY_BUFFER,forestTemplates[i]);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh.size()*sizeof(mesh[0])),mesh.data(),GL_STATIC_DRAW);
+                const auto& mesh=t.meshes[i];
+                uploadInstancedTemplate<distant_forest::Vertex,8>(forestTemplates[i],forestElements[i],forestCounts[i],forestUnique[i],
+                    mesh,forestTemplateIndexRequested,forestTemplateBefore,forestTemplateAfter);
+                if(forestElements[i]){forestIndexedSource[i]=forestTemplates[i];std::cout<<"Forest template "<<i<<" indexed "<<forestCounts[i]<<" -> "<<forestUnique[i]<<" unique\n";}
                 if(!forestTemplates[i]||!forestStreams[i])throw std::runtime_error("Forest GPU buffers failed");
             }
             if(layered||compact){
@@ -1908,18 +1944,20 @@ public:
                 const auto richMid=distant_forest::fitLayeredConifer(t.bounds[1],false,compact,roundedConifer);
                 if(richMid.empty()||richMid.size()%3||richMid.size()/3>(compact?distant_forest::compactMidConiferBudget:distant_forest::layeredMidConiferBudget))
                     throw std::runtime_error("Invalid layered mid conifer");
-                forestRichMidCount=GLsizei(richMid.size());
-                gl.GenBuffers(1,&forestRichMid);gl.BindBuffer(GL_ARRAY_BUFFER,forestRichMid);
-                gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(richMid.size()*sizeof(richMid[0])),richMid.data(),GL_STATIC_DRAW);
+                gl.GenBuffers(1,&forestRichMid);
+                uploadInstancedTemplate<distant_forest::Vertex,8>(forestRichMid,forestRichMidElements,forestRichMidCount,forestRichMidUnique,
+                    richMid,forestTemplateIndexRequested,forestTemplateBefore,forestTemplateAfter);
+                if(forestRichMidElements)forestRichMidSource=forestRichMid;
                 if(!forestRichMid)throw std::runtime_error("Layered mid conifer GPU buffer failed");
             }
             if(clustered){
                 const auto broadMid=distant_forest::fitClusteredBroadleaf(t.bounds[0],false);
                 if(broadMid.empty()||broadMid.size()!=t.meshes[1].size())
                     throw std::runtime_error("Invalid clustered broadleaf mesh");
-                forestBroadMidCount=GLsizei(broadMid.size());
-                gl.GenBuffers(1,&forestBroadMid);gl.BindBuffer(GL_ARRAY_BUFFER,forestBroadMid);
-                gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(broadMid.size()*sizeof(broadMid[0])),broadMid.data(),GL_STATIC_DRAW);
+                gl.GenBuffers(1,&forestBroadMid);
+                uploadInstancedTemplate<distant_forest::Vertex,8>(forestBroadMid,forestBroadMidElements,forestBroadMidCount,forestBroadMidUnique,
+                    broadMid,forestTemplateIndexRequested,forestTemplateBefore,forestTemplateAfter);
+                if(forestBroadMidElements){forestBroadMidSource=forestBroadMid;std::cout<<"Forest broadleaf mid indexed "<<forestBroadMidCount<<" -> "<<forestBroadMidUnique<<" unique\n";}
                 if(!forestBroadMid)throw std::runtime_error("Clustered broadleaf buffer failed");
             }
             if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Forest GPU allocation failed");
@@ -1934,7 +1972,7 @@ public:
     }
     void begin(int w,int h){
         terrainVertices=terrainDraws=0;
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;edgeResolveActive=false;activeSky=0;activeShadow=0;activePhoto=0;activeMeadow=0;activeStone=0;activeBark=0;stoneVertices=stoneDraws=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=rockIndexedDraws=rockTemplateInputs=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=fernIndexedDraws=fernTemplateInputs=0;forestInstances=forestTriangles=forestDraws=forestBytes=forestImpostors=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=grassIndexedDraws=grassTemplateInputs=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;edgeResolveActive=false;activeSky=0;activeShadow=0;activePhoto=0;activeMeadow=0;activeStone=0;activeBark=0;stoneVertices=stoneDraws=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=rockIndexedDraws=rockTemplateInputs=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=fernIndexedDraws=fernTemplateInputs=0;forestInstances=forestTriangles=forestDraws=forestBytes=forestImpostors=forestIndexedDraws=forestTemplateInputs=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=grassIndexedDraws=grassTemplateInputs=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -2132,6 +2170,10 @@ public:
     std::size_t distantForestInstances()const{return forestInstances;}
     std::size_t distantForestTriangles()const{return forestTriangles;}
     std::size_t distantForestDraws()const{return forestDraws;}
+    std::size_t distantForestIndexedDraws()const{return forestIndexedDraws;}
+    std::size_t distantForestTemplateInputs()const{return forestTemplateInputs;}
+    std::size_t distantForestTemplateBefore()const{return forestTemplateBefore+forestImpostorBefore;}
+    std::size_t distantForestTemplateAfter()const{return forestTemplateAfter+forestImpostorAfter;}
     std::size_t distantForestBytes()const{return forestBytes;}
     bool photoFernAvailable()const{return fernReady;}
     std::size_t photoFernInstances()const{return fernInstances;}
@@ -2753,6 +2795,70 @@ public:
         const bool clean=check();
         std::cout<<"Scanned rock test left/right/relief="<<left<<"/"<<right<<"/"<<changed<<"; cached equal="<<(images[0]==images[1])<<"; reused bytes="<<reusedBytes<<"; shape silhouette="<<silhouette<<"; shape reused bytes="<<shapeBytes<<"; clean="<<clean<<"\n";
         return left>60&&right>60&&changed>40&&images[0]==images[1]&&reusedBytes==0&&silhouette>60&&shapeBytes==0&&clean;
+    }
+    // Compare the original expanded geometry and actual indexed
+    // instanced renderer with identical instances and atlas state.
+    // Temporary reference VBOs are never retained by normal gameplay.
+    bool forestIndexedSmoke(bool layered,bool compact,bool clustered,bool rounded){
+        const bool any=std::any_of(std::begin(forestElements),std::end(forestElements),[](GLuint b){return b!=0;})||
+            forestRichMidElements||forestBroadMidElements||forestImpostorElements[0]||forestImpostorElements[1];
+        if(!any)return true;
+        const auto t=distant_forest::makeTemplates(layered,compact,clustered,rounded);
+        begin(96,96);if(!scaledTarget(96,96))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
+        gl.UseProgram(forestProgram);
+        gl.Uniform3f(forestU.eye,0,0,0);gl.Uniform3f(forestU.right,1,0,0);
+        gl.Uniform3f(forestU.up,0,1,0);gl.Uniform3f(forestU.forward,0,0,1);gl.Uniform2f(forestU.projection,1.72f,1.72f);
+        gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
+        gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,canopyTexture);gl.ActiveTexture(GL_TEXTURE0);
+        unsigned pairs=0,tiers=0,quads=0;std::size_t covered=0;bool valid=true;
+        const auto before=forestIndexedDraws;
+        const auto list=[](float angle){
+            return std::vector<distant_forest::Instance>{{-1.9f,-1.7f,8,.60f,std::cos(angle),std::sin(angle)},
+                {1.9f,-1.7f,8,.60f,std::cos(angle+.72f),std::sin(angle+.72f)}};
+        };
+        const auto meshCheck=[&](unsigned tier,const std::vector<distant_forest::Vertex>& expanded,GLuint live,GLuint elements,GLsizei count,GLsizei unique){
+            if(!elements)return true;
+            ++tiers;
+            return comparePhotoTemplate(expanded,[&](GLuint reference,float angle,int mode){
+                gl.Uniform1i(forestU.atmosphere,mode?2:0);
+                forestMeshBatch(tier,list(angle),reference?reference:live,reference?0:elements,count,unique);
+            },pairs,covered);
+        };
+        for(unsigned i=0;i<distant_forest::templateCount;++i)
+            valid=meshCheck(i,t.meshes[i],forestTemplates[i],forestElements[i],forestCounts[i],forestUnique[i])&&valid;
+        if(forestRichMidElements)valid=meshCheck(4,distant_forest::fitLayeredConifer(t.bounds[1],false,compact,rounded),
+            forestRichMid,forestRichMidElements,forestRichMidCount,forestRichMidUnique)&&valid;
+        if(forestBroadMidElements)valid=meshCheck(1,distant_forest::fitClusteredBroadleaf(t.bounds[0],false),
+            forestBroadMid,forestBroadMidElements,forestBroadMidCount,forestBroadMidUnique)&&valid;
+        if(forestImpostorReady){
+            gl.UseProgram(forestImpostorProgram);
+            const auto& u=forestImpostorU;
+            gl.Uniform3f(u.eye,0,0,0);gl.Uniform3f(u.right,1,0,0);gl.Uniform3f(u.up,0,1,0);
+            gl.Uniform3f(u.forward,0,0,1);gl.Uniform2f(u.projection,1.72f,1.72f);
+            for(unsigned variant=0;variant<2;++variant)if(forestImpostorElements[variant]){
+                ++quads;
+                const auto quad=forest_impostor::quad(forestImpostorExtent[variant]);
+                const std::vector<forest_impostor::QuadVertex> expanded(quad.begin(),quad.end());
+                valid=comparePhotoTemplate(expanded,[&](GLuint reference,float angle,int mode){
+                    const bool high=mode&&forestHighAtlasReady;
+                    const auto* atlas=high?forestHighImpostorTextures:forestImpostorTextures;
+                    gl.Uniform1f(forestTileResolution,high?128.f:64.f);gl.Uniform1i(u.atmosphere,mode?2:0);
+                    gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,atlas[0]);
+                    gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,atlas[1]);gl.ActiveTexture(GL_TEXTURE0);
+                    forestCardBatch(variant,list(angle),reference);
+                },pairs,covered)&&valid;
+            }
+        }
+        gl.ActiveTexture(GL_TEXTURE1);gl.BindTexture(GL_TEXTURE_2D,materialTexture);
+        gl.ActiveTexture(GL_TEXTURE5);gl.BindTexture(GL_TEXTURE_2D,canopyTexture);gl.ActiveTexture(GL_TEXTURE0);
+        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+        gl.UseProgram(program);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        const bool clean=check(),path=forestIndexedDraws-before==pairs*2;
+        std::cout<<"Indexed forest: "<<tiers<<" mesh templates, "<<quads<<" billboard quads, "<<pairs
+            <<" exact draw pairs/repeats; covered="<<covered<<"; path="<<path<<"; valid="<<valid<<"; clean="<<clean<<"\n";
+        return valid&&path&&clean&&pairs==(tiers+quads)*8&&covered>1000;
     }
     bool distantForestSmoke(){
         if(!forestReady)return false;

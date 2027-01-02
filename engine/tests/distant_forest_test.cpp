@@ -1,5 +1,6 @@
 #include "../client/distant_forest.hpp"
 #include "../client/forest_impostor.hpp"
+#include "../client/instanced_index.hpp"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -15,6 +16,38 @@ int main(){
         assert(t.meshes[i].size()==counts[i]*3&&t.meshes[i].size()==t2.meshes[i].size());
         assert(std::memcmp(t.meshes[i].data(),t2.meshes[i].data(),t.meshes[i].size()*sizeof(distant_forest::Vertex))==0);
     }
+    // Packed RGB/kind is not a ninth floating-point attribute.
+    // Validate all real template variants and preserve the complete
+    // packed color word, even when its bits resemble an IEEE NaN.
+    static_assert(offsetof(distant_forest::Vertex,r)==32);
+    unsigned packedCases=0,arrayCases=0;
+    const auto checkPack=[&](const std::vector<distant_forest::Vertex>& vertices){
+        const auto mesh=instanced_index::pack<distant_forest::Vertex,8>(vertices);
+        if(mesh){assert(instanced_index::exact(vertices,*mesh));++packedCases;}
+        else ++arrayCases;
+    };
+    for(bool layer:{false,true})for(bool compact:{false,true})for(bool cluster:{false,true})for(bool rounded:{false,true}){
+        const auto current=makeTemplates(layer,compact,cluster,rounded);
+        for(const auto& v:current.meshes)checkPack(v);
+        if(layer||compact)checkPack(fitLayeredConifer(current.bounds[1],false,compact,rounded));
+        if(cluster)checkPack(fitClusteredBroadleaf(current.bounds[0],false));
+    }
+    auto colorful=t.meshes[2].front();colorful.b=255;colorful.kind=255;
+    auto changed=colorful;changed.r^=1;
+    const std::vector<distant_forest::Vertex> synthetic{colorful,changed,colorful,colorful,changed,colorful};
+    assert(!instanced_index::pack(synthetic));
+    const auto packed=instanced_index::pack<distant_forest::Vertex,8>(synthetic);
+    assert(packed&&packed->vertices.size()==2&&instanced_index::exact(synthetic,*packed));
+    auto invalidTemplate=synthetic;invalidTemplate[0].u=std::numeric_limits<float>::infinity();
+    assert((!instanced_index::pack<distant_forest::Vertex,8>(invalidTemplate)));
+    for(unsigned variant=0;variant<2;++variant){
+        const auto quad=forest_impostor::quad(forest_impostor::extent(t,variant));
+        const std::vector<forest_impostor::QuadVertex> expanded(quad.begin(),quad.end());
+        const auto mesh=instanced_index::pack(expanded);
+        assert(mesh&&mesh->vertices.size()==4&&instanced_index::exact(expanded,*mesh));
+    }
+    assert(packedCases>40&&arrayCases>0);
+    std::cout<<"Indexed forest: "<<packedCases<<" exact mesh layouts, "<<arrayCases<<" non-saving controls; packed color and exact billboard quads PASS\n";
     const auto rich=makeTemplates(true),richAgain=makeTemplates(true);
     assert(validTemplates(rich)&&validTemplates(richAgain));
     assert(rich.meshes[5].size()==426*3&&rich.meshes[5].size()/3<=layeredConiferBudget);
