@@ -7,6 +7,7 @@
 #include "atmosphere.hpp"
 #include "mesh.hpp"
 #include "static_index.hpp"
+#include "shadow_index.hpp"
 #include "visibility.hpp"
 #include "vegetation_lod.hpp"
 #include "dense_grass.hpp"
@@ -188,6 +189,11 @@ class Gpu {
     bool photoReady{},meadowReady{},fullMeadowSampling{},naturalMeadow{},stoneWeathering{},metalLighting{},forgeGrain{},hammeredForge{},pebbledLeather{},hillDetail{},scenicMineral{};
     bool shadowUnavailable{},softwareDriver{};
     GLsizei staticCounts[2]{},shadowCounts[2]{};
+    // Low, high and optional scanned-rock caster streams. Their draw count
+    // continues to mean submitted triangle corners, not unique vertices.
+    std::array<GLuint,3> casterElements{};
+    std::array<std::size_t,3> casterOriginalBytes{},casterStoredBytes{};
+    bool indexedCasterRequested{true},indexedCasterAutomatic{true};
     enum ImmutableSlot : unsigned { treeSlot=4, airyTreeSlot, leafSlot, airyLeafSlot, immutableSlots };
     std::array<GLuint,immutableSlots> staticElements{};
     std::array<bool,immutableSlots> staticWide{};
@@ -442,13 +448,58 @@ class Gpu {
         // Re-upload the immutable original if optional allocation failed.
         upload(b,expanded,GL_STATIC_DRAW);
     }
-    void uploadCasters(GLuint b,const std::vector<Vertex>& v){
-        std::vector<std::array<float,3>> p;p.reserve(v.size());
+    // Independent fixtures deliberately remain expanded; they must not
+    // replace any of the live immutable caster buffers.
+    void uploadExpandedCasters(GLuint b,const std::vector<Vertex>& v){
+        std::vector<shadow_index::Position> p;p.reserve(v.size());
         for(const auto& x:v)p.push_back({x.x,x.y,x.z});
-        gl.BindBuffer(GL_ARRAY_BUFFER,b);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(p.size()*sizeof(p[0])),p.data(),GL_STATIC_DRAW);
+        gl.BindBuffer(GL_ARRAY_BUFFER,b);
+        gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(p.size()*sizeof(p[0])),p.data(),GL_STATIC_DRAW);
+    }
+    void releaseCasterElements(unsigned slot){
+        if(casterElements[slot]&&gl.DeleteBuffers)gl.DeleteBuffers(1,&casterElements[slot]);
+        casterElements[slot]=0;casterOriginalBytes[slot]=casterStoredBytes[slot]=0;
+    }
+    void uploadCasters(GLuint b,const std::vector<Vertex>& v,unsigned slot){
+        releaseCasterElements(slot);
+        if(!b||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Static caster buffer prerequisite failed");
+        std::vector<shadow_index::Position> p;p.reserve(v.size());
+        for(const auto& x:v)p.push_back({x.x,x.y,x.z});
+        casterOriginalBytes[slot]=casterStoredBytes[slot]=p.size()*sizeof(p[0]);
+        if(indexedCasterRequested)try{
+            const auto packed=shadow_index::pack(p);
+            if(packed&&shadow_index::exact(p,*packed)){
+                gl.GenBuffers(1,&casterElements[slot]);
+                if(casterElements[slot]){
+                    gl.BindBuffer(GL_ARRAY_BUFFER,b);
+                    gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(packed->positions.size()*sizeof(p[0])),packed->positions.data(),GL_STATIC_DRAW);
+                    gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,casterElements[slot]);
+                    gl.BufferData(GL_ELEMENT_ARRAY_BUFFER,GLsizeiptr(packed->indices.size()*sizeof(Index)),packed->indices.data(),GL_STATIC_DRAW);
+                    if(gl.GetError()==GL_NO_ERROR){
+                        casterStoredBytes[slot]=packed->bytes();
+                        std::cout<<"Static caster "<<slot<<" indexed "<<p.size()<<" -> "<<packed->positions.size()
+                            <<" unique; "<<casterOriginalBytes[slot]<<" -> "<<casterStoredBytes[slot]<<" bytes\n";
+                        return;
+                    }
+                }
+            }
+        }catch(const std::exception& e){std::cerr<<"Optional indexed static caster fallback: "<<e.what()<<"\n";}
+        if(casterElements[slot]){
+            gl.DeleteBuffers(1,&casterElements[slot]);casterElements[slot]=0;
+        }
+        for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;i++){}
+        gl.BindBuffer(GL_ARRAY_BUFFER,b);
+        gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(p.size()*sizeof(p[0])),p.data(),GL_STATIC_DRAW);
+    }
+    void drawStaticCasters(GLuint mesh,GLsizei count,GLuint elements=0){
+        bindPosition(mesh,3,sizeof(shadow_index::Position));
+        if(elements){
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,elements);
+            gl.DrawElements(GL_TRIANGLES,count,GL_UNSIGNED_SHORT,nullptr);
+        }else gl.DrawArrays(GL_TRIANGLES,0,count);
     }
     void releaseRocks(){
-        releaseStaticElements(2);
+        releaseStaticElements(2);releaseCasterElements(2);
         if(gl.DeleteBuffers){gl.DeleteBuffers(3,rockTemplates);gl.DeleteBuffers(3,rockStreams);gl.DeleteBuffers(1,&rockStatic);gl.DeleteBuffers(1,&rockCasters);}
         if(gl.DeleteTextures)gl.DeleteTextures(2,rockTextures);
         if(rockProgram&&gl.DeleteProgram)gl.DeleteProgram(rockProgram);
@@ -1192,11 +1243,11 @@ class Gpu {
     }
     // Keep packed color AND the D16 depth attachment. Copying color
     // alone would let a farther dynamic caster overwrite static shadows.
-    bool seedStaticShadow(unsigned key,GLuint mesh,GLsizei count){
+    bool seedStaticShadow(unsigned key,GLuint mesh,GLsizei count,GLuint elements=0){
         if(!staticShadowTarget())return false;
         if(!staticShadowValid||staticShadowKey!=key){
             beginShadow(staticShadowFramebuffer);
-            bindPosition(mesh,3,sizeof(std::array<float,3>));gl.DrawArrays(GL_TRIANGLES,0,count);
+            drawStaticCasters(mesh,count,elements);
             if(gl.GetError()!=GL_NO_ERROR)return staticShadowFallback("rasterization");
             staticShadowKey=key;staticShadowValid=true;++staticShadowBakes;
             staticShadowVertices+=std::uint64_t(count);
@@ -1282,6 +1333,7 @@ public:
     void release(){
         timer.release();releaseTerrain();releaseDense();releaseLeaves();releaseRocks();releaseFerns();releaseForest();releaseStone();releaseBark();releaseStaticShadow();releasePackedCaster();
         releaseStaticElements(0);releaseStaticElements(1);releaseStaticElements(treeSlot);
+        releaseCasterElements(0);releaseCasterElements(1);
         if(gl.DeleteBuffers){gl.DeleteBuffers(1,&treeMesh);gl.DeleteBuffers(2,staticMeshes);gl.DeleteBuffers(2,shadowMeshes);gl.DeleteBuffers(1,&stream);gl.DeleteBuffers(1,&indexStream);gl.DeleteBuffers(1,&ui);gl.DeleteBuffers(1,&quad);}
         if(gl.DeleteFramebuffers){gl.DeleteFramebuffers(1,&framebuffer);gl.DeleteFramebuffers(1,&shadowFramebuffer);}
         if(gl.DeleteTextures){gl.DeleteTextures(1,&color);gl.DeleteTextures(1,&materialTexture);gl.DeleteTextures(1,&shadowTexture);gl.DeleteTextures(2,reliefTextures);gl.DeleteTextures(1,&canopyTexture);gl.DeleteTextures(1,&cloudTexture);gl.DeleteTextures(1,&volumeCloudTexture);gl.DeleteTextures(2,photoTextures);gl.DeleteTextures(2,meadowTextures);}
@@ -1300,6 +1352,9 @@ public:
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
         spatialRanges[0]=lowRanges;spatialRanges[1]=highRanges;visible.reserve(std::max(lowRanges.size(),highRanges.size()));
         gl.load();
+        // On devices that rasterize the entire map each refresh, the
+        // indexed path remains an explicit memory-saving opt-in.
+        if(indexedCasterAutomatic&&!gl.BlitFramebuffer)indexedCasterRequested=false;
         GLint currentFramebuffer{};gl.GetIntegerv(GL_FRAMEBUFFER_BINDING,&currentFramebuffer);
         defaultFramebuffer=GLuint(currentFramebuffer);
         const auto* driver=gl.GetString(GL_RENDERER);
@@ -1456,8 +1511,8 @@ public:
         uploadStaticScene(treeMesh,treeSlot,treeVertices);
         uploadStaticScene(staticMeshes[0],0,low);staticCounts[0]=GLsizei(low.size());
         uploadStaticScene(staticMeshes[1],1,high);staticCounts[1]=GLsizei(high.size());
-        uploadCasters(shadowMeshes[0],lowCast);shadowCounts[0]=GLsizei(lowCast.size());
-        uploadCasters(shadowMeshes[1],highCast);shadowCounts[1]=GLsizei(highCast.size());
+        uploadCasters(shadowMeshes[0],lowCast,0);shadowCounts[0]=GLsizei(lowCast.size());
+        uploadCasters(shadowMeshes[1],highCast,1);shadowCounts[1]=GLsizei(highCast.size());
         overlay.reserve(16000);
         if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("GL buffer initialization failed");
         initDense(bakedGrassPigment?grassPigment:nullptr);if(grassPigment&&!bakedGrassPigment)initGrassPigment(*grassPigment);initLeaves(leafMeshVertices,leafObjects,photoLeaves);
@@ -1509,7 +1564,7 @@ public:
             }
             gl.GenBuffers(1,&rockStatic);gl.GenBuffers(1,&rockCasters);
             uploadStaticScene(rockStatic,2,filtered);rockStaticCount=GLsizei(filtered.size());
-            uploadCasters(rockCasters,casters);rockCasterCount=GLsizei(casters.size());
+            uploadCasters(rockCasters,casters,2);rockCasterCount=GLsizei(casters.size());
             initTerrainCoverage(1,casters);
             if(!rockStatic||!rockCasters||!rockTextures[0]||!rockTextures[1]||!rockTemplates[0]||!rockTemplates[1]||!rockTemplates[2]||!rockStreams[0]||!rockStreams[1]||!rockStreams[2]||gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Scanned rock GPU allocation failed");
             rockReady=true;
@@ -1707,9 +1762,10 @@ public:
             }else{
                 const auto staticMesh=activeRock?rockCasters:shadowMeshes[i];
                 const auto staticCount=activeRock?rockCasterCount:shadowCounts[i];
-                const bool seeded=seedStaticShadow(casterKey,staticMesh,staticCount);
+                const GLuint staticCasterElements=casterElements[activeRock?2:i];
+                const bool seeded=seedStaticShadow(casterKey,staticMesh,staticCount,staticCasterElements);
                 if(!seeded){
-                    beginShadow();bindPosition(staticMesh,3,sizeof(std::array<float,3>));gl.DrawArrays(GL_TRIANGLES,0,staticCount);
+                    beginShadow();drawStaticCasters(staticMesh,staticCount,staticCasterElements);
                     ++staticShadowFullDraws;staticShadowVertices+=std::uint64_t(staticCount);
                 }
                 const bool packed=casterOverride&&drawPackedCaster(casterVertices,casterIndices);
@@ -1945,6 +2001,11 @@ public:
     int sceneWidth()const{return scaleApplied?targetW:screenW;}
     int sceneHeight()const{return scaleApplied?targetH:screenH;}
     bool isSoftware()const{return softwareDriver;}
+    // Configure before init; no live mesh mutation.
+    void useIndexedStaticCasters(bool requested,bool automatic=false){indexedCasterRequested=requested;indexedCasterAutomatic=automatic;}
+    std::size_t staticCasterBytesBefore()const{return casterOriginalBytes[0]+casterOriginalBytes[1]+casterOriginalBytes[2];}
+    std::size_t staticCasterBytesAfter()const{return casterStoredBytes[0]+casterStoredBytes[1]+casterStoredBytes[2];}
+    unsigned staticCasterIndexedCount()const{return unsigned(casterElements[0]!=0)+unsigned(casterElements[1]!=0)+unsigned(casterElements[2]!=0);}
     void staticShadowCache(bool requested){
         if(staticShadowRequested==requested)return;
         cacheValid=false;staticShadowValid=false;liveShadowRestore.invalidate();staticShadowRequested=requested;
@@ -4329,7 +4390,7 @@ public:
         };
         GLuint testMesh=0;gl.GenBuffers(1,&testMesh);
         const auto staticQuad=quad(0,0,7),far=quad(-5,0,3),near=quad(5,6,4);
-        uploadCasters(testMesh,staticQuad);
+        uploadExpandedCasters(testMesh,staticQuad);
         const auto render=[&](unsigned key,const std::vector<Vertex>& actors,bool cached){
             if(cached){
                 if(!seedStaticShadow(key,testMesh,6))return std::vector<unsigned char>{};
@@ -4391,7 +4452,7 @@ public:
         const auto near=quad(8,6,4),behind=quad(2,6,3),far=quad(-5,0,3),outside=quad(8,80,2);
         using Image=std::vector<unsigned char>;
         const auto read=[&](unsigned key,const std::vector<Vertex>& actors,bool seeded){
-            uploadCasters(mesh,key==99?staticA:staticB);
+            uploadExpandedCasters(mesh,key==99?staticA:staticB);
             if(seeded){
                 if(!seedStaticShadow(key,mesh,6))return Image{};
             }else{

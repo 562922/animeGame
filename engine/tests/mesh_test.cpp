@@ -1,5 +1,6 @@
 #include "../client/mesh.hpp"
 #include "../client/static_index.hpp"
+#include "../client/shadow_index.hpp"
 #include "../client/profile_circle.hpp"
 #include "../client/shadow_restore.hpp"
 #include "../client/shadow_coverage.hpp"
@@ -64,6 +65,32 @@ int main(){
     expanded[1].a=std::numeric_limits<float>::infinity();assert(!static_index::packWide(expanded));
     assert(!static_index::packWide({})&&!static_index::packWide({a,b,c}));
     std::cout<<"Exact static compaction: full attribute keys, max uint16, wide boundary, deterministic order and fallback PASS\n";
+    // Position-only compaction preserves shadow raster order and all
+    // bits, including shared corners with different camera attributes.
+    namespace si=shadow_index;
+    si::Position p0{0.f,0.f,0.f},p1{1.f,0.f,0.f},p2{0.f,1.f,0.f},p3{-0.f,0.f,0.f};
+    std::vector<si::Position> positions;
+    for(unsigned i=0;i<100;++i)positions.insert(positions.end(),{p0,p1,p2,p3,p2,p1});
+    const auto packedPositions=si::pack(positions),repeatPositions=si::pack(positions);
+    assert(packedPositions&&repeatPositions&&packedPositions->positions.size()==4);
+    assert(si::exact(positions,*packedPositions)&&packedPositions->indices==repeatPositions->indices);
+    assert(packedPositions->indices[0]!=packedPositions->indices[3]);
+    assert(packedPositions->bytes()==4*sizeof(si::Position)+positions.size()*sizeof(Index));
+    auto damaged=*packedPositions;damaged.indices[3]=0;assert(!si::exact(positions,damaged));
+    damaged=*packedPositions;damaged.indices[3]=65535;assert(!si::exact(positions,damaged));
+    assert(!si::pack({})&&!si::pack({p0,p1})&&!si::pack({p0,p1,p2}));
+    positions[1][0]=std::numeric_limits<float>::quiet_NaN();assert(!si::pack(positions));
+    positions[1][0]=std::numeric_limits<float>::infinity();assert(!si::pack(positions));
+    positions.clear();
+    for(std::size_t i=0;i<IndexedMesh::capacity;++i)positions.push_back({float(i),0.f,0.f});
+    const auto uniquePositions=positions;
+    positions.insert(positions.end(),uniquePositions.begin(),uniquePositions.end());positions.push_back(p0);
+    const auto fullPositions=si::pack(positions);
+    assert(fullPositions&&fullPositions->positions.size()==IndexedMesh::capacity&&
+           fullPositions->indices[65535]==65535&&si::exact(positions,*fullPositions));
+    positions.push_back({65536.f,0.f,0.f});positions.push_back(p1);positions.push_back(p2);
+    assert(!si::pack(positions));
+    std::cout<<"Exact static caster indexing: 16-bit range, deterministic signed-zero keys, strict fallback PASS\n";
     for(unsigned sectors:{6u,10u,12u}){
         const auto& circle=profileCircle(sectors);
         assert(&circle==&profileCircle(sectors));

@@ -240,6 +240,25 @@ world sampler, geometry upload or draw calls. `--unified-material-shader`
 selects the full reference shader; if specialization cannot link, the
 client automatically falls back to that unified path.
 
+Static shadow geometry now uses an independent, position-only 16-bit
+index buffer when its exact expanded triangle stream can be reconstructed
+with fewer stored bytes. This applies to the low, high and scanned-rock
+caster variants, both cached static-shadow baking and full shadow draws.
+Triangle order, winding, floating-point position bits and shadow quality
+are unchanged. The original expanded buffer remains the fallback for
+unsupported/failed allocation, nonfinite or oversized input, or no actual
+storage saving. The automatic default selects indexed casters on GLES3
+when static caching is requested. GLES2 and explicit no-cache mode retain
+arrays by default because software full-raster measurements were slower
+on average. Runtime cache allocation failure can still use full indexed
+raster. Use
+`--legacy-static-casters` to compare against the expanded reference, and
+`--indexed-static-casters` to select the packed path explicitly. The
+benchmark reports total immutable caster storage before/after. With the
+current first-floor assets all three position streams fit: 1,189,152 to
+478,104 bytes (59.8% less immutable caster storage). This is a memory/vertex
+reuse optimization, not a guarantee of physical-device FPS.
+
 The high-detail original meadow includes a bounded flat color grid for
 wet/dry grass and woodland litter, shared with the instanced vegetation
 palette. Shorter, drier grass borders the road. A narrow irregular gravel
