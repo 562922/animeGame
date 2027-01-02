@@ -25,11 +25,12 @@ struct Bounds {
 };
 struct SpatialRange {std::size_t first{},count{};Bounds bounds;};
 struct DrawSpan {std::size_t first{},count{};};
+enum class FrustumGroup { Outside, Partial, Inside };
 class Frustum {
     struct Plane {CullPoint n;float offset;};
     std::array<Plane,6> planes{};
     CullPoint eye{};
-    bool usable{};
+    bool usable{},groupSafe{};
 public:
     // Conservative AABB test against the same asymmetric clip volume as the
     // current native world shader: x=projX*right, y=1.72*up-.04*z, w=z.
@@ -44,10 +45,48 @@ public:
             {plus(scale(f,.96f),scale(u,1.72f)),0},
             {plus(scale(f,1.04f),scale(u,-1.72f)),0}}};
         usable=true;
+        groupSafe=std::all_of(planes.begin(),planes.end(),[](const auto& p){
+            return std::isfinite(p.n.x)&&std::isfinite(p.n.y)&&std::isfinite(p.n.z)&&
+                std::max({std::abs(p.n.x),std::abs(p.n.y),std::abs(p.n.z)})<=32.f;
+        });
     }
-    bool visible(const Bounds& b)const{
+    // Classify a validated enclosing AABB. A signed support minimum
+    // and maximum bound every child's original support value. Inflate
+    // the margin using the largest absolute displacement on each axis
+    // (two times the leaf margin) before wholesale accept/reject.
+    // Uncertain/non-finite arithmetic always falls back to leaf tests.
+    FrustumGroup classifyGroup(const Bounds& b,unsigned* mask=nullptr)const{
+        if(mask)*mask=63u;
+        if(!usable)return FrustumGroup::Inside;
+        if(!groupSafe||!b.valid())return FrustumGroup::Partial;
+        const CullPoint lo{b.lo.x-eye.x,b.lo.y-eye.y,b.lo.z-eye.z},
+                        hi{b.hi.x-eye.x,b.hi.y-eye.y,b.hi.z-eye.z};
+        const float margin=.004f+.00004f*(std::max(std::abs(lo.x),std::abs(hi.x))+
+            std::max(std::abs(lo.y),std::abs(hi.y))+std::max(std::abs(lo.z),std::abs(hi.z)));
+        // Keep arithmetic far from overflow, even with unusual finite
+        // inputs. Legacy leaf fail-open semantics remain the fallback.
+        if(!std::isfinite(margin)||margin>40.f)return FrustumGroup::Partial;
+        unsigned partial=0;
+        for(unsigned k=0;k<planes.size();++k){
+            const auto& p=planes[k];
+            const CullPoint a{p.n.x>=0?lo.x:hi.x,p.n.y>=0?lo.y:hi.y,p.n.z>=0?lo.z:hi.z};
+            const float lower=product(p.n,a)+p.offset;
+            if(std::isfinite(lower)&&lower>margin)continue;
+            partial|=1u<<k;
+            const CullPoint q{p.n.x>=0?hi.x:lo.x,p.n.y>=0?hi.y:lo.y,p.n.z>=0?hi.z:lo.z};
+            const float upper=product(p.n,q)+p.offset;
+            if(std::isfinite(upper)&&upper < -margin)return FrustumGroup::Outside;
+        }
+        if(mask)*mask=partial;
+        return partial?FrustumGroup::Partial:FrustumGroup::Inside;
+    }
+private:
+    template<bool masked>
+    bool test(const Bounds& b,unsigned mask)const{
         if(!usable||!b.valid())return true; // unknown bounds never disappear
-        for(const auto& p:planes){
+        for(unsigned k=0;k<planes.size();++k){
+            if constexpr(masked)if(!(mask&(1u<<k)))continue;
+            const auto& p=planes[k];
             const CullPoint q{(p.n.x>=0?b.hi.x:b.lo.x)-eye.x,
                 (p.n.y>=0?b.hi.y:b.lo.y)-eye.y,(p.n.z>=0?b.hi.z:b.lo.z)-eye.z};
             const float v=product(p.n,q)+p.offset;
@@ -58,6 +97,9 @@ public:
         }
         return true;
     }
+public:
+    bool visible(const Bounds& b)const{return test<false>(b,63u);}
+    bool visibleMasked(const Bounds& b,unsigned mask)const{return test<true>(b,mask);}
 };
 inline bool completeRanges(const std::vector<SpatialRange>& ranges,std::size_t size){
     std::size_t next=0;
@@ -118,6 +160,48 @@ inline void visibleSpans(const std::vector<SpatialRange>& ranges,const Frustum& 
         if(!r.count||(enabled&&!frustum.visible(r.bounds)))continue;
         if(!spans.empty()&&spans.back().first+spans.back().count==r.first)spans.back().count+=r.count;
         else spans.push_back({r.first,r.count});
+    }
+}
+// Coarse groups contain consecutive already-validated leaf ranges.
+// This is not a replacement culling heuristic: only unambiguous group
+// classifications skip individual leaf tests, preserving span order and
+// the prior conservative decisions at every near/side/far boundary.
+struct RangeGroup {std::size_t first{},count{};DrawSpan span;Bounds bounds;};
+inline std::vector<RangeGroup> makeRangeGroups(const std::vector<SpatialRange>& ranges){
+    constexpr std::size_t groupSize=8;
+    std::vector<RangeGroup> groups;groups.reserve((ranges.size()+groupSize-1)/groupSize);
+    std::size_t next=0;
+    for(std::size_t i=0;i<ranges.size();){
+        RangeGroup g;g.first=i;g.span.first=next;
+        const auto end=std::min(ranges.size(),i+groupSize);
+        for(;i<end;++i){
+            const auto& r=ranges[i];
+            if(r.first!=next||!r.count||!r.bounds.valid()||r.count>std::numeric_limits<std::size_t>::max()-next)return {};
+            next+=r.count;g.bounds=mergedBounds(g.bounds,r.bounds);++g.count;
+        }
+        g.span.count=next-g.span.first;groups.push_back(g);
+    }
+    return groups;
+}
+inline void visibleSpansGrouped(const std::vector<SpatialRange>& ranges,const std::vector<RangeGroup>& groups,
+    const Frustum& frustum,std::vector<DrawSpan>& spans,bool enabled=true){
+    if(groups.empty()||groups.back().first+groups.back().count!=ranges.size()){
+        visibleSpans(ranges,frustum,spans,enabled);return;
+    }
+    spans.clear();
+    const auto append=[&](DrawSpan span){
+        if(!spans.empty()&&spans.back().first+spans.back().count==span.first)spans.back().count+=span.count;
+        else spans.push_back(span);
+    };
+    if(!enabled){append({groups.front().span.first,
+        groups.back().span.first+groups.back().span.count-groups.front().span.first});return;}
+    for(const auto& g:groups){
+        unsigned mask=63u;const auto state=frustum.classifyGroup(g.bounds,&mask);
+        if(state==FrustumGroup::Inside){append(g.span);continue;}
+        if(state==FrustumGroup::Outside)continue;
+        for(std::size_t i=g.first;i<g.first+g.count;++i){
+            const auto& r=ranges[i];if(frustum.visibleMasked(r.bounds,mask))append({r.first,r.count});
+        }
     }
 }
 } // namespace aincrad_render

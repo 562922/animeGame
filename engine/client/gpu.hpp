@@ -199,7 +199,7 @@ class Gpu {
     std::array<bool,immutableSlots> staticWide{};
     std::array<std::size_t,immutableSlots> staticPackedVertices{},staticExpandedBytes{},staticStoredBytes{};
     bool staticIndexRequested{},foliageIndexRequested{},wideFoliageRequested{};unsigned activeStaticVariant{};
-    std::vector<SpatialRange> spatialRanges[2];std::vector<DrawSpan> visible;
+    std::vector<SpatialRange> spatialRanges[2];std::array<std::vector<RangeGroup>,4> staticGroups;std::vector<DrawSpan> visible;
     std::vector<VegetationObject> trees;VegetationSelection vegetation;
     std::size_t submittedStatic{},totalStatic{},drawsStatic{},submittedActors{},drawsActors{};
     std::size_t staticApiDraws{},actorApiDraws{};
@@ -1376,7 +1376,7 @@ public:
         if(!completeVegetation(treeRanges,treeVertices.size()))throw std::runtime_error("Invalid vegetation ranges");
         trees=treeRanges;vegetation.reset();
         if(!completeRanges(lowRanges,low.size())||!completeRanges(highRanges,high.size()))throw std::runtime_error("Invalid static spatial ranges");
-        spatialRanges[0]=lowRanges;spatialRanges[1]=highRanges;visible.reserve(std::max(lowRanges.size(),highRanges.size()));
+        spatialRanges[0]=lowRanges;spatialRanges[1]=highRanges;staticGroups[0]=makeRangeGroups(lowRanges);staticGroups[1]=makeRangeGroups(highRanges);visible.reserve(std::max(lowRanges.size(),highRanges.size()));
         gl.load();
         // On devices that rasterize the entire map each refresh, the
         // indexed path remains an explicit memory-saving opt-in.
@@ -1568,7 +1568,7 @@ public:
         if(!gl.DrawInstanced||!gl.Divisor||rocks.empty())return;
         try{
             if(!completeRanges(ranges,filtered.size()))throw std::runtime_error("Invalid filtered scene ranges");
-            rockPlacements=rocks;rockStaticRanges=ranges;rockSelection.reset(rocks.size());
+            rockPlacements=rocks;rockStaticRanges=ranges;staticGroups[2]=makeRangeGroups(ranges);rockSelection.reset(rocks.size());
             if(terrainProgram)terrainMarked[2]=terrain_spans::mark(filtered);
             for(auto& v:rockUploaded)v.reserve(rocks.size());
             rockVaried=varied;rockProgram=link(shaders::scannedRockVertex(varied),shaders::scannedRockFragment());
@@ -1606,7 +1606,7 @@ public:
         if(!gl.DrawInstanced||!gl.Divisor||ferns.empty())return;
         try{
             if(!completeRanges(ranges,filtered.size()))throw std::runtime_error("Invalid fern-filtered ranges");
-            fernPlacements=ferns;fernStaticRanges=ranges;fernSelection.reset(ferns.size());
+            fernPlacements=ferns;fernStaticRanges=ranges;staticGroups[3]=makeRangeGroups(ranges);fernSelection.reset(ferns.size());
             if(terrainProgram)terrainMarked[3]=terrain_spans::mark(filtered);
             for(auto& v:fernUploaded)v.reserve(ferns.size());
             fernProgram=link(shaders::fernVertex(),shaders::leafFragment());
@@ -1854,7 +1854,8 @@ public:
         // after the scaled target and shadow setup have finished.
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);
         const bool activeFern=detailed&&fernReady;
-        const Frustum frustum(cam,screenW,screenH);visibleSpans(activeFern?fernStaticRanges:activeRock?rockStaticRanges:spatialRanges[i],frustum,visible,culling);
+        const Frustum frustum(cam,screenW,screenH);
+        visibleSpansGrouped(activeFern?fernStaticRanges:activeRock?rockStaticRanges:spatialRanges[i],staticGroups[activeFern?3:activeRock?2:i],frustum,visible,culling);
         totalStatic=std::size_t(activeFern?fernStaticCount:activeRock?rockStaticCount:staticCounts[i]);submittedStatic=0;drawsStatic=visible.size();
         bind(activeFern?fernStatic:activeRock?rockStatic:staticMeshes[i]);
         for(const auto& span:visible)submittedStatic+=span.count;
