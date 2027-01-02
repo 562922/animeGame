@@ -109,6 +109,39 @@ int main(){
         assert(r>=gate::inner-.001f&&r<=gate::outer+.001f);
         assert(std::abs(p.z-gate::gateZ)<=gate::halfDepth+.001f);
     }
+    // The decorative key and profile variation reuse every old face.
+    // The independent mortar bed and all non-key wedge webs remain seated
+    // at exactly the original positions, with the same open intrados.
+    const auto authored=gate::arch(true),repeat=gate::arch(true);
+    assert(authored.size()==stones.size()&&repeat.size()==authored.size());
+    const auto same=[](gate::Point a,gate::Point b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+    unsigned changed=0,exact=0,raised=0,projected=0;
+    closed(authored,0,gate::coreFaces);
+    for(unsigned i=0;i<gate::segments;++i)closed(authored,gate::coreFaces+i*gate::wedgeFaces,gate::wedgeFaces);
+    for(std::size_t i=0;i<authored.size();++i){
+        const auto& f=authored[i];const auto& old=stones[i];const auto& g=repeat[i];
+        assert(f.material==old.material&&f.photo==old.photo&&f.tint==g.tint&&same(f.outward,g.outward));
+        const bool core=i<gate::coreFaces;
+        const auto block=core?0u:unsigned((i-gate::coreFaces)/gate::wedgeFaces);
+        const auto faceIndex=core?0u:unsigned((i-gate::coreFaces)%gate::wedgeFaces);
+        const bool keyBlock=!core&&block==unsigned(gate::segments/2);
+        for(unsigned k=0;k<4;++k){
+            const auto p=f.p[k];assert(same(p,g.p[k]));
+            const float r=std::hypot(p.x,p.y-gate::archBase);
+            assert(r>=gate::inner-.0001f&&r<=(keyBlock?gate::outer+.30f:gate::outer)+.0001f);
+            assert(p.y<=gate::archBase+gate::outer+.30f);
+            assert(std::abs(p.z-gate::gateZ)<=(keyBlock?gate::halfDepth+.14f:gate::halfDepth)+.0001f);
+            if(core){assert(same(p,old.p[k])&&f.tint==old.tint&&same(f.outward,old.outward));++exact;}
+            else if(same(p,old.p[k]))++exact;
+            else ++changed;
+            if(r>gate::outer+.001f){assert(keyBlock);++raised;}
+            if(std::abs(p.z-gate::gateZ)>gate::halfDepth+.001f){assert(keyBlock);++projected;}
+            if(!core&&!keyBlock&&faceIndex>=2&&(faceIndex-2)%3==1)assert(same(p,old.p[k]));
+        }
+    }
+    assert(changed>250&&exact>400&&raised>0&&projected>0);
+    std::cout<<"Sculpted arch: "<<changed<<" shifted corners, "<<exact<<" exact; "<<raised<<" raised and "<<projected
+        <<" projected key corners, same mortar/core, closed shells and non-key web PASS\n";
     for(float x:{-6.f,6.f}){
         const auto plinth=gate::plinth(x),cornice=gate::cornice(x),bands=gate::shaftBands(x),battlements=gate::battlements(x);
         assert(plinth.size()==gate::trimBlockFaces&&cornice.size()==gate::trimBlockFaces);

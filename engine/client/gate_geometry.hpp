@@ -202,7 +202,7 @@ inline std::array<Point,4> edgeDirections(float a,float b){
 inline void edge(std::vector<Face>& out,const Ring& a,const Ring& b,unsigned i,Point normal,float tint){
     const unsigned j=(i+1)%4;face(out,{a[i],a[j],b[j],b[i]},normal,tint);
 }
-inline std::vector<Face> arch(){
+inline std::vector<Face> arch(bool sculpted=false){
     std::vector<Face> out;out.reserve(coreFaces+segments*wedgeFaces);
     // Recessed continuous mortar bed: joints are narrow and dark but
     // never holes through the arch, so stone blocks read as masonry.
@@ -219,17 +219,33 @@ inline std::vector<Face> arch(){
     for(int i=0;i<segments;i++){
         const float a=pi*i/segments+.0045f,b=pi*(i+1)/segments-.0045f;
         const auto d=edgeDirections(a,b);
-        const auto f=ring(inner+.045f,outer-.045f,a+.0075f,b-.0075f,-halfDepth);
-        const auto s=ring(inner,outer,a,b,-halfDepth+.055f);
-        const auto q=ring(inner,outer,a,b,halfDepth-.055f);
-        const auto back=ring(inner+.045f,outer-.045f,a+.0075f,b-.0075f,halfDepth);
-        const float tone=.9f+.17f*float(hash(unsigned(i)*137u+817u)&255u)/255.f;
+        // Original cut stone: central locking stone projects above the
+        // arch and forward from its neighbors. Every other block keeps
+        // its exact web, aperture, joints and outer bounds, while a
+        // seeded bevel width breaks the machine-identical face profiles.
+        // The continuous mortar bed is completely unchanged.
+        const bool key=sculpted&&i==segments/2;
+        const float authored=float(hash(unsigned(i)*911u+139u)&255u)/255.f;
+        const float radius=key?outer+.30f:outer;
+        const float lip=key?halfDepth+.14f:halfDepth;
+        const float bevel=sculpted?(key?.075f:.042f+.038f*authored):.045f;
+        const float angular=sculpted?(key?.0065f:.006f+.005f*authored):.0075f;
+        const auto f=ring(inner+bevel,radius-bevel,a+angular,b-angular,-lip);
+        const auto s=ring(inner,radius,a,b,-halfDepth+.055f);
+        const auto q=ring(inner,radius,a,b,halfDepth-.055f);
+        const auto back=ring(inner+bevel,radius-bevel,a+angular,b-angular,lip);
+        const float previous=.9f+.17f*float(hash(unsigned(i)*137u+817u)&255u)/255.f;
+        const float tone=key?1.075f:previous;
         face(out,f,{0,0,-1},tone);face(out,back,{0,0,1},tone*.94f);
         for(unsigned j=0;j<4;j++){
-            // Front/rear 45-ish degree chamfers, with continuous web.
-            edge(out,f,s,j,d[j]+Point{0,0,-1},tone*.96f);
-            edge(out,s,q,j,d[j],tone*.88f);
-            edge(out,q,back,j,d[j]+Point{0,0,1},tone*.96f);
+            // Give the carved upper rim a slightly lighter freshly
+            // exposed face, with a darker recessed inner rim. Do not
+            // alter the caster mesh count or add decorative coplanar faces.
+            const float rim=sculpted?(j==1?1.02f:j==3?.87f:.94f):.96f;
+            const float web=sculpted?(j==1?.96f:j==3?.81f:.88f):.88f;
+            edge(out,f,s,j,d[j]+Point{0,0,-1},tone*rim);
+            edge(out,s,q,j,d[j],tone*web);
+            edge(out,q,back,j,d[j]+Point{0,0,1},tone*rim);
         }
     }
     return out;
