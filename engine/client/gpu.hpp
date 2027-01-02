@@ -3971,6 +3971,9 @@ public:
         const GLuint legacy=link(shaders::worldVertex(),shaders::worldFragment(
             fullMeadowSampling,actorProgram?shaders::MaterialPass::Environment:shaders::MaterialPass::Unified,naturalMeadow,false,
             stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather,false));
+        const GLuint priorGrain=link(shaders::worldVertex(),shaders::worldFragment(
+            fullMeadowSampling,actorProgram?shaders::MaterialPass::Environment:shaders::MaterialPass::Unified,naturalMeadow,false,
+            stoneWeathering,metalLighting,forgeGrain,hammeredForge,pebbledLeather,true,false,false,scenicMineral,false));
         gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
         gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);
         using Image=std::array<unsigned char,96*96*4>;
@@ -3998,7 +4001,7 @@ public:
             upload(stream,std::vector<Vertex>{a,b,c,a,c,d},GL_STREAM_DRAW);gl.DrawArrays(GL_TRIANGLES,0,6);
             Image result{};gl.ReadPixels(0,0,96,96,GL_RGBA,GL_UNSIGNED_BYTE,result.data());return result;
         };
-        unsigned changed=0,controls=0,invalid=0,compared=0,maxDifference=0,clipped=0,controlMax=0;
+        unsigned changed=0,grainChanged=0,controls=0,invalid=0,compared=0,maxDifference=0,clipped=0,controlMax=0;
         const auto compareControl=[&](const Image& a,const Image& b){
             unsigned peak=0;
             for(unsigned i=0;i<a.size();i++)peak=std::max(peak,unsigned(std::abs(int(a[i])-int(b[i]))));
@@ -4008,14 +4011,16 @@ public:
             const auto x=center[0],z=center[1];
             const auto before=render(legacy,x,z,2,2,Surface::Grass,false);
             const auto after=render(program,x,z,2,2,Surface::Grass,false);
+            const auto oldGrain=render(priorGrain,x,z,2,2,Surface::Grass,false);
             compareControl(after,render(program,x,z,2,2,Surface::Grass,true));
             for(unsigned i=0;i<after.size();i+=4){
-                unsigned delta=0;
+                unsigned delta=0,grainDelta=0;
                 for(unsigned c=0;c<3;c++){
                     delta=std::max(delta,unsigned(std::abs(int(before[i+c])-int(after[i+c]))));
+                    grainDelta=std::max(grainDelta,unsigned(std::abs(int(oldGrain[i+c])-int(after[i+c]))));
                     clipped+=((after[i+c]==0||after[i+c]==255)&&before[i+c]!=after[i+c]);
                 }
-                changed+=delta>3;
+                changed+=delta>3;grainChanged+=grainDelta>3;
             }
             if(terrainProgram){
                 const auto narrow=render(terrainProgram,x,z,2,2,Surface::Grass,false);
@@ -4035,15 +4040,17 @@ public:
         // old color, including the 24 m boundary at its edge.
         compareControl(render(legacy,16,0,2,2,Surface::Grass,false),
             render(program,16,0,2,2,Surface::Grass,false));++controls;
-        gl.UseProgram(program);gl.DeleteProgram(legacy);
+        compareControl(render(priorGrain,16,0,2,2,Surface::Grass,false),
+            render(program,16,0,2,2,Surface::Grass,false));++controls;
+        gl.UseProgram(program);gl.DeleteProgram(legacy);gl.DeleteProgram(priorGrain);
         gl.Uniform1i(meadowMode,0);gl.Uniform1i(detail,0);gl.Uniform1i(atmosphereEnabled,0);
         gl.ActiveTexture(GL_TEXTURE3);gl.BindTexture(GL_TEXTURE_2D,reliefTextures[0]);
         gl.ActiveTexture(GL_TEXTURE6);gl.BindTexture(GL_TEXTURE_2D,cloudTexture);gl.ActiveTexture(GL_TEXTURE0);
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
         const bool clean=check();
-        std::cout<<"Hill detail changed="<<changed<<"; control draws="<<controls<<"; control max difference="<<controlMax
+        std::cout<<"Hill detail changed="<<changed<<"; prior grain changed="<<grainChanged<<"; control draws="<<controls<<"; control max difference="<<controlMax
             <<"; invalid="<<invalid<<"; newly clipped="<<clipped<<"; terrain max difference="<<maxDifference<<" of "<<compared<<" channels; clean="<<clean<<"\n";
-        return changed>10000&&invalid==0&&clipped==0&&maxDifference<=2&&clean;
+        return changed>10000&&grainChanged>10000&&invalid==0&&clipped==0&&maxDifference<=2&&clean;
     }
     // Controlled actual GPU readback: steeper scenic Grass uses the
     // existing rock texture and relief; control materials, missing

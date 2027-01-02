@@ -203,11 +203,11 @@ enum class MaterialPass {Unified,Environment,Actors,Terrain};
 // Both variants come from the same lighting and material math, avoiding
 // copy/pasted equations. Ordinary landscape pixels do not dispatch any
 // crafted actor materials; actors never evaluate meadow/rock/terrain paths.
-inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false,bool terrainReject=false,bool fastMeadowFrame=false,bool scenicMineral=false){
+inline std::string worldFragment(bool fullMeadowSampling=false,MaterialPass pass=MaterialPass::Unified,bool naturalMeadow=true,bool photoBark=false,bool weather=false,bool metal=false,bool forgeDetail=false,bool hammeredForge=false,bool pebbledLeather=false,bool hillDetail=false,bool terrainReject=false,bool fastMeadowFrame=false,bool scenicMineral=false,bool naturalHillGrain=true){
     const char* specialization=pass==MaterialPass::Terrain?"#define AINCRAD_ENVIRONMENT_ONLY 1\n#define AINCRAD_TERRAIN_ONLY 1\n":
         pass==MaterialPass::Environment?"#define AINCRAD_ENVIRONMENT_ONLY 1\n":
         pass==MaterialPass::Actors?"#define AINCRAD_ACTORS_ONLY 1\n":"";
-    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(fastMeadowFrame&&pass==MaterialPass::Terrain?"#define AINCRAD_FAST_MEADOW_FRAME 1\n":"")+(terrainReject&&pass==MaterialPass::Terrain?"#define AINCRAD_TERRAIN_REJECT 1\n":"")+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+(scenicMineral&&pass!=MaterialPass::Actors?"#define AINCRAD_SCENIC_MINERAL 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
+    return std::string(fullMeadowSampling?"#define AINCRAD_FULL_MEADOW 1\n":"")+specialization+(fastMeadowFrame&&pass==MaterialPass::Terrain?"#define AINCRAD_FAST_MEADOW_FRAME 1\n":"")+(terrainReject&&pass==MaterialPass::Terrain?"#define AINCRAD_TERRAIN_REJECT 1\n":"")+(photoBark?"#define AINCRAD_PHOTO_BARK 1\n":"")+(naturalMeadow?"#define AINCRAD_NATURAL_MEADOW 1\n":"")+(hillDetail&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_DETAIL 1\n":"")+(hillDetail&&naturalHillGrain&&pass!=MaterialPass::Actors?"#define AINCRAD_HILL_GRAIN 1\n":"")+(scenicMineral&&pass!=MaterialPass::Actors?"#define AINCRAD_SCENIC_MINERAL 1\n":"")+precision+R"GLSL(uniform sampler2D uMaterials,uShadowMap;
 uniform mediump int uDetail,uShadowQuality,uAtmosphere;
 #if defined(AINCRAD_TERRAIN_REJECT) && defined(GL_FRAGMENT_PRECISION_HIGH)
 uniform sampler2D uTerrainCoverage;
@@ -481,8 +481,17 @@ vec3 reliefNormal(vec3 n,float material){
         vec3 broadColor=vColor.rgb*mix(vec3(.82,.90,.83),vec3(1.02,1.02,.98),patch);
 #ifdef AINCRAD_HILL_DETAIL
         if(hill>0.0){
+#ifdef AINCRAD_HILL_GRAIN
+            // The packed grass/gravel channels have a narrow midrange.
+            // Contrast the actual midrange rather than washing it out:
+            // warm exposed straw/soil and cool healthy turf. Same one
+            // sampler and arithmetic as the prior high hill palette.
+            float cover=smoothstep(.685,.795,.68*broadMap.r+.32*broadMap.g);
+            vec3 weathered=vColor.rgb*mix(vec3(.79,.65,.54),vec3(1.10,1.12,.98),cover);
+#else
             float cover=smoothstep(.61,.82,.55*broadMap.r+.45*broadMap.g);
             vec3 weathered=vColor.rgb*mix(vec3(.67,.75,.66),vec3(1.04,1.03,.91),cover);
+#endif
             broadColor=mix(broadColor,weathered,hill);
         }
 #endif
