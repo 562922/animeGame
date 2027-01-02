@@ -1564,7 +1564,7 @@ public:
         }
     }
     void initScannedRock(const scanned_rock::Asset& asset,const std::vector<scanned_rock::Placement>& rocks,
-                         const std::vector<Vertex>& filtered,const std::vector<SpatialRange>& ranges,const std::vector<Vertex>& casters,bool varied=false){
+                         const std::vector<Vertex>& filtered,const std::vector<SpatialRange>& ranges,const std::vector<Vertex>& casters,bool varied=false,bool contactPigment=false){
         if(!gl.DrawInstanced||!gl.Divisor||rocks.empty())return;
         try{
             if(!completeRanges(ranges,filtered.size()))throw std::runtime_error("Invalid filtered scene ranges");
@@ -1578,9 +1578,10 @@ public:
                 loc("uShadowQuality"),loc("uShadowTexel"),loc("uRelief"),loc("uAtmosphere")};
             gl.Uniform1i(loc("uRockColor"),0);gl.Uniform1i(loc("uRockDetail"),7);gl.Uniform1i(loc("uShadowMap"),2);
             gl.GenTextures(2,rockTextures);gl.GenBuffers(3,rockTemplates);gl.GenBuffers(3,rockStreams);
+            const auto rootedColor=contactPigment?scanned_rock::rockContactColor(asset):std::vector<std::uint8_t>{};
             for(unsigned i=0;i<2;i++){
                 gl.ActiveTexture(i?GL_TEXTURE7:GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,rockTextures[i]);
-                gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,scanned_rock::textureSize,scanned_rock::textureSize,0,GL_RGBA,GL_UNSIGNED_BYTE,asset.textures[i].data());
+                gl.TexImage2D(GL_TEXTURE_2D,0,GL_RGBA,scanned_rock::textureSize,scanned_rock::textureSize,0,GL_RGBA,GL_UNSIGNED_BYTE,i||!contactPigment?asset.textures[i].data():rootedColor.data());
                 gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
                 gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);gl.GenerateMipmap(GL_TEXTURE_2D);
             }

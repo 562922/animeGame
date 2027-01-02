@@ -1,6 +1,53 @@
 #include "../client/scanned_rock.hpp"
 #include <cassert>
 #include <iostream>
+void testContact(const aincrad_render::scanned_rock::Asset& asset){
+    using namespace aincrad_render::scanned_rock;
+    assert(rockContactWeight(-.2f)==1.f&&rockContactWeight(.035f)==1.f);
+    assert(rockContactWeight(.425f)==0.f&&rockContactWeight(.8f)==0.f);
+    float prev=1.f;
+    for(unsigned i=0;i<=500;++i){
+        const float q=rockContactWeight(float(i)*.001f);assert(q<=prev&&q>=0.f);prev=q;
+    }
+    const auto field=rockContactField(asset),again=rockContactField(asset);
+    assert(field.heights==again.heights&&field.covered==again.covered&&field.gutter==again.gutter);
+    assert(field.heights.size()==std::size_t(textureSize)*textureSize);
+    const auto color=rockContactColor(asset);assert(color.size()==asset.textures[0].size()&&color==rockContactColor(asset));
+    unsigned changed=0,exact=0,upper=0,unmapped=0,maxRgb=0,maxAo=0,basal=0;
+    for(std::size_t k=0;k<field.heights.size();++k){
+        bool diff=false;
+        for(unsigned c=0;c<4;++c){
+            const unsigned src=asset.textures[0][k*4+c],dst=color[k*4+c];
+            assert(dst<=src&&float(dst)>=float(src)*(c==3?.48f:.81f)-.51f);
+            diff|=src!=dst;
+            if(c==3)maxAo=std::max(maxAo,src-dst);else maxRgb=std::max(maxRgb,src-dst);
+        }
+        if(field.heights[k]<-.5f){assert(!diff);++unmapped;}
+        else if(field.heights[k]>=.425f){assert(!diff);++upper;}
+        else if(field.heights[k]<=.035f&&diff)++basal;
+        changed+=diff;exact+=!diff;
+    }
+    assert(field.covered>39000&&field.covered<42000&&field.gutter>2000&&field.gutter<19000);
+    assert(changed>20000&&changed<40000&&exact>25000&&upper>10000&&basal>4000&&unmapped>1000&&maxRgb>=15&&maxRgb<=49&&maxAo>=60&&maxAo<=133);
+    // Synthetic overlapped UV: an upper surface wins on every mapped
+    // texel, independent of LOD order and triangle winding.
+    Asset overlap;
+    const Vertex a{0,.0f,0,0,1,0,1,0,0,1,.2f,.2f},
+        b{1,.0f,0,0,1,0,1,0,0,1,.4f,.2f},c{0,.0f,1,0,1,0,1,0,0,1,.2f,.4f};
+    auto A=a,B=b,C=c;A.y=B.y=C.y=.75f;
+    overlap.tiers[0]={a,b,c};overlap.tiers[1]={A,C,B};
+    overlap.textures[0].assign(textureBytes,255);
+    const auto protectedField=rockContactField(overlap);
+    assert(protectedField.covered>1000&&protectedField.gutter>100);
+    assert(rockContactColor(overlap)==overlap.textures[0]);
+    overlap.tiers[1].clear();
+    const auto darkened=rockContactColor(overlap);assert(darkened!=overlap.textures[0]);
+    overlap.tiers[0][0].u=std::numeric_limits<float>::quiet_NaN();
+    assert(rockContactColor(overlap)==overlap.textures[0]);
+    std::cout<<"Rock root pigment: "<<field.covered<<" mapped + "<<field.gutter<<" gutter texels, "
+        <<changed<<" darkened, "<<basal<<" full-contact, "<<upper<<" exact upper, "
+        <<unmapped<<" exact unmapped; maximum RGB/AO "<<maxRgb<<"/"<<maxAo<<" PASS\n";
+}
 int main(int argc,char** argv){
     using namespace aincrad_render;
     using namespace scanned_rock;
@@ -9,6 +56,7 @@ int main(int argc,char** argv){
     assert(a->tiers[0].size()<a->tiers[1].size()&&a->tiers[1].size()<a->tiers[2].size());
     for(const auto& t:a->textures)assert(t.size()==textureBytes);
     assert(!load(std::string(argv[1])+".missing"));
+    testContact(*a);
     std::ifstream f(argv[1],std::ios::binary);
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(f)),{});
     assert(decode(bytes));

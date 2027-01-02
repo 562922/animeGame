@@ -74,6 +74,86 @@ inline std::optional<Asset> load(const std::string& path){
     f.seekg(0);if(!f.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()))||f.peek()!=std::char_traits<char>::eof()||f.bad())return std::nullopt;
     return decode(bytes);
 }
+// Bake a damp mineral/ambient contact band into the existing photo-rock
+// color+AO texture. UVs refer to the same material across all three mesh
+// tiers, so conservative maximum surface height protects upper surfaces
+// wherever simplification or UV overlap gives competing samples. No new
+// map, attribute, per-instance data or fragment operation.
+inline float rockContactWeight(float height) noexcept{
+    const float t=std::clamp((height-.035f)/.39f,0.f,1.f);
+    return 1.f-t*t*(3.f-2.f*t);
+}
+struct RockContactField {
+    std::vector<float> heights;
+    std::size_t covered{},gutter{};
+};
+inline RockContactField rockContactField(const Asset& asset){
+    constexpr int size=textureSize;
+    constexpr float unknown=-2.f;
+    RockContactField field{std::vector<float>(std::size_t(size)*size,unknown),0,0};
+    const auto edge=[](float ax,float ay,float bx,float by,float x,float y){
+        return (bx-ax)*(y-ay)-(by-ay)*(x-ax);
+    };
+    for(const auto& tier:asset.tiers){
+        // The normal runtime path uses the bounded, checksummed decoder.
+        // Reject malformed in-memory triangles as well.
+        if(tier.size()%3||tier.size()>maxVertices[2])return {};
+        for(std::size_t i=0;i<tier.size();i+=3){
+            const auto& a=tier[i];const auto& b=tier[i+1];const auto& c=tier[i+2];
+            if(!validVertex(a)||!validVertex(b)||!validVertex(c))return {};
+            const float ax=a.u*size-.5f,ay=a.v*size-.5f,bx=b.u*size-.5f,by=b.v*size-.5f,cx=c.u*size-.5f,cy=c.v*size-.5f;
+            const float area=edge(ax,ay,bx,by,cx,cy);
+            if(std::abs(area)<1e-6f)continue;
+            const int loX=std::max(0,int(std::floor(std::min({ax,bx,cx})))),hiX=std::min(size-1,int(std::ceil(std::max({ax,bx,cx}))));
+            const int loY=std::max(0,int(std::floor(std::min({ay,by,cy})))),hiY=std::min(size-1,int(std::ceil(std::max({ay,by,cy}))));
+            for(int y=loY;y<=hiY;++y)for(int x=loX;x<=hiX;++x){
+                const float wa=edge(bx,by,cx,cy,float(x),float(y))/area;
+                const float wb=edge(cx,cy,ax,ay,float(x),float(y))/area,wc=1.f-wa-wb;
+                if(std::min({wa,wb,wc})<-.00001f)continue;
+                auto& h=field.heights[std::size_t(y)*size+x];
+                if(h==unknown)++field.covered;
+                h=std::max(h,wa*a.y+wb*b.y+wc*c.y);
+            }
+        }
+    }
+    // Conservative two-pixel padding for bilinear/trilinear filtering.
+    // Never overwrite a mapped texel, and take the highest adjacent
+    // surface at each successive distance so upper islands stay protected.
+    for(unsigned pass=0;pass<2;++pass){
+        auto next=field.heights;
+        for(int y=0;y<size;++y)for(int x=0;x<size;++x){
+            const auto k=std::size_t(y)*size+x;
+            if(field.heights[k]!=unknown)continue;
+            float h=unknown;
+            for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+                const int u=x+dx,v=y+dy;
+                if(u>=0&&u<size&&v>=0&&v<size)h=std::max(h,field.heights[std::size_t(v)*size+u]);
+            }
+            if(h!=unknown){next[k]=h;++field.gutter;}
+        }
+        field.heights.swap(next);
+    }
+    return field;
+}
+inline std::vector<std::uint8_t> rockContactColor(const Asset& asset){
+    auto out=asset.textures[0];
+    if(out.size()!=textureBytes)return out;
+    const auto field=rockContactField(asset);
+    if(field.heights.size()!=std::size_t(textureSize)*textureSize||!field.covered)return out;
+    // Original color is only modulated near the root of the rock.
+    // The AO alpha remains in its existing encoding; its diffuse-only
+    // influence is already interpreted by the existing material shader.
+    constexpr std::array<float,4> loss{.19f,.16f,.13f,.52f};
+    for(std::size_t k=0;k<field.heights.size();++k){
+        const float h=field.heights[k];
+        if(h<-.5f)continue;
+        const float damp=rockContactWeight(h);
+        if(damp<=0.f)continue;
+        for(unsigned chan=0;chan<4;++chan)
+            out[k*4+chan]=std::uint8_t(std::lround(float(out[k*4+chan])*(1.f-loss[chan]*damp)));
+    }
+    return out;
+}
 struct Instance {float x,y,z,scale,cosine,sine;};
 static_assert(sizeof(Instance)==24,"Compact rock instance");
 struct Placement {Instance instance;Bounds bounds;bool caster;};
