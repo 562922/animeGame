@@ -1,4 +1,5 @@
 #include "../client/photo_fern.hpp"
+#include "../client/instanced_index.hpp"
 #include <cassert>
 #include <iostream>
 #include <iterator>
@@ -8,6 +9,14 @@ int main(int argc,char** argv){
     const auto asset=photo_fern::load(argv[1]);assert(asset);
     assert(asset->meshes[0].size()==300&&asset->meshes[1].size()==777);
     assert(asset->meshes[2].size()==300&&asset->meshes[3].size()==777);
+    constexpr std::array<std::size_t,4> fernUnique{{104,215,106,214}};
+    for(unsigned tier=0;tier<4;++tier){
+        const auto mesh=instanced_index::pack(asset->meshes[tier]);
+        assert(mesh&&instanced_index::exact(asset->meshes[tier],*mesh)&&mesh->vertices.size()==fernUnique[tier]);
+    }
+    auto bad=asset->meshes[0];bad[0].u=std::numeric_limits<float>::quiet_NaN();
+    assert(!instanced_index::pack(bad));bad.resize(4098);assert(!instanced_index::pack(bad));
+    std::cout<<"Photo fern exact indexed tiers 300/777/300/777 -> 104/215/106/214; normal/UV and malformed controls PASS\n";
     assert(leaf_cards::mipChain(asset->atlas,true).size()==9);
     std::ifstream file(argv[1],std::ios::binary);
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)),{});

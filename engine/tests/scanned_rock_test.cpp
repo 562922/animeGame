@@ -1,4 +1,5 @@
 #include "../client/scanned_rock.hpp"
+#include "../client/instanced_index.hpp"
 #include <cassert>
 #include <iostream>
 void testContact(const aincrad_render::scanned_rock::Asset& asset){
@@ -53,6 +54,28 @@ int main(int argc,char** argv){
     using namespace scanned_rock;
     assert(argc==2);
     const auto a=load(argv[1]);assert(a);
+    constexpr std::array<std::size_t,3> rockUnique{{130,435,967}};
+    for(unsigned tier=0;tier<3;++tier){
+        const auto packed=aincrad_render::instanced_index::pack(a->tiers[tier]);
+        assert(packed&&aincrad_render::instanced_index::exact(a->tiers[tier],*packed)&&packed->vertices.size()==rockUnique[tier]);
+        auto bad=*packed;bad.indices[0]=std::uint16_t(bad.vertices.size());
+        assert(!aincrad_render::instanced_index::exact(a->tiers[tier],bad));
+    }
+    // Attribute seams remain separate even when positions coincide;
+    // signed zero is a different bit pattern. First-occurrence order
+    // survives a repeated triangle list.
+    auto seed=a->tiers[0].front();seed.x=0.f;
+    std::array<scanned_rock::Vertex,6> seam{};seam.fill(seed);
+    seam[1].x=-0.f;seam[2].hand=-seed.hand;seam[3].u+=.001f;seam[4].tx+=.001f;seam[5].ny+=.001f;
+    std::vector<scanned_rock::Vertex> synthetic(seam.begin(),seam.end());
+    assert(!instanced_index::pack(synthetic)); // no storage saving
+    synthetic.insert(synthetic.end(),seam.begin(),seam.end());
+    const auto packedSeam=instanced_index::pack(synthetic);
+    assert(packedSeam&&packedSeam->vertices.size()==seam.size()&&instanced_index::exact(synthetic,*packedSeam));
+    for(unsigned j=0;j<synthetic.size();++j)assert(packedSeam->indices[j]==j%seam.size());
+    auto malformed=a->tiers[2];malformed[0].hand=std::numeric_limits<float>::infinity();
+    assert(!aincrad_render::instanced_index::pack(malformed));malformed.pop_back();assert(!aincrad_render::instanced_index::pack(malformed));
+    std::cout<<"Photo rock exact indexed tiers 180/780/2400 -> 130/435/967; tangent/UV/signed-bit order and malformed controls PASS\n";
     assert(a->tiers[0].size()<a->tiers[1].size()&&a->tiers[1].size()<a->tiers[2].size());
     for(const auto& t:a->textures)assert(t.size()==textureBytes);
     assert(!load(std::string(argv[1])+".missing"));

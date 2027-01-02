@@ -7,6 +7,7 @@
 #include "atmosphere.hpp"
 #include "mesh.hpp"
 #include "static_index.hpp"
+#include "instanced_index.hpp"
 #include "shadow_index.hpp"
 #include "visibility.hpp"
 #include "vegetation_lod.hpp"
@@ -131,7 +132,10 @@ class Gpu {
     // GLES3 enums are not included by the portable SDL GLES2 headers.
     static constexpr GLenum readFramebuffer=0x8CA8,drawFramebuffer=0x8CA9,rgba8=0x8058;
     GLuint rockProgram{},rockTemplates[3]{},rockStreams[3]{},rockTextures[2]{},rockStatic{},rockCasters{};
-    GLsizei rockCounts[3]{},rockStaticCount{},rockCasterCount{};
+    GLsizei rockCounts[3]{},rockUnique[3]{},rockStaticCount{},rockCasterCount{};
+    GLuint rockElements[3]{};
+    bool rockTemplateIndexRequested{true};
+    std::size_t rockIndexedDraws{},rockTemplateInputs{},rockTemplateBefore{},rockTemplateAfter{};
     std::vector<SpatialRange> rockStaticRanges;
     std::vector<scanned_rock::Placement> rockPlacements;
     scanned_rock::Selection rockSelection;
@@ -147,7 +151,10 @@ class Gpu {
     std::vector<leaf_cards::Object> leafRanges;
     struct LeafUniforms{GLint eye,right,up,forward,projection,shadow,atmosphere;} leafU{};
     GLuint fernProgram{},fernTemplates[4]{},fernStreams[4]{},fernTexture{},fernStatic{};
-    GLsizei fernCounts[4]{},fernStaticCount{};
+    GLsizei fernCounts[4]{},fernUnique[4]{},fernStaticCount{};
+    GLuint fernElements[4]{};
+    bool fernTemplateIndexRequested{true};
+    std::size_t fernIndexedDraws{},fernTemplateInputs{},fernTemplateBefore{},fernTemplateAfter{};
     std::vector<SpatialRange> fernStaticRanges;
     std::vector<photo_fern::Placement> fernPlacements;
     photo_fern::Selection fernSelection;
@@ -507,20 +514,58 @@ class Gpu {
             gl.DrawElements(GL_TRIANGLES,count,GL_UNSIGNED_SHORT,nullptr);
         }else gl.DrawArrays(GL_TRIANGLES,0,count);
     }
+    template<class V>
+    void uploadPhotoTemplate(GLuint vertex,GLuint& elements,GLsizei& count,GLsizei& unique,
+                             const std::vector<V>& expanded,bool requested,std::size_t& before,std::size_t& after){
+        if(!vertex||expanded.empty()||gl.GetError()!=GL_NO_ERROR)
+            throw std::runtime_error("Photo template preceding allocation failed");
+        count=unique=GLsizei(expanded.size());const auto bytes=expanded.size()*sizeof(V);before+=bytes;
+        if(requested&&gl.DrawElementsInstanced){
+            try{
+                const auto mesh=instanced_index::pack(expanded);
+                if(mesh&&instanced_index::exact(expanded,*mesh)){
+                    gl.GenBuffers(1,&elements);
+                    if(elements){
+                        gl.BindBuffer(GL_ARRAY_BUFFER,vertex);
+                        gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh->vertices.size()*sizeof(V)),mesh->vertices.data(),GL_STATIC_DRAW);
+                        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,elements);
+                        gl.BufferData(GL_ELEMENT_ARRAY_BUFFER,GLsizeiptr(mesh->indices.size()*sizeof(std::uint16_t)),mesh->indices.data(),GL_STATIC_DRAW);
+                    }
+                    if(elements&&gl.GetError()==GL_NO_ERROR){
+                        unique=GLsizei(mesh->vertices.size());
+                        after+=mesh->vertices.size()*sizeof(V)+mesh->indices.size()*sizeof(std::uint16_t);
+                        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+                        return;
+                    }
+                }
+            }catch(const std::exception& e){
+                std::cerr<<"Optional photo template indexing fallback: "<<e.what()<<"\n";
+            }
+            if(elements)gl.DeleteBuffers(1,&elements);
+            elements=0;gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+            for(unsigned i=0;i<8&&gl.GetError()!=GL_NO_ERROR;++i){}
+        }
+        gl.BindBuffer(GL_ARRAY_BUFFER,vertex);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(bytes),expanded.data(),GL_STATIC_DRAW);
+        if(gl.GetError()!=GL_NO_ERROR)throw std::runtime_error("Expanded photo template upload failed");
+        after+=bytes;
+    }
     void releaseRocks(){
         releaseStaticElements(2);releaseCasterElements(2);
-        if(gl.DeleteBuffers){gl.DeleteBuffers(3,rockTemplates);gl.DeleteBuffers(3,rockStreams);gl.DeleteBuffers(1,&rockStatic);gl.DeleteBuffers(1,&rockCasters);}
+        if(gl.DeleteBuffers){gl.DeleteBuffers(3,rockTemplates);gl.DeleteBuffers(3,rockElements);gl.DeleteBuffers(3,rockStreams);gl.DeleteBuffers(1,&rockStatic);gl.DeleteBuffers(1,&rockCasters);}
         if(gl.DeleteTextures)gl.DeleteTextures(2,rockTextures);
         if(rockProgram&&gl.DeleteProgram)gl.DeleteProgram(rockProgram);
         rockProgram=rockTemplates[0]=rockTemplates[1]=rockTemplates[2]=rockStreams[0]=rockStreams[1]=rockStreams[2]=rockTextures[0]=rockTextures[1]=rockStatic=rockCasters=0;
+        for(unsigned i=0;i<3;++i)rockElements[i]=0;
+        rockTemplateBefore=rockTemplateAfter=0;
         rockReady=activeRock=false;rockStaticRanges.clear();rockPlacements.clear();rockSelection={};
         for(auto& v:rockUploaded)v.clear();
     }
-    void rockBatch(unsigned tier,const std::vector<scanned_rock::Instance>& list){
+    void rockBatch(unsigned tier,const std::vector<scanned_rock::Instance>& list,GLuint arrayReference=0){
         using R=scanned_rock::Vertex;using I=scanned_rock::Instance;
         if(list.empty())return;
         attributes(63);
-        gl.BindBuffer(GL_ARRAY_BUFFER,rockTemplates[tier]);
+        const bool indexed=!arrayReference&&rockElements[tier];
+        gl.BindBuffer(GL_ARRAY_BUFFER,arrayReference?arrayReference:rockTemplates[tier]);
         gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(R),nullptr);
         gl.VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(R),reinterpret_cast<void*>(offsetof(R,nx)));
         gl.VertexAttribPointer(2,4,GL_FLOAT,GL_FALSE,sizeof(R),reinterpret_cast<void*>(offsetof(R,tx)));
@@ -534,7 +579,12 @@ class Gpu {
         gl.VertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,sizeof(I),nullptr);
         gl.VertexAttribPointer(5,2,GL_FLOAT,GL_FALSE,sizeof(I),reinterpret_cast<void*>(offsetof(I,cosine)));
         gl.Divisor(4,1);gl.Divisor(5,1);
-        gl.DrawInstanced(GL_TRIANGLES,0,rockCounts[tier],GLsizei(list.size()));
+        if(indexed){
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,rockElements[tier]);
+            gl.DrawElementsInstanced(GL_TRIANGLES,rockCounts[tier],GL_UNSIGNED_SHORT,nullptr,GLsizei(list.size()));
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+        }else gl.DrawInstanced(GL_TRIANGLES,0,rockCounts[tier],GLsizei(list.size()));
+        rockIndexedDraws+=indexed;rockTemplateInputs+=list.size()*std::size_t(indexed?rockUnique[tier]:rockCounts[tier]);
         gl.Divisor(4,0);gl.Divisor(5,0);attributes(15);
         rockInstances+=list.size();rockTriangles+=list.size()*std::size_t(rockCounts[tier])/3;++rockDraws;
     }
@@ -555,16 +605,42 @@ class Gpu {
     }
     void releaseFerns(){
         releaseStaticElements(3);
-        if(gl.DeleteBuffers){gl.DeleteBuffers(4,fernTemplates);gl.DeleteBuffers(4,fernStreams);gl.DeleteBuffers(1,&fernStatic);}
+        if(gl.DeleteBuffers){gl.DeleteBuffers(4,fernTemplates);gl.DeleteBuffers(4,fernElements);gl.DeleteBuffers(4,fernStreams);gl.DeleteBuffers(1,&fernStatic);}
         if(fernTexture&&gl.DeleteTextures)gl.DeleteTextures(1,&fernTexture);
         if(fernProgram&&gl.DeleteProgram)gl.DeleteProgram(fernProgram);
-        for(unsigned i=0;i<4;i++){fernTemplates[i]=fernStreams[i]=0;fernUploaded[i].clear();}
-        fernTexture=fernProgram=fernStatic=0;fernReady=false;
+        for(unsigned i=0;i<4;i++){fernTemplates[i]=fernElements[i]=fernStreams[i]=0;fernUploaded[i].clear();}
+        fernTexture=fernProgram=fernStatic=0;fernReady=false;fernTemplateBefore=fernTemplateAfter=0;
         fernPlacements.clear();fernStaticRanges.clear();fernSelection={};
+    }
+    void fernBatch(unsigned tier,const std::vector<photo_fern::Instance>& list,GLuint arrayReference=0){
+        using V=photo_fern::Vertex;using I=photo_fern::Instance;
+        if(list.empty())return;
+        attributes(59); // positions, normals, UV, instance, rotation
+        const bool indexed=!arrayReference&&fernElements[tier];
+        gl.BindBuffer(GL_ARRAY_BUFFER,arrayReference?arrayReference:fernTemplates[tier]);
+        gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(V),nullptr);
+        gl.VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(V),reinterpret_cast<void*>(offsetof(V,nx)));
+        gl.VertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,sizeof(V),reinterpret_cast<void*>(offsetof(V,u)));
+        gl.BindBuffer(GL_ARRAY_BUFFER,fernStreams[tier]);
+        auto& prior=fernUploaded[tier];
+        if(prior.size()!=list.size()||std::memcmp(prior.data(),list.data(),list.size()*sizeof(I))!=0){
+            gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(list.size()*sizeof(I)),list.data(),GL_STREAM_DRAW);
+            prior=list;fernBytes+=list.size()*sizeof(I);
+        }
+        gl.VertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,sizeof(I),nullptr);
+        gl.VertexAttribPointer(5,2,GL_FLOAT,GL_FALSE,sizeof(I),reinterpret_cast<void*>(offsetof(I,cosine)));
+        gl.Divisor(4,1);gl.Divisor(5,1);
+        if(indexed){
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,fernElements[tier]);
+            gl.DrawElementsInstanced(GL_TRIANGLES,fernCounts[tier],GL_UNSIGNED_SHORT,nullptr,GLsizei(list.size()));
+            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexStream);
+        }else gl.DrawInstanced(GL_TRIANGLES,0,fernCounts[tier],GLsizei(list.size()));
+        fernIndexedDraws+=indexed;fernTemplateInputs+=list.size()*std::size_t(indexed?fernUnique[tier]:fernCounts[tier]);
+        gl.Divisor(4,0);gl.Divisor(5,0);attributes(15);
+        fernInstances+=list.size();fernTriangles+=list.size()*std::size_t(fernCounts[tier])/3;++fernDraws;
     }
     template<class Camera>
     void drawFerns(const Camera& cam,const Frustum& frustum,int sceneHeight,bool culling,bool lod,int atmosphere){
-        using V=photo_fern::Vertex;using I=photo_fern::Instance;
         photo_fern::select(fernPlacements,frustum,cullPoint(cam.eye),sceneHeight,culling,lod,fernSelection);
         gl.UseProgram(fernProgram);
         gl.Uniform3f(fernU.eye,cam.eye.x,cam.eye.y,cam.eye.z);gl.Uniform3f(fernU.right,cam.right.x,cam.right.y,cam.right.z);
@@ -574,23 +650,7 @@ class Gpu {
         gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,fernTexture);
         for(unsigned tier=0;tier<4;tier++){
             const auto& list=fernSelection.visible[tier];if(list.empty())continue;
-            attributes(59); // positions, normals, UV, instance, rotation
-            gl.BindBuffer(GL_ARRAY_BUFFER,fernTemplates[tier]);
-            gl.VertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(V),nullptr);
-            gl.VertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(V),reinterpret_cast<void*>(offsetof(V,nx)));
-            gl.VertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,sizeof(V),reinterpret_cast<void*>(offsetof(V,u)));
-            gl.BindBuffer(GL_ARRAY_BUFFER,fernStreams[tier]);
-            auto& prior=fernUploaded[tier];
-            if(prior.size()!=list.size()||std::memcmp(prior.data(),list.data(),list.size()*sizeof(I))!=0){
-                gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(list.size()*sizeof(I)),list.data(),GL_STREAM_DRAW);
-                prior=list;fernBytes+=list.size()*sizeof(I);
-            }
-            gl.VertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,sizeof(I),nullptr);
-            gl.VertexAttribPointer(5,2,GL_FLOAT,GL_FALSE,sizeof(I),reinterpret_cast<void*>(offsetof(I,cosine)));
-            gl.Divisor(4,1);gl.Divisor(5,1);
-            gl.DrawInstanced(GL_TRIANGLES,0,fernCounts[tier],GLsizei(list.size()));
-            gl.Divisor(4,0);gl.Divisor(5,0);attributes(15);
-            fernInstances+=list.size();fernTriangles+=list.size()*std::size_t(fernCounts[tier])/3;++fernDraws;
+            fernBatch(tier,list);
         }
         gl.BindTexture(GL_TEXTURE_2D,activePhoto?photoTextures[1]:0);gl.UseProgram(program);
     }
@@ -1459,6 +1519,7 @@ public:
         return result;
     }
     Gpu()=default;
+    void useIndexedPhotoTemplates(bool rocks,bool ferns){rockTemplateIndexRequested=rocks;fernTemplateIndexRequested=ferns;}
     void useIndexedGrassTemplate(bool enabled){grassIndexRequested=enabled;}
     void useGrassTerrainLane(bool enabled){grassTerrainRequested=enabled;}
     Gpu(const Gpu&)=delete;Gpu& operator=(const Gpu&)=delete;
@@ -1694,8 +1755,9 @@ public:
                 gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);gl.GenerateMipmap(GL_TEXTURE_2D);
             }
             for(unsigned i=0;i<3;i++){
-                const auto& t=asset.tiers[i];rockCounts[i]=GLsizei(t.size());
-                gl.BindBuffer(GL_ARRAY_BUFFER,rockTemplates[i]);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(t.size()*sizeof(t[0])),t.data(),GL_STATIC_DRAW);
+                const auto& t=asset.tiers[i];
+                uploadPhotoTemplate(rockTemplates[i],rockElements[i],rockCounts[i],rockUnique[i],t,rockTemplateIndexRequested,rockTemplateBefore,rockTemplateAfter);
+                if(rockElements[i])std::cout<<"Scanned rock template "<<i<<" indexed "<<rockCounts[i]<<" -> "<<rockUnique[i]<<" unique\n";
             }
             gl.GenBuffers(1,&rockStatic);gl.GenBuffers(1,&rockCasters);
             uploadStaticScene(rockStatic,2,filtered);rockStaticCount=GLsizei(filtered.size());
@@ -1737,8 +1799,9 @@ public:
             gl.TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
             gl.GenBuffers(4,fernTemplates);gl.GenBuffers(4,fernStreams);
             for(unsigned i=0;i<4;i++){
-                const auto& mesh=asset.meshes[i];fernCounts[i]=GLsizei(mesh.size());
-                gl.BindBuffer(GL_ARRAY_BUFFER,fernTemplates[i]);gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(mesh.size()*sizeof(mesh[0])),mesh.data(),GL_STATIC_DRAW);
+                const auto& mesh=asset.meshes[i];
+                uploadPhotoTemplate(fernTemplates[i],fernElements[i],fernCounts[i],fernUnique[i],mesh,fernTemplateIndexRequested,fernTemplateBefore,fernTemplateAfter);
+                if(fernElements[i])std::cout<<"Photo fern template "<<i<<" indexed "<<fernCounts[i]<<" -> "<<fernUnique[i]<<" unique\n";
                 if(!fernTemplates[i]||!fernStreams[i])throw std::runtime_error("Fern instance buffers failed");
             }
             gl.GenBuffers(1,&fernStatic);uploadStaticScene(fernStatic,3,filtered);fernStaticCount=GLsizei(filtered.size());
@@ -1871,7 +1934,7 @@ public:
     }
     void begin(int w,int h){
         terrainVertices=terrainDraws=0;
-        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;edgeResolveActive=false;activeSky=0;activeShadow=0;activePhoto=0;activeMeadow=0;activeStone=0;activeBark=0;stoneVertices=stoneDraws=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=0;forestInstances=forestTriangles=forestDraws=forestBytes=forestImpostors=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=grassIndexedDraws=grassTemplateInputs=0;
+        screenW=std::max(1,w);screenH=std::max(1,h);overlay.clear();scaleApplied=false;edgeResolveActive=false;activeSky=0;activeShadow=0;activePhoto=0;activeMeadow=0;activeStone=0;activeBark=0;stoneVertices=stoneDraws=0;activeDense=false;activeRock=false;activeAiry=false;rockInstances=rockTriangles=rockDraws=rockBytes=rockIndexedDraws=rockTemplateInputs=0;leafDraws=leafVertices=0;fernInstances=fernTriangles=fernDraws=fernBytes=fernIndexedDraws=fernTemplateInputs=0;forestInstances=forestTriangles=forestDraws=forestBytes=forestImpostors=0;grassDraws=grassInstances=grassTriangles=grassBytes=grassUploads=grassReuses=grassIndexedDraws=grassTemplateInputs=0;
         gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Viewport(0,0,screenW,screenH);
         gl.UseProgram(program);gl.Uniform1i(atmosphereEnabled,0);gl.Uniform1i(photoMode,0);gl.Uniform1i(meadowMode,0);gl.Disable(GL_BLEND);gl.Disable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);
         gl.ClearColor(12/255.f,25/255.f,40/255.f,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -2074,12 +2137,20 @@ public:
     std::size_t photoFernInstances()const{return fernInstances;}
     std::size_t photoFernTriangles()const{return fernTriangles;}
     std::size_t photoFernDraws()const{return fernDraws;}
+    std::size_t photoFernIndexedDraws()const{return fernIndexedDraws;}
+    std::size_t photoFernTemplateInputs()const{return fernTemplateInputs;}
+    std::size_t photoFernTemplateBefore()const{return fernTemplateBefore;}
+    std::size_t photoFernTemplateAfter()const{return fernTemplateAfter;}
     std::size_t photoFernBytes()const{return fernBytes;}
     bool scannedRockAvailable()const{return rockReady;}
     bool scannedRockActive()const{return activeRock;}
     std::size_t scannedRockInstances()const{return rockInstances;}
     std::size_t scannedRockTriangles()const{return rockTriangles;}
     std::size_t scannedRockDraws()const{return rockDraws;}
+    std::size_t scannedRockIndexedDraws()const{return rockIndexedDraws;}
+    std::size_t scannedRockTemplateInputs()const{return rockTemplateInputs;}
+    std::size_t scannedRockTemplateBefore()const{return rockTemplateBefore;}
+    std::size_t scannedRockTemplateAfter()const{return rockTemplateAfter;}
     std::size_t scannedRockBytes()const{return rockBytes;}
     bool denseGrassAvailable()const{return grassReady;}
     bool bladeLightingAvailable()const{return grassReady&&grassLighting;}
@@ -2560,6 +2631,84 @@ public:
         std::cout<<"Grass photo pigment actual coverage="<<cover<<"; relit="<<changed<<"; exact mask differences="<<maskDiff
             <<"; cached repeats="<<repeats<<"; far fade controls="<<farControls<<"; valid="<<valid<<"; clean="<<clean<<"\n";
         return valid&&maskDiff==0&&changed>cover/5&&repeats==8&&farControls==8&&clean;
+    }
+    // Temporary expanded VBOs exist only for this actual GPU A/B.
+    // Compare identical instances and program state, including tangent
+    // handedness/relief or the fern alpha cutout, at every asset tier.
+    template<class V,class Render>
+    bool comparePhotoTemplate(const std::vector<V>& expanded,Render render,unsigned& pairs,std::size_t& covered){
+        GLuint reference{};gl.GenBuffers(1,&reference);
+        gl.BindBuffer(GL_ARRAY_BUFFER,reference);
+        gl.BufferData(GL_ARRAY_BUFFER,GLsizeiptr(expanded.size()*sizeof(V)),expanded.data(),GL_STATIC_DRAW);
+        if(!reference||gl.GetError()!=GL_NO_ERROR){if(reference)gl.DeleteBuffers(1,&reference);return false;}
+        using Image=std::array<unsigned char,96*96*4>;
+        bool valid=true;
+        const auto read=[&](GLuint arrayReference,float angle,int mode){
+            gl.ClearColor(0,0,0,1);gl.Clear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            render(arrayReference,angle,mode);
+            Image img{};gl.ReadPixels(0,0,96,96,GL_RGBA,GL_UNSIGNED_BYTE,img.data());return img;
+        };
+        for(float angle:{0.f,.73f,1.56f,2.61f})for(int mode:{0,1}){
+            const auto a=read(reference,angle,mode),b=read(0,angle,mode),repeat=read(0,angle,mode);
+            std::size_t pixels=0;
+            for(std::size_t i=0;i<a.size();i+=4)pixels+=a[i]||a[i+1]||a[i+2];
+            valid=valid&&pixels>30&&a==b&&b==repeat;covered+=pixels;++pairs;
+        }
+        gl.DeleteBuffers(1,&reference);
+        return valid&&check();
+    }
+    bool scannedRockIndexedSmoke(const scanned_rock::Asset& asset){
+        if(std::none_of(std::begin(rockElements),std::end(rockElements),[](GLuint b){return b!=0;}))return true;
+        begin(96,96);if(!scaledTarget(96,96))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(rockProgram);
+        gl.Uniform3f(rockU.eye,0,0,0);gl.Uniform3f(rockU.right,1,0,0);gl.Uniform3f(rockU.up,0,1,0);gl.Uniform3f(rockU.forward,0,0,1);
+        gl.Uniform2f(rockU.projection,1.72f,1.72f);gl.Uniform1i(rockU.shadow,0);gl.Uniform1i(rockU.atmosphere,2);
+        gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,rockTextures[1]);gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,rockTextures[0]);
+        unsigned pairs=0,tiers=0;std::size_t covered=0;bool valid=true;
+        const auto before=rockIndexedDraws;
+        for(unsigned tier=0;tier<3;++tier)if(rockElements[tier]){
+            ++tiers;
+            valid=comparePhotoTemplate(asset.tiers[tier],[&](GLuint reference,float angle,int relief){
+                gl.Uniform1i(rockU.relief,relief);
+                const std::vector<scanned_rock::Instance> list{{-.85f,-.20f,3,.50f,std::cos(angle),std::sin(angle)},
+                    {.85f,-.20f,3,.50f,std::cos(angle+.88f),std::sin(angle+.88f)}};
+                rockBatch(tier,list,reference);
+            },pairs,covered)&&valid;
+        }
+        gl.ActiveTexture(GL_TEXTURE7);gl.BindTexture(GL_TEXTURE_2D,photoReady?photoTextures[0]:0);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);
+        gl.UseProgram(program);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        const bool clean=check(),path=rockIndexedDraws-before==pairs*2;
+        std::cout<<"Scanned rock indexed: "<<tiers<<" tiers, "<<pairs<<" exact draw pairs/repeats, "<<covered
+            <<" covered pixels; path="<<path<<"; valid="<<valid<<"; clean="<<clean<<"\n";
+        return valid&&path&&clean&&pairs==tiers*8&&covered>1000;
+    }
+    bool photoFernIndexedSmoke(const photo_fern::Asset& asset){
+        if(std::none_of(std::begin(fernElements),std::end(fernElements),[](GLuint b){return b!=0;}))return true;
+        begin(96,96);if(!scaledTarget(96,96))return false;
+        gl.BindFramebuffer(GL_FRAMEBUFFER,framebuffer);gl.Viewport(0,0,96,96);
+        gl.Enable(GL_DEPTH_TEST);gl.DepthMask(GL_TRUE);gl.DepthFunc(GL_LEQUAL);gl.UseProgram(fernProgram);
+        gl.Uniform3f(fernU.eye,0,.25f,0);gl.Uniform3f(fernU.right,1,0,0);gl.Uniform3f(fernU.up,0,1,0);gl.Uniform3f(fernU.forward,0,0,1);
+        gl.Uniform2f(fernU.projection,1.72f,1.72f);gl.Uniform1i(fernU.shadow,0);
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,fernTexture);
+        unsigned pairs=0,tiers=0;std::size_t covered=0;bool valid=true;
+        const auto before=fernIndexedDraws;
+        for(unsigned tier=0;tier<4;++tier)if(fernElements[tier]){
+            ++tiers;
+            valid=comparePhotoTemplate(asset.meshes[tier],[&](GLuint reference,float angle,int mode){
+                gl.Uniform1i(fernU.atmosphere,mode?2:0);
+                const std::vector<photo_fern::Instance> list{{-.82f,-.22f,2.5f,.95f,std::cos(angle),std::sin(angle)},
+                    {.82f,-.22f,2.5f,.95f,std::cos(angle+.91f),std::sin(angle+.91f)}};
+                fernBatch(tier,list,reference);
+            },pairs,covered)&&valid;
+        }
+        gl.ActiveTexture(GL_TEXTURE0);gl.BindTexture(GL_TEXTURE_2D,0);
+        gl.UseProgram(program);gl.BindFramebuffer(GL_FRAMEBUFFER,defaultFramebuffer);gl.Disable(GL_DEPTH_TEST);
+        const bool clean=check(),path=fernIndexedDraws-before==pairs*2;
+        std::cout<<"Photo fern indexed: "<<tiers<<" tiers, "<<pairs<<" exact draw pairs/repeats, "<<covered
+            <<" covered pixels; path="<<path<<"; valid="<<valid<<"; clean="<<clean<<"\n";
+        return valid&&path&&clean&&pairs==tiers*8&&covered>1000;
     }
     bool scannedRockSmoke(){
         if(!rockReady)return false;
