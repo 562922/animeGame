@@ -3,6 +3,9 @@
 #include "meadow_palette.hpp"
 #include "vegetation_lod.hpp"
 #include "grass_pigment.hpp"
+#include "landscape.hpp"
+#include "scenic_mosaic.hpp"
+#include "scenery.hpp"
 #include <cstdint>
 #include <cstddef>
 
@@ -245,9 +248,9 @@ struct Instance {
     std::uint8_t r{},g{},b{},a{255};
 };
 static_assert(sizeof(Instance)==32&&offsetof(Instance,r)==28,"Dense grass instance layout");
-struct Patch {std::size_t first{},low{},high{}; Bounds bounds,lodBounds;};
+struct Patch {std::size_t first{},low{},high{}; Bounds bounds,lodBounds;bool scenic{};};
 struct Field {std::vector<Instance> instances;std::vector<Patch> patches;};
-inline constexpr unsigned cells=24,maxLow=cells,maxHigh=cells*4,patchCount=144;
+inline constexpr unsigned cells=24,maxLow=cells,maxHigh=cells*4,patchCount=144,scenicPatchLimit=36;
 inline CullPoint transformed(const Instance& i,Point p){
     return {i.x+i.width*(i.cs*p.x+i.sn*p.z),i.y+i.height*p.y,i.z+i.width*(-i.sn*p.x+i.cs*p.z)};
 }
@@ -331,7 +334,64 @@ inline void addInstance(Field& f,Patch& patch,float x0,float x1,float z0,float z
         patch.bounds.include({i.x-r,i.y,i.z-r});patch.bounds.include({i.x+r,i.y+i.height,i.z+r});
     }
 }
-inline Field makeField(bool natural=true,bool woodlandSky=false,bool seamless=false,bool rootContact=true){
+// Sparse scenic tussock pockets extend the apparent meadow past its
+// flat gameplay boundary. They are decorative, rooted against the actual
+// triangulated slope, and use only the existing four-face low template.
+// No extra draw or material stream. Wide pockets are capped at 24 roots.
+inline void appendScenic(Field& field,bool woodlandSky){
+    const auto low=tuft(false,false);
+    const auto rocks=scenery::placements();
+    for(unsigned side=0;side<4;++side)for(unsigned pocket=0;pocket<9;++pocket){
+        const auto seed=hash(9167u+side*1973u+pocket*829u);
+        const float along=-32.f+8.f*float(pocket)+2.f*(random(seed+7)-.5f);
+        const float outward=27.3f+5.8f*random(seed+11);
+        const float sign=side%2?1.f:-1.f;
+        const float cx=side<2?sign*outward:along,cz=side<2?along:sign*outward;
+        // Do not plant the presentation lane leading out of the gate.
+        if(side>=2&&std::abs(cx)<6.f)continue;
+        Patch p;p.first=field.instances.size();p.scenic=true;
+        const float angle=2.f*flora::pi*random(seed+31);
+        const float cs=std::cos(angle),sn=std::sin(angle);
+        for(unsigned j=0;j<maxLow;++j){
+            const auto h=seed+j*523u;
+            // Jittered oval pockets, not a rigid band or cells. Outer
+            // row lengths and the open spaces between pockets vary.
+            const float u=(float(j%6)+.18f+.64f*random(h+13))/6.f*2.f-1.f;
+            const float v=(float(j/6)+.18f+.64f*random(h+17))/4.f*2.f-1.f;
+            if(u*u+v*v>1.02f)continue;
+            const float x=cx+2.85f*u*cs+1.82f*v*sn,z=cz-2.85f*u*sn+1.82f*v*cs;
+            if(std::max(std::abs(x),std::abs(z))<26.f||std::abs(x)<5.5f)continue;
+            bool occupied=false;
+            for(const auto& r:rocks)if(r.kind==scenery::Kind::Boulder){
+                const float dx=x-r.x,dz=z-r.z,d=r.scale*.88f+.32f;
+                if(dx*dx+dz*dz<d*d){occupied=true;break;}
+            }
+            if(occupied)continue;
+            const auto yaw=2.f*flora::pi*random(h+19);
+            const float ground=landscape::ground(x,z);
+            const auto n=landscape::normal(x,z);
+            if(n.y<.83f)continue;
+            const auto sample=scenic_mosaic::pigment({{x,ground,z},n,landscape::erodedColor(x,z,ground,n),255});
+            const auto c=flora::tint(sample.rgb,.91f+.24f*random(h+29));
+            Instance i{x,ground,z,std::cos(yaw),std::sin(yaw),.70f+.31f*random(h+23),.34f+.28f*random(h+25),c[0],c[1],c[2],255};
+            if(woodlandSky)i.a=landscape::skyVisibility(x,z,ground,n);
+            float root=ground;
+            for(const auto q:low)if(q.y==0.f){
+                const auto t=transformed(i,q);root=std::min(root,landscape::ground(t.x,t.z));
+            }
+            // The same root and scale are used by every blade, even
+            // on a triangle boundary. Reject over-buried steep clumps.
+            if(ground-root>i.height*.38f)continue;
+            i.y=root-.009f;
+            const float r=localRadius*i.width+windRadius;
+            p.bounds.include({i.x-r,i.y,i.z-r});p.bounds.include({i.x+r,i.y+i.height,i.z+r});
+            field.instances.push_back(i);
+        }
+        p.low=p.high=field.instances.size()-p.first;
+        if(p.low){p.lodBounds=p.bounds;field.patches.push_back(p);}
+    }
+}
+inline Field makeField(bool natural=true,bool woodlandSky=false,bool seamless=false,bool rootContact=true,bool scenic=false){
     seamless=seamless&&natural;
     Field f;f.patches.reserve(patchCount);f.instances.reserve(patchCount*maxHigh);
     for(int sign:{-1,1})for(int ix=0;ix<6;ix++)for(int iz=0;iz<12;iz++){
@@ -370,12 +430,15 @@ inline Field makeField(bool natural=true,bool woodlandSky=false,bool seamless=fa
         if(!seamless)p.lodBounds=p.bounds;
         f.patches.push_back(p);
     }
+    if(scenic)appendScenic(f,woodlandSky);
     return f;
 }
 inline bool validField(const Field& f){
-    if(f.patches.size()!=patchCount||f.instances.size()>patchCount*maxHigh)return false;
+    if(f.patches.size()<patchCount||f.patches.size()>patchCount+scenicPatchLimit||f.instances.size()>patchCount*maxHigh+scenicPatchLimit*maxLow)return false;
     std::size_t next=0;
-    for(const auto& p:f.patches){
+    for(std::size_t i=0;i<f.patches.size();++i){
+        const auto& p=f.patches[i];
+        if(p.scenic!=(i>=patchCount)||(p.scenic&&p.low!=p.high))return false;
         if(p.first!=next||!p.bounds.valid()||!p.lodBounds.valid()||!p.low||p.low>maxLow||p.high<p.low||p.high>maxHigh||p.high>f.instances.size()-next)return false;
         next+=p.high;
     }
@@ -387,21 +450,23 @@ struct Selection{
     std::array<std::vector<DrawSpan>,2> selected,scratch;
     std::array<std::uint64_t,2> revision{};
     std::array<std::size_t,2> patches{};
-    void initialize(std::size_t capacity){
-        previous.assign(patchCount,VegetationTier::Distant);
+    void initialize(std::size_t capacity,std::size_t count=patchCount){
+        previous.assign(count,VegetationTier::Distant);
         for(auto& list:visible){list.clear();list.reserve(capacity);}
-        for(auto* pair:{&selected,&scratch})for(auto& list:*pair){list.clear();list.reserve(patchCount);}
+        for(auto* pair:{&selected,&scratch})for(auto& list:*pair){list.clear();list.reserve(count);}
         revision={};patches={};
     }
 };
 inline void select(const Field& field,const Frustum& frustum,CullPoint eye,int sceneHeight,bool culling,Selection& state){
-    if(state.previous.size()!=field.patches.size())state.initialize(field.instances.size());
+    if(state.previous.size()!=field.patches.size())state.initialize(field.instances.size(),field.patches.size());
     state.patches={};for(auto& list:state.scratch)list.clear();
     for(std::size_t i=0;i<field.patches.size();i++){
         const auto& p=field.patches[i];
         VegetationObject object;object.bounds=p.bounds;object.groundCover=true;
         const float pixels=projectedExtent(p.lodBounds,eye,sceneHeight);
-        const auto tier=selectTier(object,pixels,true,state.previous[i]);
+        const auto tier=p.scenic?
+            (pixels>=(state.previous[i]==VegetationTier::Distant?38.f:30.f)?VegetationTier::Low:VegetationTier::Distant):
+            selectTier(object,pixels,true,state.previous[i]);
         state.previous[i]=tier;
         if(tier==VegetationTier::Distant||(culling&&!frustum.visible(p.bounds)))continue;
         const unsigned kind=tier==VegetationTier::High?1u:0u;

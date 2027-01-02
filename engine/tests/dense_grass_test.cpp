@@ -1,6 +1,7 @@
 #include "../client/dense_grass.hpp"
 #include "../client/grass_pigment.hpp"
 #include <cassert>
+#include <cstring>
 #include <iostream>
 using namespace aincrad_render;
 using namespace dense_grass;
@@ -519,6 +520,56 @@ int main(int argc,char** argv){
         }
     }
     std::cout<<"Seamless meadow LOD: 45 camera/preset combinations, exact nominal tiers/prefixes; "<<tighter<<" tighter patch boxes, radial/tight visible anchor sum "<<radialSum<<"/"<<tightSum<<" PASS\n";
+    const auto scenic=makeField(true,true,true,true,true),scenicRepeat=makeField(true,true,true,true,true);
+    assert(validField(scenic)&&validField(scenicRepeat));
+    assert(scenic.patches.size()>patchCount+20&&scenic.patches.size()<=patchCount+scenicPatchLimit);
+    const auto count=scenic.instances.size()-seamless.instances.size();
+    assert(count>250&&count<=scenicPatchLimit*maxLow);
+    assert(std::memcmp(scenic.instances.data(),seamless.instances.data(),seamless.instances.size()*sizeof(Instance))==0);
+    assert(scenic.instances.size()==scenicRepeat.instances.size()&&
+        std::memcmp(scenic.instances.data(),scenicRepeat.instances.data(),scenic.instances.size()*sizeof(Instance))==0);
+    const auto eqBounds=[](const Bounds& a,const Bounds& b){
+        return a.lo.x==b.lo.x&&a.lo.y==b.lo.y&&a.lo.z==b.lo.z&&a.hi.x==b.hi.x&&a.hi.y==b.hi.y&&a.hi.z==b.hi.z;
+    };
+    unsigned roots=0,tipVisible=0;
+    for(std::size_t k=0;k<scenic.patches.size();++k){
+        const auto& p=scenic.patches[k];const auto& q=scenicRepeat.patches[k];
+        assert(p.first==q.first&&p.low==q.low&&p.high==q.high&&eqBounds(p.bounds,q.bounds)&&eqBounds(p.lodBounds,q.lodBounds));
+        if(k<patchCount){const auto& old=seamless.patches[k];assert(!p.scenic&&eqBounds(p.bounds,old.bounds)&&eqBounds(p.lodBounds,old.lodBounds));continue;}
+        assert(p.scenic&&p.low==p.high);
+        for(std::size_t j=p.first;j<p.first+p.high;++j){
+            const auto& i=scenic.instances[j];
+            assert(std::max(std::abs(i.x),std::abs(i.z))>=26.f&&std::abs(i.x)>=5.5f);
+            for(const auto vertex:low){
+                const auto w=transformed(i,vertex);
+                const auto g=landscape::ground(w.x,w.z);
+                assert(std::max(std::abs(w.x),std::abs(w.z))-windRadius>24.f);
+                assert(w.x-windRadius>=p.bounds.lo.x-.001f&&w.x+windRadius<=p.bounds.hi.x+.001f);
+                assert(w.z-windRadius>=p.bounds.lo.z-.001f&&w.z+windRadius<=p.bounds.hi.z+.001f);
+                assert(w.y>=p.bounds.lo.y&&w.y<=p.bounds.hi.y+.001f);
+                if(vertex.y==0.f){assert(w.y<g);++roots;}else tipVisible+=w.y>g+.06f;
+            }
+        }
+    }
+    assert(roots==count*lowBlades*2&&tipVisible>count*lowBlades*9/10);
+    Selection baseline,extended;
+    unsigned seen=0;
+    for(float z:{-17.f,0.f,17.f})for(float x:{-12.f,0.f,12.f})for(int h:{480,600,1080}){
+        const Camera view{{x,3.f,z},{1,0,0},{0,1,0},{0,0,1}};
+        const Frustum frustum(view,960,h);
+        select(seamless,frustum,view.eye,h,true,baseline);
+        select(scenic,frustum,view.eye,h,true,extended);
+        assert(std::equal(baseline.previous.begin(),baseline.previous.end(),extended.previous.begin()));
+        assert(extended.visible[1].size()==baseline.visible[1].size());
+        assert(extended.visible[0].size()>=baseline.visible[0].size());
+        for(unsigned t=0;t<2;t++)if(!baseline.visible[t].empty())
+            assert(std::memcmp(baseline.visible[t].data(),extended.visible[t].data(),baseline.visible[t].size()*sizeof(Instance))==0);
+        for(std::size_t k=patchCount;k<extended.previous.size();++k)assert(extended.previous[k]!=VegetationTier::High);
+        seen+=extended.visible[0].size()-baseline.visible[0].size();
+        const auto rev=extended.revision;select(scenic,frustum,view.eye,h,true,extended);assert(extended.revision==rev);
+    }
+    assert(seen>0);
+    std::cout<<"Scenic tussocks: "<<scenic.patches.size()-patchCount<<" pockets, "<<count<<" anchors; "<<roots<<" buried roots, "<<tipVisible<<" visible tips, exact playable prefix, 27 camera/tier/cache checks PASS\n";
     const auto c=on.visible[0].capacity();const auto revisions=on.revision;select(field,fr,cam.eye,600,true,on);assert(on.visible[0].capacity()==c&&on.revision==revisions);
     std::cout<<"Dense grass shared silhouette, deterministic patch packing, wind bounds, exact blade-frame silhouette and LOD parity, meadow palette, legacy anchor parity and culling passed ("<<field.instances.size()<<" tufts)\n";
 }
