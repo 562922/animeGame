@@ -41,6 +41,36 @@ int main(){
     assert(threw&&batch.indices==before);
     batch.appendFaces(999999,{});assert(batch.indices==before);
     std::cout<<"Batch actor indices: exact ordered rebasing, full uint16 range, invalid rollback and empty control PASS\n";
+    // Exhaustive small profile masks: active/active, either pole,
+    // no active faces, interior poles and duplicate seam. Compare the
+    // exact prior face API, including the highest valid index.
+    unsigned grids=0;
+    IndexedMesh oldProfile,newProfile;
+    for(unsigned sectors:{6u,10u,12u})for(unsigned count=2;count<=7;count++)
+        for(unsigned mask=0;mask<(1u<<count);mask++){
+            std::array<bool,7> active{};
+            for(unsigned i=0;i<count;i++)active[i]=bool(mask&(1u<<i));
+            const auto stride=sectors+1,span=count*stride;
+            for(const auto base:{std::size_t(0),std::size_t(17),IndexedMesh::capacity-span}){
+                oldProfile.indices={0,1,2};newProfile.indices=oldProfile.indices;
+                oldProfile.vertices.resize(base+span);newProfile.vertices.resize(base+span);
+                for(unsigned i=0;i+1<count;i++)for(unsigned j=0;j<sectors;j++){
+                    const unsigned a=i*stride+j,b=a+1,d=a+stride,c=d+1;
+                    if(active[i])oldProfile.face(base,{a,b,c});
+                    if(active[i+1])oldProfile.face(base,{a,c,d});
+                }
+                newProfile.appendProfileFaces(base,count,sectors,active);
+                assert(oldProfile.indices==newProfile.indices&&newProfile.valid());++grids;
+            }
+        }
+    const auto validProfile=newProfile.indices;
+    const std::array<bool,7> active{true,true,true,false,true,true,true};
+    for(auto args:{std::array<std::size_t,3>{0,0,6},{0,8,6},{0,7,0},{0,7,65536},{65535,7,6},{65536,7,6}}){
+        threw=false;try{newProfile.appendProfileFaces(args[0],args[1],args[2],active);}
+        catch(const std::invalid_argument&){threw=true;}catch(const std::out_of_range&){threw=true;}
+        assert(threw&&newProfile.indices==validProfile);
+    }
+    std::cout<<"Profile grid batching: "<<grids<<" exact ordered masks/offsets, invalid grid rollback PASS\n";
     // Lossless static compaction uses complete attribute bits, not
     // position equivalence. Exact old draw/range offsets and signed zero.
     Vertex a{1,2,3,0,1,0,.2f,.3f,.4f,1,0,0,1,.85f};

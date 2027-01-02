@@ -678,15 +678,16 @@ public:
                 indexed->vertices.push_back({p.x,p.y,p.z,n.x,n.y,n.z,paint.r/255.f,paint.g/255.f,paint.b/255.f,paint.a/255.f,
                     uv[0]*desc.repeats,uv[1]*desc.repeats,float(material),desc.roughness});
             }
+            std::array<bool,256/7> active{}; // minimum stride is 7
+            for(unsigned i=0;i<count;i++)active[i]=rs[i].rx>0;
+            indexed->appendProfileFaces(base,count,sectors,active);
+            return;
         }
         const auto face=[&](unsigned a,unsigned b,unsigned c){
-            if(indexed)indexed->face(base,{a,b,c});
-            else{
-                Triangle t{positions[a],positions[b],positions[c],color,material,true,false,
-                    {normals[a],normals[b],normals[c]},{uvs[a],uvs[b],uvs[c]},true};
-                if(dorsal){t.cornerColors={colors[a],colors[b],colors[c]};t.blended=true;}
-                mesh->push_back(t);
-            }
+            Triangle t{positions[a],positions[b],positions[c],color,material,true,false,
+                {normals[a],normals[b],normals[c]},{uvs[a],uvs[b],uvs[c]},true};
+            if(dorsal){t.cornerColors={colors[a],colors[b],colors[c]};t.blended=true;}
+            mesh->push_back(t);
         };
         for(unsigned i=0;i+1<count;i++)for(unsigned j=0;j<sectors;j++){
             const unsigned a=i*stride+j,b=a+1,d=a+stride,c=d+1;
